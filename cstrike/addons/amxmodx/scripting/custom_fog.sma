@@ -111,6 +111,7 @@ new g_szSkinM3[33][64];
 new bool:g_bAutoDeploySkins[33];
 new bool:g_bAutoKillSkins[33];
 new bool:g_bSkipDeployCycle[33][32];
+new bool:g_bPlayerLoaded[33];
 
 new g_szAvailableSkinsKnife[32][64];
 new g_iSkinsCountKnife = 0;
@@ -233,7 +234,66 @@ public plugin_init() {
 
 public client_disconnected(id) {
     if (is_user_bot(id)) return;
-    SaveSettings(id);
+    if (g_bPlayerLoaded[id]) {
+        SaveSettings(id);
+    }
+    g_bPlayerLoaded[id] = false;
+    g_bFiring[id] = false;
+}
+
+public plugin_pause() {
+    new iMaxPlayers = get_maxplayers();
+    for (new id = 1; id <= iMaxPlayers; id++) {
+        g_bFiring[id] = false;
+        if (!is_user_connected(id) || is_user_bot(id)) continue;
+
+        message_begin(MSG_ONE, g_msgFog, _, id);
+        for (new i = 0; i < 7; i++) write_byte(0);
+        message_end();
+
+        client_cmd(id, "cl_weather 0");
+
+        if (is_user_alive(id)) {
+            ApplyPlayerWeaponSkinModel(id, true);
+        }
+    }
+}
+
+public plugin_unpause() {
+    GetVaultHandle();
+    new iMaxPlayers = get_maxplayers();
+    for (new id = 1; id <= iMaxPlayers; id++) {
+        if (!is_user_connected(id) || is_user_bot(id)) continue;
+
+        if (!g_bPlayerLoaded[id]) {
+            LoadAndApplyPlayerSettings(id, true);
+        } else {
+            ApplyFogToPlayer(id);
+            if (g_iFOVEnable[id]) {
+                new custom_fov = clamp(g_iFOVValue[id], 10, 150);
+                client_cmd(id, "default_fov %d", custom_fov);
+                message_begin(MSG_ONE, g_msgSetFOV, _, id);
+                write_byte(custom_fov);
+                message_end();
+            } else {
+                client_cmd(id, "default_fov 90");
+                message_begin(MSG_ONE, g_msgSetFOV, _, id);
+                write_byte(90);
+                message_end();
+            }
+
+            if (get_pcvar_num(cvar_snow_enable) || get_pcvar_num(cvar_rain_enable)) {
+                new intensity = clamp(get_pcvar_num(cvar_snow_intensity), 1, 3);
+                client_cmd(id, "cl_weather 0; cl_weather %d", intensity);
+            } else {
+                client_cmd(id, "cl_weather 0");
+            }
+
+            if (is_user_alive(id)) {
+                ApplyPlayerWeaponSkinModel(id, false);
+            }
+        }
+    }
 }
 
 // ============================================================
@@ -464,9 +524,13 @@ stock SetPlayerDefaults(id) {
 }
 
 // ============================================================
-// client_putinserver
+// client_putinserver / LoadAndApplyPlayerSettings
 // ============================================================
 public client_putinserver(id) {
+    LoadAndApplyPlayerSettings(id, false);
+}
+
+stock LoadAndApplyPlayerSettings(id, bool:bApplyWeaponSkin) {
     // Reset skins
     g_szSkinKnife[id][0]   = 0;
     g_szSkinM4A1[id][0]    = 0;
@@ -475,8 +539,12 @@ public client_putinserver(id) {
     g_szSkinFamas[id][0]   = 0;
     g_szSkinUSP[id][0]     = 0;
     g_szSkinGlock[id][0]   = 0;
+    g_szSkinScout[id][0]   = 0;
+    g_szSkinAWP[id][0]     = 0;
+    g_szSkinM3[id][0]      = 0;
     g_bAutoDeploySkins[id] = false;
     g_bAutoKillSkins[id]   = false;
+    g_bPlayerLoaded[id]    = false;
 
     // Apply defaults first (works for bots too)
     SetPlayerDefaults(id);
@@ -518,6 +586,7 @@ public client_putinserver(id) {
 
         // Auto-load all personal settings from vault
         LoadSettingsForPlayer(id);
+        g_bPlayerLoaded[id] = true;
 
         // Apply loaded fog and FOV
         ApplyFogToPlayer(id);
@@ -539,6 +608,30 @@ public client_putinserver(id) {
     } else {
         client_cmd(id, "cl_weather 0");
     }
+
+    if (bApplyWeaponSkin && is_user_alive(id)) {
+        ApplyPlayerWeaponSkinModel(id, false);
+    }
+}
+
+stock ApplyPlayerWeaponSkinModel(id, bool:bResetToVanilla) {
+    if (!is_user_alive(id)) return;
+    new iId = get_user_weapon(id);
+    new szPath[128];
+    szPath[0] = 0;
+
+    if      (iId == CSW_KNIFE)   { if (!bResetToVanilla && strlen(g_szSkinKnife[id])  > 0) formatex(szPath, charsmax(szPath), "models/custom_skins/knife/%s/v_knife.mdl",     g_szSkinKnife[id]);  else formatex(szPath, charsmax(szPath), "models/v_knife.mdl"); }
+    else if (iId == CSW_M4A1)    { if (!bResetToVanilla && strlen(g_szSkinM4A1[id])   > 0) formatex(szPath, charsmax(szPath), "models/custom_skins/m4a1/%s/v_m4a1.mdl",       g_szSkinM4A1[id]);   else formatex(szPath, charsmax(szPath), "models/v_m4a1.mdl"); }
+    else if (iId == CSW_AK47)    { if (!bResetToVanilla && strlen(g_szSkinAK47[id])   > 0) formatex(szPath, charsmax(szPath), "models/custom_skins/ak47/%s/v_ak47.mdl",       g_szSkinAK47[id]);   else formatex(szPath, charsmax(szPath), "models/v_ak47.mdl"); }
+    else if (iId == CSW_DEAGLE)  { if (!bResetToVanilla && strlen(g_szSkinDeagle[id]) > 0) formatex(szPath, charsmax(szPath), "models/custom_skins/deagle/%s/v_deagle.mdl",   g_szSkinDeagle[id]); else formatex(szPath, charsmax(szPath), "models/v_deagle.mdl"); }
+    else if (iId == CSW_FAMAS)   { if (!bResetToVanilla && strlen(g_szSkinFamas[id])  > 0) formatex(szPath, charsmax(szPath), "models/custom_skins/famas/%s/v_famas.mdl",     g_szSkinFamas[id]);  else formatex(szPath, charsmax(szPath), "models/v_famas.mdl"); }
+    else if (iId == CSW_USP)     { if (!bResetToVanilla && strlen(g_szSkinUSP[id])    > 0) formatex(szPath, charsmax(szPath), "models/custom_skins/usp/%s/v_usp.mdl",         g_szSkinUSP[id]);    else formatex(szPath, charsmax(szPath), "models/v_usp.mdl"); }
+    else if (iId == CSW_GLOCK18) { if (!bResetToVanilla && strlen(g_szSkinGlock[id])  > 0) formatex(szPath, charsmax(szPath), "models/custom_skins/glock18/%s/v_glock18.mdl", g_szSkinGlock[id]);  else formatex(szPath, charsmax(szPath), "models/v_glock18.mdl"); }
+    else if (iId == CSW_SCOUT)   { if (!bResetToVanilla && strlen(g_szSkinScout[id])  > 0) formatex(szPath, charsmax(szPath), "models/custom_skins/scout/%s/v_scout.mdl",     g_szSkinScout[id]);  else formatex(szPath, charsmax(szPath), "models/v_scout.mdl"); }
+    else if (iId == CSW_AWP)     { if (!bResetToVanilla && strlen(g_szSkinAWP[id])    > 0) formatex(szPath, charsmax(szPath), "models/custom_skins/awp/%s/v_awp.mdl",         g_szSkinAWP[id]);    else formatex(szPath, charsmax(szPath), "models/v_awp.mdl"); }
+    else if (iId == CSW_M3)      { if (!bResetToVanilla && strlen(g_szSkinM3[id])     > 0) formatex(szPath, charsmax(szPath), "models/custom_skins/m3/%s/v_m3.mdl",           g_szSkinM3[id]);     else formatex(szPath, charsmax(szPath), "models/v_m3.mdl"); }
+
+    if (strlen(szPath) > 0) set_pev(id, pev_viewmodel2, szPath);
 }
 
 // ============================================================

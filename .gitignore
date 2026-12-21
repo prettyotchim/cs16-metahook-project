@@ -21,16 +21,24 @@
 !cstrike/
 cstrike/*
 
-# Custom CS 1.6 configs
+# Custom CS 1.6 configs & docs
+!cstrike/ULTRAKILL_MOD_GUIDE.md
 !cstrike/autoexec.cfg
 !cstrike/config.cfg
 !cstrike/crosshair.cfg
+!cstrike/csdm_user.cfg
 !cstrike/game.cfg
 !cstrike/listenserver.cfg
 !cstrike/server.cfg
 !cstrike/spec_xray.cfg
 !cstrike/ultrakill_user.cfg
 !cstrike/userconfig.cfg
+
+# Custom ULTRAKILL arena map
+!cstrike/maps/
+cstrike/maps/*
+!cstrike/maps/uk_arena.bsp
+!cstrike/maps/uk_arena.map
 
 # MetaHook custom client plugins, sources, configs, and assets
 !cstrike/metahook/
@@ -77,3 +85,8 @@ cstrike/addons/amxmodx/*
 cstrike/addons/yapb/*
 !cstrike/addons/yapb/conf/
 !cstrike/addons/yapb/conf/**
+!cstrike/addons/yapb/data/
+cstrike/addons/yapb/data/*
+!cstrike/addons/yapb/data/graph/
+cstrike/addons/yapb/data/graph/*
+!cstrike/addons/yapb/data/graph/uk_arena.graph

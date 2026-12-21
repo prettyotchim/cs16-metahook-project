@@ -22,6 +22,7 @@
 
 static UKClientState g_UkState;
 static fn_parsefunc g_pfnOrigSvcNewUserMsg = NULL;
+static cvar_t *g_pCvarAutoBinds = NULL;
 static double s_lastFrameTime = 0.0;
 static float s_lastUpdateClientTime = 0.0f;
 
@@ -97,6 +98,7 @@ static void UK_ResetTransientState(bool clearEnabled) {
 	if (clearEnabled) {
 		g_UkState.enabled = false;
 		g_UkState.explicitlyDisabled = false;
+		g_UkState.hasReceivedToggle = false;
 	}
 	g_UkState.serverStamina = UK_MAX_STAMINA;
 	g_UkState.flagsMask = 0u;
@@ -175,14 +177,29 @@ static int MsgFunc_UKToggle(const char *pszName, int iSize, void *pbuf) {
 	int en = r.ReadByte();
 	if (!r.Bad()) {
 		bool nextEnabled = (en != 0);
-		bool changed = (nextEnabled != g_UkState.enabled);
+		bool prevEnabled = g_UkState.enabled;
+		bool firstSync = !g_UkState.hasReceivedToggle;
+		bool changed = (nextEnabled != prevEnabled);
+
+		g_UkState.hasReceivedToggle = true;
 		g_UkState.enabled = nextEnabled;
 		g_UkState.explicitlyDisabled = !nextEnabled;
-		if (!nextEnabled || changed) {
+
+		if (changed) {
 			UK_ResetTransientState(false);
-		}
-		if (changed && gEngfuncs.Con_Printf) {
-			gEngfuncs.Con_Printf("[ULTRAKILL] Client mode %s\n", nextEnabled ? "ENABLED" : "DISABLED (vanilla CS 1.6 restored)");
+			if (gEngfuncs.Con_Printf) {
+				gEngfuncs.Con_Printf("[ULTRAKILL] Client mode %s\n", nextEnabled ? "ENABLED" : "DISABLED (Normal CSDM restored)");
+			}
+			bool autoBinds = (!g_pCvarAutoBinds || g_pCvarAutoBinds->value != 0.0f);
+			if (autoBinds && gEngfuncs.pfnClientCmd) {
+				if (nextEnabled) {
+					gEngfuncs.pfnClientCmd("exec ultrakill_user.cfg\n");
+				} else {
+					gEngfuncs.pfnClientCmd("exec csdm_user.cfg\n");
+				}
+			}
+		} else if (firstSync && !nextEnabled) {
+			UK_ResetTransientState(false);
 		}
 	}
 	return 1;
@@ -199,15 +216,9 @@ static int MsgFunc_UKState(const char *pszName, int iSize, void *pbuf) {
 	int activeWpn = r.ReadByte();
 
 	if (!r.Bad()) {
-		if (g_UkState.explicitlyDisabled) {
-			return 1;
-		}
+		/* UKToggle is the sole authority for enabling/disabling ULTRAKILL on the client */
 		if (!g_UkState.enabled) {
-			UK_ResetTransientState(false);
-			g_UkState.enabled = true;
-			if (gEngfuncs.Con_Printf) {
-				gEngfuncs.Con_Printf("[ULTRAKILL] Client mode ENABLED (UKState sync)\n");
-			}
+			return 1;
 		}
 		if (stamina < 0) stamina = 0;
 		if (stamina > (int)UK_MAX_STAMINA) stamina = (int)UK_MAX_STAMINA;
@@ -405,20 +416,17 @@ static void Cmd_Toggle(void) {
 
 static void Cmd_BindDefaults(void) {
 	if (!gEngfuncs.pfnClientCmd) return;
-	gEngfuncs.pfnClientCmd(
-		"bind shift \"+uk_dash\"; "
-		"bind ctrl \"+uk_slide\"; "
-		"bind c \"+uk_slam\"; "
-		"bind r \"+uk_whiplash\"; "
-		"bind f \"uk_parry\"; "
-		"bind q \"uk_coin\"; "
-		"bind 4 \"uk_railcannon\"; "
-		"bind 5 \"uk_rocket\"; "
-		"bind 2 \"uk_marksman\"; "
-		"bind 3 \"uk_shotgun\"\n"
-	);
+	gEngfuncs.pfnClientCmd("exec ultrakill_user.cfg\n");
 	if (gEngfuncs.Con_Printf) {
-		gEngfuncs.Con_Printf("[ULTRAKILL] Applied default keybinds (uk_bind_defaults)\n");
+		gEngfuncs.Con_Printf("[ULTRAKILL] Applied ULTRAKILL keybinds (exec ultrakill_user.cfg)\n");
+	}
+}
+
+static void Cmd_RestoreBinds(void) {
+	if (!gEngfuncs.pfnClientCmd) return;
+	gEngfuncs.pfnClientCmd("exec csdm_user.cfg\n");
+	if (gEngfuncs.Con_Printf) {
+		gEngfuncs.Con_Printf("[ULTRAKILL] Restored Normal CSDM keybinds (exec csdm_user.cfg)\n");
 	}
 }
 
@@ -454,6 +462,11 @@ void UK_HudInit(void) {
 		gEngfuncs.pfnAddCommand("uk_shotgun", Cmd_Shotgun);
 		gEngfuncs.pfnAddCommand("uk_toggle", Cmd_Toggle);
 		gEngfuncs.pfnAddCommand("uk_bind_defaults", Cmd_BindDefaults);
+		gEngfuncs.pfnAddCommand("uk_restore_binds", Cmd_RestoreBinds);
+	}
+
+	if (gEngfuncs.pfnRegisterVariable) {
+		g_pCvarAutoBinds = gEngfuncs.pfnRegisterVariable("uk_auto_binds", "1", FCVAR_ARCHIVE);
 	}
 
 	if (g_pMetaHookAPI && g_pMetaHookAPI->HookCLParseFuncByName) {
@@ -469,6 +482,8 @@ void UK_HudInit(void) {
 }
 
 void UK_HudVidInit(void) {
+	/* New map load or server change: start clean OFF until server sends authoritative UKToggle */
+	UK_ResetTransientState(true);
 	UK_EnsureUserMsgHooks();
 }
 
@@ -478,7 +493,8 @@ void UK_HudShutdown(void) {
 }
 
 void UK_HudReset(void) {
-	UK_ResetTransientState(true);
+	/* Preserve authoritative enabled/explicitlyDisabled across round restarts; only clear transient FX/input */
+	UK_ResetTransientState(false);
 }
 
 void UK_HudFrame(double time) {

@@ -58,7 +58,7 @@ static DLL_FUNCTIONS g_FunctionTable;
 static DLL_FUNCTIONS g_FunctionTablePost;
 
 /* CVars */
-static cvar_t g_CvarEnable        = { (char *)"uk_enable",         (char *)"1",    FCVAR_SERVER | FCVAR_EXTDLL, 1.0f, NULL };
+static cvar_t g_CvarEnable        = { (char *)"uk_enable",         (char *)"0",    FCVAR_SERVER | FCVAR_EXTDLL, 0.0f, NULL };
 static cvar_t g_CvarDashSpeed     = { (char *)"uk_dash_speed",     (char *)"1050", FCVAR_SERVER | FCVAR_EXTDLL, 1050.0f, NULL };
 static cvar_t g_CvarSlideSpeed    = { (char *)"uk_slide_speed",    (char *)"720",  FCVAR_SERVER | FCVAR_EXTDLL, 720.0f, NULL };
 static cvar_t g_CvarSlamSpeed     = { (char *)"uk_slam_speed",     (char *)"1800", FCVAR_SERVER | FCVAR_EXTDLL, 1800.0f, NULL };
@@ -108,8 +108,10 @@ static int16_t  g_WhipCdX10[33];
 static uint8_t  g_StyleRank[33];
 static int16_t  g_StylePts[33];
 static uint8_t  g_ActiveWeapon[33];
+static int8_t   g_LastSentToggleVal[33];
+static float    g_LastToggleSyncTime[33];
 
-static bool g_UkEnabled = true;
+static bool g_UkEnabled = false;
 static bool g_ForceCvarSync = true;
 static bool g_CvarsRegistered = false;
 
@@ -180,6 +182,8 @@ static void ResetPlayerState(int idx, edict_t *ent) {
 	g_StyleRank[idx]         = UK_STYLE_NONE;
 	g_StylePts[idx]          = 0;
 	g_ActiveWeapon[idx]      = UK_WPN_NONE;
+	g_LastSentToggleVal[idx] = -1;
+	g_LastToggleSyncTime[idx]= -10.0f;
 
 	if (ent && !ent->free) {
 		ent->v.fuser1 = 0.0f;
@@ -198,6 +202,11 @@ static void SendUKToggle(edict_t *ent, bool enabled) {
 	g_engfuncs.pfnMessageBegin(MSG_ONE, g_MsgToggle, NULL, ent);
 	g_engfuncs.pfnWriteByte(enabled ? 1 : 0);
 	g_engfuncs.pfnMessageEnd();
+	int idx = GetEdictIndex(ent);
+	if (IsValidPlayerIdx(idx)) {
+		g_LastSentToggleVal[idx]  = enabled ? 1 : 0;
+		g_LastToggleSyncTime[idx] = gpGlobals ? gpGlobals->time : 0.0f;
+	}
 }
 
 static void SendUKState(int idx, edict_t *ent, uint16_t stamina, uint8_t flags_mask) {
@@ -268,11 +277,25 @@ static void ApplyModeCvarsAndBroadcast(bool enabled, bool broadcast) {
 		for (int i = 1; i <= maxc; ++i) {
 			edict_t *e = GetEdictByIndex(i);
 			ResetPlayerState(i, e);
-			if (e && !e->free && e->v.deadflag == DEAD_NO) {
-				if (e->v.flags & FL_DUCKING) {
-					e->v.view_ofs[2] = UK_VIEW_OFS_DUCK;
-				} else {
-					e->v.view_ofs[2] = UK_VIEW_OFS_STAND;
+			if (e && !e->free) {
+				e->v.gravity = 0.0f;
+				e->v.fuser2 = 0.0f;
+				if (e->v.deadflag == DEAD_NO) {
+					if (e->v.flags & FL_DUCKING) {
+						e->v.view_ofs[2] = UK_VIEW_OFS_DUCK;
+					} else {
+						e->v.view_ofs[2] = UK_VIEW_OFS_STAND;
+					}
+					e->v.maxspeed = 250.0f;
+					float hspeed = sqrtf(e->v.velocity[0] * e->v.velocity[0] + e->v.velocity[1] * e->v.velocity[1]);
+					if (hspeed > 260.0f) {
+						float scale = 250.0f / hspeed;
+						e->v.velocity[0] *= scale;
+						e->v.velocity[1] *= scale;
+					}
+				}
+				if (broadcast && IsHumanConnected(e)) {
+					SendUKWhiplash(i, e);
 				}
 			}
 		}
@@ -310,7 +333,9 @@ static void Cmd_UkToggle(void) {
 	bool next_state = !g_UkEnabled;
 	if (argc >= 2) {
 		const char *arg = g_engfuncs.pfnCmd_Argv(1);
-		next_state = (atoi(arg) != 0);
+		if (arg && arg[0] != '\0') {
+			next_state = (atoi(arg) != 0);
+		}
 	}
 	if (g_pEnable) {
 		g_engfuncs.pfnCvar_DirectSet(g_pEnable, next_state ? (char *)"1" : (char *)"0");
@@ -318,7 +343,7 @@ static void Cmd_UkToggle(void) {
 		g_engfuncs.pfnCVarSetFloat("uk_enable", next_state ? 1.0f : 0.0f);
 	}
 	ApplyModeCvarsAndBroadcast(next_state, true);
-	g_engfuncs.pfnServerPrint(next_state ? "[ULTRAKILL] Mode ENABLED\n" : "[ULTRAKILL] Mode DISABLED (vanilla CS 1.6 restored)\n");
+	g_engfuncs.pfnServerPrint(next_state ? "[ULTRAKILL] Mode ENABLED\n" : "[ULTRAKILL] Mode DISABLED (Normal CSDM restored)\n");
 }
 
 static void Cmd_UkSrvWhiplash(void) {
@@ -328,6 +353,7 @@ static void Cmd_UkSrvWhiplash(void) {
 	if (!IsValidPlayerIdx(idx)) return;
 
 	bool active = (atoi(g_engfuncs.pfnCmd_Argv(2)) != 0);
+	if (!g_UkEnabled && active) return;
 	uint8_t mode = (uint8_t)atoi(g_engfuncs.pfnCmd_Argv(3));
 	int16_t tent = (int16_t)atoi(g_engfuncs.pfnCmd_Argv(4));
 	float tx = (float)atof(g_engfuncs.pfnCmd_Argv(5));
@@ -353,6 +379,7 @@ static void Cmd_UkSrvWhiplash(void) {
 
 static void Cmd_UkSrvState(void) {
 	/* uk_srv_state <player_idx> <rail_cd_x10> <whip_cd_x10> <style_rank> <style_pts> <active_uk_weapon> */
+	if (!g_UkEnabled) return;
 	if (g_engfuncs.pfnCmd_Argc() < 7) return;
 	int idx = atoi(g_engfuncs.pfnCmd_Argv(1));
 	if (!IsValidPlayerIdx(idx)) return;
@@ -375,6 +402,7 @@ static void Cmd_UkSrvState(void) {
 
 static void Cmd_UkSrvEvent(void) {
 	/* uk_srv_event <player_idx> <event_type> <param1> <param2> <label> */
+	if (!g_UkEnabled) return;
 	if (g_engfuncs.pfnCmd_Argc() < 6) return;
 	int idx = atoi(g_engfuncs.pfnCmd_Argv(1));
 	if (!IsValidPlayerIdx(idx)) return;
@@ -392,6 +420,7 @@ static void Cmd_UkSrvEvent(void) {
 
 static void Cmd_UkSrvFx(void) {
 	/* uk_srv_fx <fx_type> <x1> <y1> <z1> <x2> <y2> <z2> <r> <g> <b> */
+	if (!g_UkEnabled) return;
 	if (g_engfuncs.pfnCmd_Argc() < 11) return;
 	uint8_t fx_type = (uint8_t)atoi(g_engfuncs.pfnCmd_Argv(1));
 	float x1 = (float)atof(g_engfuncs.pfnCmd_Argv(2));
@@ -467,11 +496,12 @@ static void Hook_ServerActivate(edict_t *pEdictList, int edictCount, int clientM
 }
 
 static void Hook_StartFrame(void) {
-	bool nowEnabled = (g_pEnable ? (g_pEnable->value != 0.0f) : true);
+	bool nowEnabled = (g_pEnable ? (g_pEnable->value != 0.0f) : false);
 	if (g_ForceCvarSync || (nowEnabled != g_UkEnabled)) {
 		bool changed = (nowEnabled != g_UkEnabled);
+		bool wasForce = g_ForceCvarSync;
 		g_ForceCvarSync = false;
-		ApplyModeCvarsAndBroadcast(nowEnabled, changed);
+		ApplyModeCvarsAndBroadcast(nowEnabled, changed || wasForce);
 	} else if (g_UkEnabled) {
 		/* Keep sv_maxvelocity/sv_maxspeed valid if server.cfg or map change reset them */
 		if (g_engfuncs.pfnCVarGetFloat("sv_maxvelocity") < UK_SV_MAXVELOCITY_ON) {
@@ -479,6 +509,20 @@ static void Hook_StartFrame(void) {
 		}
 		if (g_engfuncs.pfnCVarGetFloat("sv_maxspeed") < UK_SV_MAXSPEED_ON) {
 			g_engfuncs.pfnCVarSetFloat("sv_maxspeed", UK_SV_MAXSPEED_ON);
+		}
+	}
+
+	/* Authoritative periodic 1-byte UKToggle sync so clients can never desync after HUD_VidInit/reconnect */
+	if (gpGlobals && g_MsgToggle > 0) {
+		float now = gpGlobals->time;
+		int8_t curVal = g_UkEnabled ? 1 : 0;
+		int maxc = (gpGlobals->maxClients > 0 && gpGlobals->maxClients <= 32) ? gpGlobals->maxClients : 32;
+		for (int i = 1; i <= maxc; ++i) {
+			edict_t *e = GetEdictByIndex(i);
+			if (!IsHumanConnected(e)) continue;
+			if (g_LastSentToggleVal[i] != curVal || fabsf(now - g_LastToggleSyncTime[i]) >= 2.0f) {
+				SendUKToggle(e, g_UkEnabled);
+			}
 		}
 	}
 	RETURN_META(MRES_IGNORED);
@@ -531,6 +575,9 @@ static void Hook_PlayerPreThink_Post(edict_t *pEntity) {
 			pEntity->v.iuser4 = 0;
 			pEntity->v.fuser4 = 0.0f;
 			pEntity->v.euser2 = NULL;
+			if (IsHumanConnected(pEntity)) {
+				SendUKToggle(pEntity, g_UkEnabled);
+			}
 		}
 		g_PrevDeadflag[idx] = pEntity->v.deadflag;
 	}
@@ -667,6 +714,8 @@ extern "C" void Meta_Init(void) {
 		g_StyleRank[i] = UK_STYLE_NONE;
 		g_StylePts[i] = 0;
 		g_ActiveWeapon[i] = UK_WPN_NONE;
+		g_LastSentToggleVal[i] = -1;
+		g_LastToggleSyncTime[i] = -10.0f;
 	}
 }
 

@@ -188,7 +188,7 @@ new g_pCvarCsdmFfa;
 
 /* Mode state */
 new bool:g_bPostCfgDone = false;
-new bool:g_bUkEnabled = true;
+new bool:g_bUkEnabled = false;
 new bool:g_bOrigCustomModelsSaved = false;
 new g_iOrigCustomModels = 1;
 
@@ -322,6 +322,7 @@ public plugin_init()
     register_clcmd("say /ukmenu",      "Cmd_UkMenu");
     register_clcmd("say /ukhud",       "Cmd_ToggleFallbackHud");
     register_clcmd("uk_apply_binds",   "Cmd_ApplyBinds");
+    register_clcmd("uk_restore_binds", "Cmd_RestoreBinds");
 
     /* Engine & Ham hooks */
     register_forward(FM_StartFrame, "Fwd_StartFrame");
@@ -352,14 +353,15 @@ public plugin_init()
 
 public plugin_cfg()
 {
-    new szCfgDir[128], szFile[192], szLoaded[4];
+    new szCfgDir[128], szFile[192], szLoaded[4], szAuto[4];
     get_localinfo("amxx_configsdir", szCfgDir, charsmax(szCfgDir));
     formatex(szFile, charsmax(szFile), "%s/ultrakill.cfg", szCfgDir);
     get_localinfo("uk_cfg_loaded", szLoaded, charsmax(szLoaded));
+    get_localinfo("uk_autostart", szAuto, charsmax(szAuto));
 
     if (!g_pCvarUkEnable) g_pCvarUkEnable = get_cvar_pointer("uk_enable");
     new bool:bPreserveEnable = (szLoaded[0] == '1' && g_pCvarUkEnable != 0);
-    new iPrevEnable = bPreserveEnable ? get_pcvar_num(g_pCvarUkEnable) : 1;
+    new iPrevEnable = bPreserveEnable ? get_pcvar_num(g_pCvarUkEnable) : 0;
 
     if (file_exists(szFile))
     {
@@ -371,6 +373,11 @@ public plugin_cfg()
     if (bPreserveEnable && g_pCvarUkEnable)
     {
         set_pcvar_num(g_pCvarUkEnable, iPrevEnable);
+    }
+    else if (szAuto[0] == '1' && g_pCvarUkEnable)
+    {
+        set_pcvar_num(g_pCvarUkEnable, 1);
+        set_localinfo("uk_autostart", "0");
     }
     set_localinfo("uk_cfg_loaded", "1");
 
@@ -394,13 +401,40 @@ public Task_PostCfgInit()
 
     if (g_pCvarCustomModels && !g_bOrigCustomModelsSaved)
     {
-        g_iOrigCustomModels = get_pcvar_num(g_pCvarCustomModels);
+        new szSaved[8];
+        get_localinfo("uk_orig_custom_models", szSaved, charsmax(szSaved));
+        if (szSaved[0] != 0)
+        {
+            g_iOrigCustomModels = str_to_num(szSaved);
+        }
+        else
+        {
+            g_iOrigCustomModels = get_pcvar_num(g_pCvarCustomModels);
+            num_to_str(g_iOrigCustomModels, szSaved, charsmax(szSaved));
+            set_localinfo("uk_orig_custom_models", szSaved);
+        }
         g_bOrigCustomModelsSaved = true;
     }
 
     g_bPostCfgDone = true;
     g_bUkEnabled = IsUkCvarEnabled();
-    ApplyAmxxMode(g_bUkEnabled, false);
+    if (g_bUkEnabled)
+    {
+        ApplyAmxxMode(true, false);
+    }
+}
+
+public plugin_pause()
+{
+    if (g_bUkEnabled || IsUkCvarEnabled())
+    {
+        SetUkMode(false, true);
+    }
+}
+
+public plugin_unpause()
+{
+    g_bUkEnabled = IsUkCvarEnabled();
 }
 
 public client_putinserver(id)
@@ -442,6 +476,27 @@ SyncModeFromCvar(bool:bAnnounce)
     }
 }
 
+SetUkMode(bool:bNext, bool:bAnnounce)
+{
+    if (!g_pCvarUkEnable)
+    {
+        g_pCvarUkEnable = get_cvar_pointer("uk_enable");
+    }
+    if (g_pCvarUkEnable)
+    {
+        set_pcvar_num(g_pCvarUkEnable, bNext ? 1 : 0);
+    }
+    server_cmd("uk_toggle %d", bNext ? 1 : 0);
+    server_exec();
+
+    new bool:bChanged = (bNext != g_bUkEnabled);
+    g_bUkEnabled = bNext;
+    if (bChanged || !bNext)
+    {
+        ApplyAmxxMode(bNext, bAnnounce && bChanged);
+    }
+}
+
 public Cmd_ClientToggle(id)
 {
     if (!CanClientToggle(id))
@@ -450,18 +505,17 @@ public Cmd_ClientToggle(id)
         return PLUGIN_HANDLED;
     }
 
+    new bool:bNext = !IsUkCvarEnabled();
     if (read_argc() >= 2)
     {
         new szArg[8];
         read_argv(1, szArg, charsmax(szArg));
-        server_cmd("uk_toggle %d", str_to_num(szArg) != 0 ? 1 : 0);
+        if (szArg[0] != 0)
+        {
+            bNext = (str_to_num(szArg) != 0);
+        }
     }
-    else
-    {
-        server_cmd("uk_toggle");
-    }
-    server_exec();
-    SyncModeFromCvar(true);
+    SetUkMode(bNext, true);
     return PLUGIN_HANDLED;
 }
 
@@ -473,9 +527,7 @@ public Cmd_SayToggle(id)
         return PLUGIN_HANDLED;
     }
 
-    server_cmd("uk_toggle");
-    server_exec();
-    SyncModeFromCvar(true);
+    SetUkMode(!IsUkCvarEnabled(), true);
     return PLUGIN_HANDLED;
 }
 
@@ -493,6 +545,13 @@ public Cmd_ApplyBinds(id)
     return PLUGIN_HANDLED;
 }
 
+public Cmd_RestoreBinds(id)
+{
+    client_cmd(id, "exec csdm_user.cfg");
+    client_print(id, print_chat, "[ULTRAKILL] Executed csdm_user.cfg (restored Normal CSDM binds).");
+    return PLUGIN_HANDLED;
+}
+
 public Cmd_UkMenu(id)
 {
     ShowUkMenu(id);
@@ -507,19 +566,20 @@ ShowUkMenu(id)
     }
 
     new szTitle[96];
-    formatex(szTitle, charsmax(szTitle), "\yULTRAKILL Mod Menu \w[%s\w]", g_bUkEnabled ? "\gON" : "\rOFF");
+    formatex(szTitle, charsmax(szTitle), "\yULTRAKILL Mode Menu \w[%s\w]", g_bUkEnabled ? "\gON - ULTRAKILL" : "\rOFF - Normal CSDM");
     new menu = menu_create(szTitle, "MenuHandler_Uk");
 
     new szItem[96];
-    formatex(szItem, charsmax(szItem), "Toggle ULTRAKILL Mode (%s)", g_bUkEnabled ? "Disable -> CS 1.6" : "Enable -> ULTRAKILL");
+    formatex(szItem, charsmax(szItem), "Switch Mode: %s", g_bUkEnabled ? "Disable -> Normal CSDM" : "Enable -> ULTRAKILL");
     menu_additem(menu, szItem, "1");
-    menu_additem(menu, "Apply Default ULTRAKILL Binds (exec ultrakill_user.cfg)", "2");
+    menu_additem(menu, "Apply ULTRAKILL Binds (exec ultrakill_user.cfg)", "2");
+    menu_additem(menu, "Restore Normal CSDM Binds (exec csdm_user.cfg)", "3");
 
     formatex(szItem, charsmax(szItem), "Toggle AMXX Fallback HUD [%s]", g_bFallbackHud[id] ? "ON" : "OFF");
-    menu_additem(menu, szItem, "3");
+    menu_additem(menu, szItem, "4");
 
-    menu_additem(menu, "Give Marksman + Shotgun (CS 1.6 Arsenal)", "4");
-    menu_additem(menu, "Print Commands & Binds to Console", "5");
+    menu_additem(menu, "Give Marksman + Shotgun (ULTRAKILL Arsenal)", "5");
+    menu_additem(menu, "Print Commands & Binds to Console", "6");
 
     menu_setprop(menu, MPROP_EXIT, MEXIT_ALL);
     menu_display(id, menu, 0);
@@ -543,9 +603,7 @@ public MenuHandler_Uk(id, menu, item)
         {
             if (CanClientToggle(id))
             {
-                server_cmd("uk_toggle");
-                server_exec();
-                SyncModeFromCvar(true);
+                SetUkMode(!IsUkCvarEnabled(), true);
             }
             else
             {
@@ -560,10 +618,15 @@ public MenuHandler_Uk(id, menu, item)
         }
         case 3:
         {
-            Cmd_ToggleFallbackHud(id);
+            Cmd_RestoreBinds(id);
             ShowUkMenu(id);
         }
         case 4:
+        {
+            Cmd_ToggleFallbackHud(id);
+            ShowUkMenu(id);
+        }
+        case 5:
         {
             if (g_bUkEnabled && is_user_alive(id))
             {
@@ -580,7 +643,7 @@ public MenuHandler_Uk(id, menu, item)
                 client_print(id, print_chat, "[ULTRAKILL] Must be alive with ULTRAKILL mode enabled.");
             }
         }
-        case 5:
+        case 6:
         {
             client_print(id, print_console, "=== ULTRAKILL Mod Controls ===");
             client_print(id, print_console, "  +uk_dash (SHIFT)     : Directional Dash + i-frames");
@@ -591,7 +654,8 @@ public MenuHandler_Uk(id, menu, item)
             client_print(id, print_console, "  uk_railcannon (X)    : Piercing Railcannon (ULTRARICOSHOT)");
             client_print(id, print_console, "  uk_rocket (Z)        : Rocket Launcher (Rocket Jump / Airshot)");
             client_print(id, print_console, "  uk_marksman (F4)     : Equip Marksman (Deagle)");
-            client_print(id, print_console, "  uk_toggle (F9)       : Toggle ULTRAKILL ON/OFF");
+            client_print(id, print_console, "  uk_toggle (F9)       : Switch Normal CSDM <-> ULTRAKILL");
+            client_print(id, print_console, "  amx_uk_menu (F8)     : Open ULTRAKILL Mode Menu");
             client_print(id, print_chat, "[ULTRAKILL] Controls printed to your console (~).");
         }
     }
@@ -656,6 +720,10 @@ ApplyAmxxMode(bool:bEnabled, bool:bAnnounce)
 
         for (new i = 1; i <= MaxClients; i++)
         {
+            remove_task(i + TASK_SPAWN_GIVE);
+            g_bAddedOnGround[i] = false;
+            g_bModifiedAttackVel[i] = false;
+
             if (!is_user_connected(i))
             {
                 continue;
@@ -713,23 +781,15 @@ ApplyAmxxMode(bool:bEnabled, bool:bAnnounce)
             }
         }
 
+        /* Unpause custom_fog/abilities/valorant_kills AFTER resetting base FOV 90 so custom_fog::plugin_unpause() restores player FOV, skins, sounds & fog */
         UnpauseConflictingPlugins();
-
-        /* Re-apply FOV 90 after custom_fog unpauses so custom_fog restores player FOV if enabled */
-        for (new i = 1; i <= MaxClients; i++)
-        {
-            if (is_user_connected(i) && !is_user_bot(i))
-            {
-                SendSetFOV(i, 90);
-            }
-        }
 
         server_cmd("uk_bots_sync");
         server_exec();
 
         if (bAnnounce)
         {
-            client_print(0, print_chat, "[ULTRAKILL] Mode DISABLED! Classic CS 1.6 restored.");
+            client_print(0, print_chat, "[ULTRAKILL] Mode DISABLED! Normal CSDM restored.");
             client_cmd(0, "spk fvox/deactivated");
         }
     }
@@ -2474,7 +2534,7 @@ ResetPlayerUkData(id)
 
 SyncPlayerState(id)
 {
-    if (!is_user_connected(id) || is_user_bot(id))
+    if (!g_bUkEnabled || !is_user_connected(id) || is_user_bot(id))
     {
         return;
     }
@@ -2589,7 +2649,7 @@ HealPlayerCapped(id, iAmount)
 
 SendUKEvent(id, iEvtType, iParam1, iParam2, const szLabel[])
 {
-    if (!is_user_connected(id) || is_user_bot(id))
+    if (!g_bUkEnabled || !is_user_connected(id) || is_user_bot(id))
     {
         return;
     }
@@ -2614,6 +2674,10 @@ SendUKEvent(id, iEvtType, iParam1, iParam2, const szLabel[])
 
 SendUKFx(iFxType, Float:x1, Float:y1, Float:z1, Float:x2, Float:y2, Float:z2, r, g, b)
 {
+    if (!g_bUkEnabled)
+    {
+        return;
+    }
     if (!g_msgUKFx)
     {
         g_msgUKFx = get_user_msgid("UKFx");

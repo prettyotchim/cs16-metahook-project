@@ -16,6 +16,7 @@ struct UKStyleFeedEntry {
 struct UKClientState {
 	bool enabled;
 	bool explicitlyDisabled;
+	bool hasReceivedToggle;
 
 	/* Server-replicated HUD & ability state (UKState) */
 	uint16_t serverStamina;

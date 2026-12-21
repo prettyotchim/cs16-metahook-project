@@ -99,7 +99,7 @@ if exist "%CLI_CFG%" if not exist "%CLI_CFG_BAK%" copy /Y "%CLI_CFG%" "%CLI_CFG_
 if "%BAK_ERR%"=="1" goto ERR_CONFIG
 
 echo [3/5] Запуск локального ReHLDS на карте uk_arena (порт 27016)...
-start "ULTRAKILL ReHLDS Server" /D "%SRV_DIR%" /AFFINITY %SRV_AFFINITY% /ABOVENORMAL "%HLDS_EXE%" -game cstrike -console -noipx -insecure +ip 0.0.0.0 +port 27016 +maxplayers 20 +sv_lan 1 +map uk_arena +uk_enable 1 +sys_ticrate 1000 +sv_rehlds_stringcmdrate_max_burst 5000 +sv_rehlds_stringcmdrate_max_avg 2000 +sv_rehlds_stringcmdrate_burst_punish -1 +sv_rehlds_stringcmdrate_avg_punish -1 +sv_rehlds_movecmdrate_max_burst 5000 +sv_rehlds_movecmdrate_max_avg 2000 +sv_rehlds_movecmdrate_burst_punish -1 +sv_rehlds_movecmdrate_avg_punish -1
+start "ULTRAKILL ReHLDS Server" /D "%SRV_DIR%" /AFFINITY %SRV_AFFINITY% /ABOVENORMAL "%HLDS_EXE%" -game cstrike -console -noipx -insecure +ip 0.0.0.0 +port 27016 +maxplayers 20 +sv_lan 1 +map uk_arena +localinfo uk_autostart 1 +uk_enable 1 +sys_ticrate 1000 +sv_rehlds_stringcmdrate_max_burst 5000 +sv_rehlds_stringcmdrate_max_avg 2000 +sv_rehlds_stringcmdrate_burst_punish -1 +sv_rehlds_stringcmdrate_avg_punish -1 +sv_rehlds_movecmdrate_max_burst 5000 +sv_rehlds_movecmdrate_max_avg 2000 +sv_rehlds_movecmdrate_burst_punish -1 +sv_rehlds_movecmdrate_avg_punish -1
 
 set "WAIT_SRV=0"
 :WAIT_HLDS_READY
