@@ -217,6 +217,7 @@ void Frametime_VidInit(void)
 	else if (scrinfo.iHeight >= 1000) scale = 1.15f;
 	else                             scale = 1.0f;
 
+	float prevScale = g_flCurrentScale;
 	g_flCurrentScale = scale;
 
 	if (!g_bImGuiInitialized)
@@ -240,7 +241,13 @@ void Frametime_VidInit(void)
 	{
 		if (g_pImGuiContext)
 			ImGui::SetCurrentContext(g_pImGuiContext);
-		LoadHighResFonts(scale);
+		ImGuiIO& io = ImGui::GetIO();
+		if (fabsf(scale - prevScale) > 0.01f || !g_pFontRegular || !io.Fonts->TexID)
+		{
+			ImGui_ImplOpenGL2_DestroyFontsTexture();
+			LoadHighResFonts(scale);
+			ImGui_ImplOpenGL2_CreateFontsTexture();
+		}
 	}
 }
 
@@ -248,6 +255,8 @@ void Frametime_Reset(void)
 {
 	g_HistoryCount = 0;
 	g_HistoryHead = 0;
+	g_SmoothFPS = 0.0f;
+	g_SmoothMS = 0.0f;
 	g_bMenuOpen = false;
 	if (gEngfuncs.pfnSetMouseEnable)
 		gEngfuncs.pfnSetMouseEnable(0);
