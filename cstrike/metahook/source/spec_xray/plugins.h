@@ -27,5 +27,6 @@ int  HUD_CL_IsThirdPerson(void);
 void HUD_CL_CameraOffset(float *ofs);
 void HUD_V_CalcRefdef(struct ref_params_s *pparams);
 void HUD_CAM_Think(void);
+void HUD_DrawTransparentTriangles(void);
 int  HUD_GetStudioModelInterface(int version, struct r_studio_interface_s **ppinterface, struct engine_studio_api_s *pstudio);
 

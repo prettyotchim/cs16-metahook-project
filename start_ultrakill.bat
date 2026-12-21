@@ -37,13 +37,20 @@ if not exist "%UK_MAP%" set "MISSING_FILE=%UK_MAP%"
 if not exist "%UK_CFG%" set "MISSING_FILE=%UK_CFG%"
 if defined MISSING_FILE goto ERR_MISSING
 
-:: Dynamic CPU affinity (same scheme as start_game.bat)
+:: Dynamic hybrid-aware CPU affinity (all P-cores to Client, 4 E-cores to Server)
 set "CORES=%NUMBER_OF_PROCESSORS%"
 if "%CORES%"=="" set "CORES=4"
 set "CLI_AFFINITY=3"
 set "SRV_AFFINITY=C"
 if %CORES% LEQ 2 set "SRV_AFFINITY=3"
-if %CORES% GTR 4 set "SRV_AFFINITY=3C"
+if %CORES% GTR 4 (
+    set "CLI_AFFINITY=F"
+    set "SRV_AFFINITY=F0"
+)
+if exist "metahook_launcher.exe" for /f "tokens=1,2" %%A in ('metahook_launcher.exe -print-affinity 2^>nul') do (
+    set "CLI_AFFINITY=%%A"
+    set "SRV_AFFINITY=%%B"
+)
 
 :: Ensure rehlds_server junctions exist
 if not exist "%SRV_DIR%\cstrike" mklink /J "%SRV_DIR%\cstrike" "%CS_DIR%" >nul 2>&1

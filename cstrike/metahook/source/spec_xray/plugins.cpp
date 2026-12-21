@@ -54,6 +54,7 @@ void IPluginsV4::LoadClient(cl_exportfuncs_t *pExportFunc)
 	pExportFunc->CL_CameraOffset = HUD_CL_CameraOffset;
 	pExportFunc->V_CalcRefdef = HUD_V_CalcRefdef;
 	pExportFunc->CAM_Think = HUD_CAM_Think;
+	pExportFunc->HUD_DrawTransparentTriangles = HUD_DrawTransparentTriangles;
 	pExportFunc->HUD_GetStudioModelInterface = HUD_GetStudioModelInterface;
 }
 
@@ -63,7 +64,7 @@ void IPluginsV4::ExitGame(int iResult)
 
 const char *IPluginsV4::GetVersion(void)
 {
-	return "2.4.0 [" __DATE__ " " __TIME__ "]";
+	return "2.5.0 [" __DATE__ " " __TIME__ "]";
 }
 
 EXPOSE_SINGLE_INTERFACE(IPluginsV4, IPluginsV4, METAHOOK_PLUGIN_API_VERSION_V4);
@@ -135,7 +136,7 @@ static void EnsureClientCamThirdPersonPtr(void)
 static inline void SyncClientThirdPersonState(void)
 {
 	EnsureClientCamThirdPersonPtr();
-	if (g_pClientCamThirdPerson && !IsBadWritePtr(g_pClientCamThirdPerson, sizeof(int)))
+	if (SpecXRay_IsValidUserPtr(g_pClientCamThirdPerson))
 	{
 		*g_pClientCamThirdPerson = SpecXRay_IsThirdPersonActive() ? 1 : 0;
 	}
@@ -330,6 +331,15 @@ void HUD_CAM_Think(void)
 		gExportfuncs.CAM_Think();
 }
 
+void HUD_DrawTransparentTriangles(void)
+{
+	// Capture clean 3D OpenGL ModelView*Projection matrix once per frame for zero-overhead WorldToScreen
+	SpecXRay_CaptureViewProjMatrix();
+
+	if (gExportfuncs.HUD_DrawTransparentTriangles)
+		gExportfuncs.HUD_DrawTransparentTriangles();
+}
+
 #include <r_studioint.h>
 #include <cl_entity.h>
 #include <com_model.h>
@@ -388,6 +398,7 @@ static void (*g_pfnStudioSetHeader)(void *header) = NULL;
 static void (*g_pfnSetupRenderer)(int rendermode) = NULL;
 static void (*g_pfnRestoreRenderer)(void) = NULL;
 static void (*g_pfnGL_SetRenderMode)(int mode) = NULL;
+static void (*g_pfnGL_StudioDrawShadow)(void) = NULL;
 
 static struct model_s *g_pCurrentRenderModel = NULL;
 static studiohdr_t *g_pCurrentStudioHeader = NULL;
@@ -454,7 +465,7 @@ static void __attribute__((thiscall)) Hook_StudioSaveBones(void *pthis)
 		g_pfnStudioSaveBones(pthis);
 	}
 
-	if (pthis && !IsBadReadPtr(pthis, 0x50))
+	if (SpecXRay_IsValidUserPtr(pthis))
 	{
 		// In GoldSrc CStudioModelRenderer:
 		// *(cl_entity_t **)((char *)pthis + 0x30) is m_pCurrentEntity
@@ -464,7 +475,7 @@ static void __attribute__((thiscall)) Hook_StudioSaveBones(void *pthis)
 
 		// STRICT CHECK: Only process valid player models [1..32]
 		// Never allow dropped weapons, viewmodels, or world entities to touch player bone caches
-		if (!pEnt || IsBadReadPtr(pEnt, sizeof(cl_entity_t)) || pEnt->index < 1 || pEnt->index > 32)
+		if (!SpecXRay_IsValidUserPtr(pEnt) || pEnt->index < 1 || pEnt->index > 32)
 			return;
 
 		int pIdx = pEnt->index;
@@ -584,11 +595,14 @@ void StudioRenderer_Shutdown(void)
 				g_pEngineStudio->RestoreRenderer = g_pfnRestoreRenderer;
 			if (g_pfnGL_SetRenderMode)
 				g_pEngineStudio->GL_SetRenderMode = g_pfnGL_SetRenderMode;
+			if (g_pfnGL_StudioDrawShadow)
+				g_pEngineStudio->GL_StudioDrawShadow = g_pfnGL_StudioDrawShadow;
 			VirtualProtect(g_pEngineStudio, sizeof(engine_studio_api_t), oldProtect, &oldProtect);
 		}
 		g_pfnSetupRenderer = NULL;
 		g_pfnRestoreRenderer = NULL;
 		g_pfnGL_SetRenderMode = NULL;
+		g_pfnGL_StudioDrawShadow = NULL;
 	}
 }
 
@@ -661,10 +675,11 @@ void SpecXRay_DrawPlayerModelGlow(int playerIndex, int flags, struct entity_stat
 }
 
 static bool s_bInGlowDraw = false;
+static bool s_bSkipHiddenMesh = false;
 
 static void Hook_SetupRenderer(int rendermode)
 {
-	if (s_bInGlowDraw)
+	if (s_bInGlowDraw || s_bSkipHiddenMesh)
 		return;
 
 	if (g_pfnSetupRenderer)
@@ -673,7 +688,7 @@ static void Hook_SetupRenderer(int rendermode)
 
 static void Hook_RestoreRenderer(void)
 {
-	if (s_bInGlowDraw)
+	if (s_bInGlowDraw || s_bSkipHiddenMesh)
 		return;
 
 	if (g_pfnRestoreRenderer)
@@ -682,11 +697,20 @@ static void Hook_RestoreRenderer(void)
 
 static void Hook_GL_SetRenderMode(int mode)
 {
-	if (s_bInGlowDraw)
+	if (s_bInGlowDraw || s_bSkipHiddenMesh)
 		return;
 
 	if (g_pfnGL_SetRenderMode)
 		g_pfnGL_SetRenderMode(mode);
+}
+
+static void Hook_GL_StudioDrawShadow(void)
+{
+	if (s_bInGlowDraw || s_bSkipHiddenMesh)
+		return;
+
+	if (g_pfnGL_StudioDrawShadow)
+		g_pfnGL_StudioDrawShadow();
 }
 
 static void* Glow_GetGLProc(const char* name)
@@ -820,11 +844,31 @@ static void __attribute__((thiscall)) Hook_StudioDrawPoints(void *pthis)
 		return;
 	}
 
+	// Fast-path for safely occluded players behind walls (SPEC_RENDER_BONES_ONLY):
+	// StudioSetupBones + Hook_StudioSaveBones have ALREADY captured 100% native bones!
+	// Run safety bone-capture fallback if needed, then skip all 3D mesh/weapon OpenGL calls.
+	if (s_bSkipHiddenMesh)
+	{
+		if (SpecXRay_IsValidUserPtr(pthis))
+		{
+			cl_entity_t *pCurEntSkip = *(cl_entity_t **)((char *)pthis + 0x30);
+			if (!SpecXRay_IsValidUserPtr(pCurEntSkip))
+				pCurEntSkip = NULL;
+			int pIdxSkip = (pCurEntSkip && pCurEntSkip->index >= 1 && pCurEntSkip->index <= 32) ? pCurEntSkip->index : g_CurrentDrawingPlayer;
+			if (pIdxSkip >= 1 && pIdxSkip <= 32 && !g_PlayerCapturedThisDraw[pIdxSkip])
+			{
+				studiohdr_t *hdrSkip = *(studiohdr_t **)((char *)pthis + 0x44);
+				CheckAndCapturePlayerBones(hdrSkip ? hdrSkip : g_pCurrentStudioHeader, pCurEntSkip);
+			}
+		}
+		return;
+	}
+
 	// Suppress server-injected team GlowShell before drawing base model
-	if (pthis && !IsBadReadPtr(pthis, 0x50))
+	if (SpecXRay_IsValidUserPtr(pthis))
 	{
 		cl_entity_t *pEntCheck = *(cl_entity_t **)((char *)pthis + 0x30);
-		if (pEntCheck && !IsBadReadPtr(pEntCheck, sizeof(cl_entity_t)))
+		if (SpecXRay_IsValidUserPtr(pEntCheck))
 		{
 			if (pEntCheck->curstate.renderfx == 19 /* kRenderFxGlowShell */)
 			{
@@ -837,11 +881,11 @@ static void __attribute__((thiscall)) Hook_StudioDrawPoints(void *pthis)
 	if (g_pfnStudioDrawPoints)
 		g_pfnStudioDrawPoints(pthis);
 
-	if (!pthis || IsBadReadPtr(pthis, 0x50))
+	if (!SpecXRay_IsValidUserPtr(pthis))
 		return;
 
 	cl_entity_t *pCurEnt = *(cl_entity_t **)((char *)pthis + 0x30);
-	if (pCurEnt && IsBadReadPtr(pCurEnt, sizeof(cl_entity_t)))
+	if (!SpecXRay_IsValidUserPtr(pCurEnt))
 		pCurEnt = NULL;
 
 	int pIdx = (pCurEnt && pCurEnt->index >= 1 && pCurEnt->index <= 32) ? pCurEnt->index : g_CurrentDrawingPlayer;
@@ -851,7 +895,7 @@ static void __attribute__((thiscall)) Hook_StudioDrawPoints(void *pthis)
 	if (!pCurEnt)
 		pCurEnt = gEngfuncs.GetEntityByIndex(pIdx);
 
-	if (!pCurEnt || IsBadReadPtr(pCurEnt, sizeof(cl_entity_t)))
+	if (!SpecXRay_IsValidUserPtr(pCurEnt))
 		return;
 
 	if (!g_PlayerCapturedThisDraw[pIdx])
@@ -1079,11 +1123,19 @@ static int Hook_StudioDrawModel(int flags)
 
 static int Hook_StudioDrawPlayer(int flags, struct entity_state_s *pplayer)
 {
+	bool bPerf = SpecXRay_IsPerfOverlayActive();
+	LARGE_INTEGER qpcStart = { 0 }, qpcFreq = { 0 };
+	if (bPerf)
+	{
+		QueryPerformanceFrequency(&qpcFreq);
+		QueryPerformanceCounter(&qpcStart);
+	}
+
 	int prevPlayer = g_CurrentDrawingPlayer;
-	int pNum = (pplayer && !IsBadReadPtr(pplayer, sizeof(*pplayer)) && pplayer->number >= 1 && pplayer->number < 33) ? pplayer->number : 0;
+	int pNum = (SpecXRay_IsValidUserPtr(pplayer) && pplayer->number >= 1 && pplayer->number < 33) ? pplayer->number : 0;
 
 	cl_entity_t *pCurEnt = (g_pEngineStudio && g_pEngineStudio->GetCurrentEntity) ? g_pEngineStudio->GetCurrentEntity() : NULL;
-	if (pCurEnt && IsBadReadPtr(pCurEnt, sizeof(*pCurEnt)))
+	if (!SpecXRay_IsValidUserPtr(pCurEnt))
 		pCurEnt = NULL;
 
 	if ((pNum < 1 || pNum > 32) && pCurEnt && pCurEnt->index >= 1 && pCurEnt->index <= 32)
@@ -1096,6 +1148,40 @@ static int Hook_StudioDrawPlayer(int flags, struct entity_state_s *pplayer)
 	if (pNum >= 1 && pNum <= 32)
 	{
 		g_PlayerCapturedThisDraw[pNum] = false;
+	}
+
+	if (g_pfnStudioDrawPlayer && !g_ppvStudioDrawPointsSlot)
+	{
+		HookStudioRenderer((void *)g_pfnStudioDrawPlayer);
+	}
+
+	// Smart Occlusion Mesh Culling:
+	// - SPEC_RENDER_SKIP_ALL: player is safely occluded/behind camera and doesn't need bones or events
+	// - SPEC_RENDER_BONES_ONLY: player is safely occluded behind a wall, X-Ray skeleton/head ON ->
+	//     run native StudioSetupBones + Hook_StudioSaveBones, skip all 3D mesh/weapon/shadow OpenGL draws!
+	// - SPEC_RENDER_FULL_VISIBLE: visible, close-range, peeking hysteresis, glow ON, or local 3rd-person
+	int renderMode = SPEC_RENDER_FULL_VISIBLE;
+	if (pNum >= 1 && pNum <= 32 && g_ppvStudioDrawPointsSlot != NULL)
+	{
+		renderMode = SpecXRay_EvaluatePlayerRenderMode(pNum, pplayer, pCurEnt);
+		// Preserve animation events if engine specifically requested STUDIO_EVENTS
+		if (renderMode == SPEC_RENDER_SKIP_ALL && (flags & 0x2 /* STUDIO_EVENTS */))
+		{
+			renderMode = SPEC_RENDER_BONES_ONLY;
+		}
+	}
+
+	if (renderMode == SPEC_RENDER_SKIP_ALL)
+	{
+		g_CurrentDrawingPlayer = prevPlayer;
+		if (bPerf && qpcFreq.QuadPart > 0)
+		{
+			LARGE_INTEGER qpcEnd;
+			QueryPerformanceCounter(&qpcEnd);
+			double ms = (double)(qpcEnd.QuadPart - qpcStart.QuadPart) * 1000.0 / (double)qpcFreq.QuadPart;
+			SpecXRay_PerfAddStudioTime(ms, renderMode);
+		}
+		return 0;
 	}
 
 	cl_entity_t *pLocal = SafeGetLocalPlayer();
@@ -1190,13 +1276,20 @@ static int Hook_StudioDrawPlayer(int flags, struct entity_state_s *pplayer)
 	int res = 0;
 	if (g_pfnStudioDrawPlayer)
 	{
-		if (!g_ppvStudioDrawPointsSlot)
+		bool prevSkipMesh = s_bSkipHiddenMesh;
+		if (renderMode == SPEC_RENDER_BONES_ONLY)
 		{
-			HookStudioRenderer((void *)g_pfnStudioDrawPlayer);
+			s_bSkipHiddenMesh = true;
 		}
 
 		res = g_pfnStudioDrawPlayer(flags, pplayer);
-		SpecXRay_DrawPlayerModelGlow(pNum, flags, pplayer);
+
+		s_bSkipHiddenMesh = prevSkipMesh;
+
+		if (renderMode == SPEC_RENDER_FULL_VISIBLE)
+		{
+			SpecXRay_DrawPlayerModelGlow(pNum, flags, pplayer);
+		}
 	}
 
 	if (bModifiedAngles)
@@ -1232,6 +1325,15 @@ static int Hook_StudioDrawPlayer(int flags, struct entity_state_s *pplayer)
 	}
 
 	g_CurrentDrawingPlayer = prevPlayer;
+
+	if (bPerf && qpcFreq.QuadPart > 0)
+	{
+		LARGE_INTEGER qpcEnd;
+		QueryPerformanceCounter(&qpcEnd);
+		double ms = (double)(qpcEnd.QuadPart - qpcStart.QuadPart) * 1000.0 / (double)qpcFreq.QuadPart;
+		SpecXRay_PerfAddStudioTime(ms, renderMode);
+	}
+
 	return res;
 }
 
@@ -1284,6 +1386,12 @@ int HUD_GetStudioModelInterface(int version, struct r_studio_interface_s **ppint
 		{
 			g_pfnGL_SetRenderMode = pstudio->GL_SetRenderMode;
 			pstudio->GL_SetRenderMode = Hook_GL_SetRenderMode;
+		}
+
+		if (pstudio->GL_StudioDrawShadow && pstudio->GL_StudioDrawShadow != Hook_GL_StudioDrawShadow)
+		{
+			g_pfnGL_StudioDrawShadow = pstudio->GL_StudioDrawShadow;
+			pstudio->GL_StudioDrawShadow = Hook_GL_StudioDrawShadow;
 		}
 
 		VirtualProtect(pstudio, sizeof(engine_studio_api_t), oldProtect, &oldProtect);

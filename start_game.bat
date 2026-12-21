@@ -3,7 +3,7 @@ chcp 65001 >nul
 title Counter-Strike 1.6 MetaHook HD Launcher
 cd /d "%~dp0"
 
-:: Dynamic affinity calculation based on logical CPU count
+:: Dynamic hybrid-aware affinity calculation (gives Client all P-cores for GoldSrc + OpenGL driver, Server separate E-cores)
 set CORES=%NUMBER_OF_PROCESSORS%
 if "%CORES%"=="" set CORES=4
 
@@ -14,11 +14,16 @@ if %CORES% LEQ 2 (
     set CLI_AFFINITY=3
     set SRV_AFFINITY=C
 ) else if %CORES% LEQ 7 (
-    set CLI_AFFINITY=3
-    set SRV_AFFINITY=3C
+    set CLI_AFFINITY=7
+    set SRV_AFFINITY=38
 ) else (
-    set CLI_AFFINITY=3
-    set SRV_AFFINITY=3C
+    set CLI_AFFINITY=F
+    set SRV_AFFINITY=F0
+)
+
+if exist "metahook_launcher.exe" for /f "tokens=1,2" %%A in ('metahook_launcher.exe -print-affinity 2^>nul') do (
+    set "CLI_AFFINITY=%%A"
+    set "SRV_AFFINITY=%%B"
 )
 
 :: Ensure junctions in rehlds_server if missing

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <stdint.h>
 #include <metahook.h>
 #include <cvardef.h>
 #include <entity_state.h>
@@ -45,6 +46,8 @@ extern cvar_t *spec_xray_glow_color;
 extern cvar_t *spec_xray_glow_team_col;
 extern cvar_t *spec_xray_glow_team;
 extern cvar_t *spec_xray_glow_wall;
+extern cvar_t *spec_xray_cull_hidden;
+extern cvar_t *spec_xray_perf;
 
 // Third-Person Mode CVars
 extern cvar_t *spec_tp;
@@ -114,6 +117,10 @@ enum SpecXRayPlayerRenderMode
 
 int  SpecXRay_EvaluatePlayerRenderMode(int playerIndex, struct entity_state_s *pplayer, struct cl_entity_s *pEnt);
 bool SpecXRay_ShouldCaptureBonesForPlayer(int playerIndex, struct cl_entity_s *pEnt);
+void SpecXRay_CaptureViewProjMatrix(void);
+bool SpecXRay_IsPerfOverlayActive(void);
+void SpecXRay_PerfAddStudioTime(double ms, int renderMode);
+void SpecXRay_PerfSetHudTime(double ms);
 
 struct PlayerBoneMapping
 {
@@ -149,12 +156,18 @@ bool SpecXRay_ShouldGlowPlayer(int playerIndex, struct cl_entity_s *pEnt = NULL)
 bool SpecXRay_ShouldGlowPlayerModel(int playerIndex, struct cl_entity_s *pEnt = NULL);
 void SpecXRay_DrawPlayerModelGlow(int playerIndex, int flags, struct entity_state_s *pplayer);
 
+static inline bool SpecXRay_IsValidUserPtr(const void *ptr)
+{
+	uintptr_t addr = (uintptr_t)ptr;
+	return (addr >= 0x10000u && addr < 0xFFF00000u);
+}
+
 static inline struct cl_entity_s* SafeGetLocalPlayer(void)
 {
 	if (!gEngfuncs.GetLocalPlayer)
 		return NULL;
 	struct cl_entity_s *pLocal = gEngfuncs.GetLocalPlayer();
-	if (!pLocal || IsBadReadPtr(pLocal, sizeof(struct cl_entity_s)))
+	if (!SpecXRay_IsValidUserPtr(pLocal))
 		return NULL;
 	if (pLocal->index < 1 || pLocal->index > 32)
 		return NULL;
@@ -165,6 +178,7 @@ static inline struct cl_entity_s* SafeGetLocalPlayer(void)
 struct ImDrawList;
 struct ImFont;
 void SpecXRay_RenderInGameHUD(ImDrawList* drawList, int screenW, int screenH, float scale, ImFont* pFontSmall, ImFont* pFontBoldSmall);
+void SpecXRay_RenderPerfOverlay(ImDrawList* drawList, int screenW, int screenH, float scale, ImFont* pFontSmall);
 void SpecXRay_DrawEnemyGlow_Aura(ImDrawList* drawList, int playerIndex, struct cl_entity_s *pEnt, const float entOrigin[3], const float camPos[3], const float camFwd[3], float screenW, float screenH, float scale, int r, int g, int b, int curAlpha, float boxX, float boxY, float boxW, float boxH);
 #endif
 

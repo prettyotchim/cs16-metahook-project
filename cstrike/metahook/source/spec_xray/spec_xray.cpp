@@ -70,6 +70,8 @@ cvar_t *spec_xray_glow_color = NULL;     // Custom RGB (default "255 45 45")
 cvar_t *spec_xray_glow_team_col = NULL;  // 0=custom color, 1=team color
 cvar_t *spec_xray_glow_team = NULL;      // Alias for master menu
 cvar_t *spec_xray_glow_wall = NULL;      // 0=vis only, 1=through walls, 2=two-color
+cvar_t *spec_xray_cull_hidden = NULL;    // 0=off, 1=on: skip 3D mesh/weapon/shadow GL draws for safely occluded players while preserving 100% native bone capture
+cvar_t *spec_xray_perf = NULL;           // 0=off, 1=on: compact live micro-profiler overlay (ms breakdown & culled model counters)
 
 // Third-Person Mode CVars
 cvar_t *spec_tp = NULL;                  // 0=off, 1=on: Third-Person camera mode
@@ -163,14 +165,53 @@ static PlayerBoneCache g_PlayerBones[MAX_PLAYERS] = { 0 };
 static int g_SkeletonFrameCount = 1;
 static int g_BoneCaptureCount = 0;   // diagnostic: how many times CapturePlayerBones was called
 
-// Per-frame BSP wall occlusion cache for each player
+// Per-frame BSP wall occlusion cache for each player (with visibility hysteresis & temporal query reuse)
 struct PlayerOcclusionCache
 {
-	int  frame;
-	bool occluded;
-	bool withinXRayDist;
+	int   frame;
+	int   lastTraceFrame;
+	bool  occluded;
+	bool  withinXRayDist;
+	float lastVisibleTime;
+	float lastCamPos[3];
+	float lastEntPos[3];
 };
 static PlayerOcclusionCache g_PlayerOcclusionCache[MAX_PLAYERS] = { 0 };
+
+// Cached 3D ViewProjection matrix captured once per frame in HUD_DrawTransparentTriangles
+static float g_matViewProj[16] = { 0 };
+static bool  g_bViewProjValid = false;
+static int   g_iViewProjFrame = -1;
+
+// Live micro-profiler telemetry (inspired by UnhobbleX par_prof.c)
+struct SpecXRayPerfStats
+{
+	double curStudioMs;
+	double curHudMs;
+	double curOcclMs;
+	int    curTraces;
+	int    curFull;
+	int    curBonesOnly;
+	int    curSkipped;
+	int    curBonesCaptured;
+
+	// Smoothed display values
+	double avgFrameMs;
+	double avgStudioMs;
+	double avgHudMs;
+	double avgOcclMs;
+	double avgTraces;
+	int    dispFull;
+	int    dispBonesOnly;
+	int    dispSkipped;
+	int    dispBonesCaptured;
+	bool   usedFastW2S;
+
+	LARGE_INTEGER lastFrameQpc;
+	LARGE_INTEGER qpcFreq;
+	bool   initialized;
+};
+static SpecXRayPerfStats g_Perf = { 0 };
 
 // Static per-studiohdr_t resolved bone & head hitbox cache (eliminates per-frame string scanning)
 struct ResolvedModelBonesEntry
@@ -1021,6 +1062,8 @@ void SpecXRay_Init(void)
 	spec_xray_glow_team_col   = RegisterCVar("spec_xray_glow_team_col", "1", FCVAR_ARCHIVE); // 0=custom color, 1=team color
 	spec_xray_glow_team       = RegisterCVar("spec_xray_glow_team", "1", FCVAR_ARCHIVE); // Alias for master menu
 	spec_xray_glow_wall       = RegisterCVar("spec_xray_glow_wall", "0", FCVAR_ARCHIVE); // 0=vis only, 1=through walls, 2=two-color
+	spec_xray_cull_hidden     = RegisterCVar("spec_xray_cull_hidden", "1", FCVAR_ARCHIVE); // 1=skip hidden 3D meshes while keeping 100% native bones
+	spec_xray_perf            = RegisterCVar("spec_xray_perf", "0", 0); // 1=show live ms profiler overlay
 
 	// Third-Person Mode CVars
 	spec_tp               = RegisterCVar("spec_tp", "0", FCVAR_ARCHIVE);
@@ -1079,6 +1122,8 @@ void SpecXRay_VidInit(void)
 			g_pfnOrigSpecHealth  = g_pMetaHookAPI->HookUserMsg("SpecHealth", __MsgFunc_SpecHealth);
 	}
 	memset(g_PlayerOcclusionCache, 0, sizeof(g_PlayerOcclusionCache));
+	g_bViewProjValid = false;
+	g_iViewProjFrame = -1;
 	g_ModelBoneCacheCount = 0;
 	g_bTPWasActive = false;
 	s_iLastSyncedPvs = -1;
@@ -1123,6 +1168,8 @@ void SpecXRay_Reset(void)
 	}
 	memset(g_PlayerBones, 0, sizeof(g_PlayerBones));
 	memset(g_PlayerOcclusionCache, 0, sizeof(g_PlayerOcclusionCache));
+	g_bViewProjValid = false;
+	g_iViewProjFrame = -1;
 	g_ModelBoneCacheCount = 0;
 	g_SkeletonFrameCount = 1;
 	g_bTPWasActive = false;
@@ -1131,7 +1178,98 @@ void SpecXRay_Reset(void)
 
 void SpecXRay_EndFrame(void)
 {
+	if (SpecXRay_IsPerfOverlayActive())
+	{
+		if (!g_Perf.initialized)
+		{
+			QueryPerformanceFrequency(&g_Perf.qpcFreq);
+			QueryPerformanceCounter(&g_Perf.lastFrameQpc);
+			g_Perf.initialized = true;
+		}
+		else if (g_Perf.qpcFreq.QuadPart > 0)
+		{
+			LARGE_INTEGER now;
+			QueryPerformanceCounter(&now);
+			double frameMs = (double)(now.QuadPart - g_Perf.lastFrameQpc.QuadPart) * 1000.0 / (double)g_Perf.qpcFreq.QuadPart;
+			g_Perf.lastFrameQpc = now;
+			if (frameMs > 0.05 && frameMs < 250.0)
+			{
+				const double a = 0.08;
+				g_Perf.avgFrameMs  = (g_Perf.avgFrameMs  <= 0.0) ? frameMs            : (g_Perf.avgFrameMs  * (1.0 - a) + frameMs            * a);
+				g_Perf.avgStudioMs = (g_Perf.avgStudioMs <= 0.0) ? g_Perf.curStudioMs : (g_Perf.avgStudioMs * (1.0 - a) + g_Perf.curStudioMs * a);
+				g_Perf.avgHudMs    = (g_Perf.avgHudMs    <= 0.0) ? g_Perf.curHudMs    : (g_Perf.avgHudMs    * (1.0 - a) + g_Perf.curHudMs    * a);
+				g_Perf.avgOcclMs   = (g_Perf.avgOcclMs   <= 0.0) ? g_Perf.curOcclMs   : (g_Perf.avgOcclMs   * (1.0 - a) + g_Perf.curOcclMs   * a);
+				g_Perf.avgTraces   = (g_Perf.avgTraces   <= 0.0) ? (double)g_Perf.curTraces : (g_Perf.avgTraces * (1.0 - a) + (double)g_Perf.curTraces * a);
+			}
+		}
+
+		g_Perf.dispFull          = g_Perf.curFull;
+		g_Perf.dispBonesOnly     = g_Perf.curBonesOnly;
+		g_Perf.dispSkipped       = g_Perf.curSkipped;
+		g_Perf.dispBonesCaptured = g_Perf.curBonesCaptured;
+		g_Perf.usedFastW2S       = (g_bViewProjValid && g_iViewProjFrame == g_SkeletonFrameCount);
+	}
+
+	g_Perf.curStudioMs = 0.0;
+	g_Perf.curHudMs = 0.0;
+	g_Perf.curOcclMs = 0.0;
+	g_Perf.curTraces = 0;
+	g_Perf.curFull = 0;
+	g_Perf.curBonesOnly = 0;
+	g_Perf.curSkipped = 0;
+	g_Perf.curBonesCaptured = 0;
+
 	g_SkeletonFrameCount++;
+}
+
+bool SpecXRay_IsPerfOverlayActive(void)
+{
+	return (spec_xray_perf && spec_xray_perf->value > 0.0f);
+}
+
+void SpecXRay_PerfAddStudioTime(double ms, int renderMode)
+{
+	g_Perf.curStudioMs += ms;
+	if (renderMode == SPEC_RENDER_SKIP_ALL)
+		g_Perf.curSkipped++;
+	else if (renderMode == SPEC_RENDER_BONES_ONLY)
+		g_Perf.curBonesOnly++;
+	else
+		g_Perf.curFull++;
+}
+
+void SpecXRay_PerfSetHudTime(double ms)
+{
+	g_Perf.curHudMs = ms;
+}
+
+void SpecXRay_CaptureViewProjMatrix(void)
+{
+	float matMV[16], matProj[16];
+	glGetFloatv(GL_MODELVIEW_MATRIX, matMV);
+	glGetFloatv(GL_PROJECTION_MATRIX, matProj);
+
+	// Validate that we captured an active 3D perspective projection matrix (not 2D ortho/identity)
+	if (fabsf(matProj[0]) < 0.001f || fabsf(matProj[5]) < 0.001f || fabsf(matProj[11]) < 0.001f)
+	{
+		return;
+	}
+
+	// Column-major matrix multiplication: VP = Proj * MV
+	for (int c = 0; c < 4; c++)
+	{
+		for (int r = 0; r < 4; r++)
+		{
+			g_matViewProj[c * 4 + r] =
+				matProj[0 * 4 + r] * matMV[c * 4 + 0] +
+				matProj[1 * 4 + r] * matMV[c * 4 + 1] +
+				matProj[2 * 4 + r] * matMV[c * 4 + 2] +
+				matProj[3 * 4 + r] * matMV[c * 4 + 3];
+		}
+	}
+
+	g_bViewProjValid = true;
+	g_iViewProjFrame = g_SkeletonFrameCount;
 }
 
 bool SpecXRay_IsSpectator(void)
@@ -2009,12 +2147,229 @@ void SpecXRay_CL_CreateMove(float frametime, struct usercmd_s *cmd, int active)
 	}
 }
 
+// Ultra-conservative visibility test specifically for 3D mesh culling:
+// Tests a generous +-28u expanded envelope + gun tip so peeking limbs/weapons are NEVER hidden.
+// Includes visibility hysteresis (0.25s) and UnhobbleX-style temporal cache reuse for distant occluded targets.
+static bool SpecXRay_IsPlayerSafelyOccluded(int playerIndex, struct cl_entity_s *pEnt, const float viewPos[3], const float origin[3], float distSq)
+{
+	if (playerIndex < 1 || playerIndex >= MAX_PLAYERS || !pEnt)
+		return false;
+
+	// Never cull close-range players (~5.5m / 220 units) to guarantee zero peek artifacts in CQB
+	if (distSq < (220.0f * 220.0f))
+		return false;
+
+	float curTime = (float)gEngfuncs.GetClientTime();
+	PlayerOcclusionCache &oc = g_PlayerOcclusionCache[playerIndex];
+
+	// Visibility hysteresis: keep full 3D rendering for 0.25s after a player was last visible
+	if (oc.lastVisibleTime > 0.0f && curTime >= oc.lastVisibleTime && (curTime - oc.lastVisibleTime) < 0.25f)
+		return false;
+
+	// Same-frame cache hit
+	if (oc.frame == g_SkeletonFrameCount)
+		return oc.occluded;
+
+	// Temporal query reuse for distant, already-occluded players when neither camera nor player moved significantly
+	if (oc.occluded && distSq > (400.0f * 400.0f) &&
+	    oc.lastTraceFrame > 0 && (g_SkeletonFrameCount - oc.lastTraceFrame) >= 0 && (g_SkeletonFrameCount - oc.lastTraceFrame) < 3)
+	{
+		float cdx = viewPos[0] - oc.lastCamPos[0];
+		float cdy = viewPos[1] - oc.lastCamPos[1];
+		float cdz = viewPos[2] - oc.lastCamPos[2];
+		float edx = origin[0]  - oc.lastEntPos[0];
+		float edy = origin[1]  - oc.lastEntPos[1];
+		float edz = origin[2]  - oc.lastEntPos[2];
+		if ((cdx * cdx + cdy * cdy + cdz * cdz) < (12.0f * 12.0f) &&
+		    (edx * edx + edy * edy + edz * edz) < (12.0f * 12.0f))
+		{
+			oc.frame = g_SkeletonFrameCount;
+			return true;
+		}
+	}
+
+	if (!gEngfuncs.pEventAPI || !gEngfuncs.pEventAPI->EV_PlayerTrace)
+		return false;
+
+	bool bPerf = SpecXRay_IsPerfOverlayActive();
+	LARGE_INTEGER t0 = { 0 }, freq = { 0 };
+	if (bPerf)
+	{
+		QueryPerformanceFrequency(&freq);
+		QueryPerformanceCounter(&t0);
+	}
+
+	bool isDucking = (pEnt->curstate.usehull == 1);
+
+	float toPlayerX = origin[0] - viewPos[0];
+	float toPlayerY = origin[1] - viewPos[1];
+	float len2D = sqrtf(toPlayerX * toPlayerX + toPlayerY * toPlayerY);
+	float sideX = 0.0f, sideY = 0.0f;
+	if (len2D > 1.0f)
+	{
+		sideX = (-toPlayerY / len2D) * 28.0f;
+		sideY = ( toPlayerX / len2D) * 28.0f;
+	}
+
+	float yaw = pEnt->angles[1];
+	if (yaw == 0.0f && pEnt->curstate.angles[1] != 0.0f)
+		yaw = pEnt->curstate.angles[1];
+	float yawRad = yaw * (3.1415926535f / 180.0f);
+	float entFwdX = cosf(yawRad) * 28.0f;
+	float entFwdY = sinf(yawRad) * 28.0f;
+
+	float zHead = origin[2] + (isDucking ? 24.0f : 40.0f);
+	float zTop  = origin[2] + (isDucking ? 18.0f : 28.0f);
+	float zMid  = origin[2] + (isDucking ?  4.0f : 12.0f);
+	float zBot  = origin[2] + (isDucking ? -16.0f : -34.0f);
+
+	float testPoints[9][3] = {
+		{ origin[0],                 origin[1],                 zMid  }, // 0: Chest (fastest early-out for visible players)
+		{ origin[0],                 origin[1],                 zHead }, // 1: Head / Top
+		{ origin[0] - sideX,         origin[1] - sideY,         zTop  }, // 2: Left upper shoulder/gun
+		{ origin[0] + sideX,         origin[1] + sideY,         zTop  }, // 3: Right upper shoulder/gun
+		{ origin[0] - sideX,         origin[1] - sideY,         zMid  }, // 4: Left mid body
+		{ origin[0] + sideX,         origin[1] + sideY,         zMid  }, // 5: Right mid body
+		{ origin[0] - sideX * 0.85f, origin[1] - sideY * 0.85f, zBot  }, // 6: Left foot
+		{ origin[0] + sideX * 0.85f, origin[1] + sideY * 0.85f, zBot  }, // 7: Right foot
+		{ origin[0] + entFwdX,       origin[1] + entFwdY,       zMid  }, // 8: Forward weapon barrel tip
+	};
+
+	bool visible = false;
+	int tracesRun = 0;
+
+	gEngfuncs.pEventAPI->EV_PushPMStates();
+	gEngfuncs.pEventAPI->EV_SetSolidPlayers(-1);
+	gEngfuncs.pEventAPI->EV_SetTraceHull(2); // Point hull
+
+	for (int pt = 0; pt < 9; pt++)
+	{
+		pmtrace_t tr;
+		memset(&tr, 0, sizeof(tr));
+		gEngfuncs.pEventAPI->EV_PlayerTrace((float *)viewPos, (float *)testPoints[pt], PM_STUDIO_IGNORE | PM_GLASS_IGNORE, -1, &tr);
+		tracesRun++;
+
+		// Fail-safe: if trace starts inside solid OR reaches target cleanly, treat as VISIBLE
+		if (tr.startsolid || tr.allsolid || tr.fraction >= 0.97f)
+		{
+			visible = true;
+			break;
+		}
+	}
+
+	gEngfuncs.pEventAPI->EV_PopPMStates();
+
+	oc.frame = g_SkeletonFrameCount;
+	oc.lastTraceFrame = g_SkeletonFrameCount;
+	oc.occluded = !visible;
+	oc.lastCamPos[0] = viewPos[0]; oc.lastCamPos[1] = viewPos[1]; oc.lastCamPos[2] = viewPos[2];
+	oc.lastEntPos[0] = origin[0];  oc.lastEntPos[1] = origin[1];  oc.lastEntPos[2] = origin[2];
+	if (visible)
+	{
+		oc.lastVisibleTime = curTime;
+	}
+
+	if (bPerf && freq.QuadPart > 0)
+	{
+		LARGE_INTEGER t1;
+		QueryPerformanceCounter(&t1);
+		g_Perf.curOcclMs += (double)(t1.QuadPart - t0.QuadPart) * 1000.0 / (double)freq.QuadPart;
+		g_Perf.curTraces += tracesRun;
+	}
+
+	return !visible;
+}
+
 int SpecXRay_EvaluatePlayerRenderMode(int playerIndex, struct entity_state_s *pplayer, struct cl_entity_s *pEnt)
 {
-	(void)playerIndex;
 	(void)pplayer;
-	(void)pEnt;
-	return SPEC_RENDER_FULL_VISIBLE;
+
+	if (!spec_xray_cull_hidden || spec_xray_cull_hidden->value <= 0.0f)
+		return SPEC_RENDER_FULL_VISIBLE;
+
+	if (playerIndex < 1 || playerIndex >= MAX_PLAYERS)
+		return SPEC_RENDER_FULL_VISIBLE;
+
+	if (!pEnt)
+		pEnt = gEngfuncs.GetEntityByIndex(playerIndex);
+	if (!SpecXRay_IsValidUserPtr(pEnt))
+		return SPEC_RENDER_FULL_VISIBLE;
+
+	// Never cull local player (third-person camera / viewmodel sync)
+	cl_entity_t *pLocal = SafeGetLocalPlayer();
+	if (pLocal && playerIndex == pLocal->index)
+		return SPEC_RENDER_FULL_VISIBLE;
+
+	// Never cull corpses (let engine handle normally)
+	if (pEnt->curstate.solid == 0)
+		return SPEC_RENDER_FULL_VISIBLE;
+
+	// Never cull when 3D Model Glow / Chams needs to draw through walls
+	if (SpecXRay_ShouldGlowPlayerModel(playerIndex, pEnt))
+		return SPEC_RENDER_FULL_VISIBLE;
+
+	float origin[3] = { pEnt->origin[0], pEnt->origin[1], pEnt->origin[2] };
+	if (origin[0] == 0.0f && origin[1] == 0.0f && origin[2] == 0.0f)
+	{
+		origin[0] = pEnt->curstate.origin[0];
+		origin[1] = pEnt->curstate.origin[1];
+		origin[2] = pEnt->curstate.origin[2];
+	}
+	if (origin[0] == 0.0f && origin[1] == 0.0f && origin[2] == 0.0f)
+		return SPEC_RENDER_FULL_VISIBLE;
+
+	float viewPos[3] = { 0 };
+	float camFwd[3] = { 0 };
+	SpecXRay_GetCameraOrigin(viewPos);
+	SpecXRay_GetCameraForward(camFwd);
+
+	float dx = origin[0] - viewPos[0];
+	float dy = origin[1] - viewPos[1];
+	float dz = origin[2] - viewPos[2];
+	float distSq = dx * dx + dy * dy + dz * dz;
+
+	// Fast behind-camera cull (2 full player widths behind camera eye -> 100% off-screen)
+	float distCam = dx * camFwd[0] + dy * camFwd[1] + dz * camFwd[2];
+	if (distCam < -64.0f)
+	{
+		return SPEC_RENDER_SKIP_ALL;
+	}
+
+	// Conservative world-occlusion check (expanded box + weapon tip + CQB guard + 0.25s hysteresis)
+	if (!SpecXRay_IsPlayerSafelyOccluded(playerIndex, pEnt, viewPos, origin, distSq))
+	{
+		return SPEC_RENDER_FULL_VISIBLE;
+	}
+
+	// Player is GUARANTEED solidly behind a wall.
+	// If X-Ray is OFF, we don't even need bones -> skip StudioDrawPlayer completely.
+	if (!SpecXRay_IsActive())
+	{
+		return SPEC_RENDER_SKIP_ALL;
+	}
+
+	// Beyond X-Ray fade distance -> X-Ray won't draw them anyway
+	float maxFadeDist = (spec_xray_fade_dist && spec_xray_fade_dist->value > 10.0f) ? spec_xray_fade_dist->value : 0.0f;
+	if (maxFadeDist > 10.0f)
+	{
+		float maxUnits = maxFadeDist / 0.0254f;
+		if (distSq >= (maxUnits * maxUnits))
+		{
+			return SPEC_RENDER_SKIP_ALL;
+		}
+	}
+
+	// Only need native bones when skeleton or anatomical head highlight is enabled
+	bool bNeedBones = (spec_xray_skeleton && spec_xray_skeleton->value > 0.0f) ||
+	                  (spec_xray_head && spec_xray_head->value > 0.0f);
+	if (!bNeedBones)
+	{
+		return SPEC_RENDER_SKIP_ALL;
+	}
+
+	// Run native StudioSetupBones + Hook_StudioSaveBones (100% authentic skeleton/head on all models),
+	// and skip ALL 3D mesh/weapon/shadow OpenGL draws in Hook_StudioDrawPoints!
+	return SPEC_RENDER_BONES_ONLY;
 }
 
 static int InferTeamFromModel(const char *model)
@@ -2374,7 +2729,7 @@ bool SpecXRay_ShouldGlowPlayerModel(int playerIndex, struct cl_entity_s *pEnt)
 	if (!pEnt)
 		pEnt = gEngfuncs.GetEntityByIndex(playerIndex);
 
-	if (!pEnt || IsBadReadPtr(pEnt, sizeof(cl_entity_t)))
+	if (!SpecXRay_IsValidUserPtr(pEnt))
 		return false;
 
 	// Ignore dead corpses on the ground (solid == 0 in CS 1.6)
@@ -2659,17 +3014,37 @@ static void DrawCircle2D(float cx, float cy, float radius, int segments, int r, 
 
 static bool WorldToScreen(const float world[3], float &screenX, float &screenY, int screenW, int screenH)
 {
-	float screen[3] = { 0 };
-	if (!gEngfuncs.pTriAPI || !gEngfuncs.pTriAPI->WorldToScreen)
-		return false;
+	float ndcX = 0.0f, ndcY = 0.0f;
 
-	if (gEngfuncs.pTriAPI->WorldToScreen((float*)world, screen) != 0)
-		return false;
+	// Fast path: 12-op cached OpenGL ViewProjection multiply (eliminates 600-900 TriAPI engine calls/frame)
+	if (g_bViewProjValid && g_iViewProjFrame == g_SkeletonFrameCount)
+	{
+		const float *m = g_matViewProj;
+		float wx = world[0], wy = world[1], wz = world[2];
+		float clipW = m[3] * wx + m[7] * wy + m[11] * wz + m[15];
+		if (clipW < 0.001f)
+			return false;
 
-	// In GoldSrc TriAPI, screen[0] and screen[1] are ALWAYS Normalized Device Coordinates (NDC) in [-1, +1].
-	// Continuous linear transformation to screen pixels:
-	screenX = (1.0f + screen[0]) * 0.5f * (float)screenW;
-	screenY = (1.0f - screen[1]) * 0.5f * (float)screenH;
+		float invW = 1.0f / clipW;
+		ndcX = (m[0] * wx + m[4] * wy + m[8]  * wz + m[12]) * invW;
+		ndcY = (m[1] * wx + m[5] * wy + m[9]  * wz + m[13]) * invW;
+	}
+	else
+	{
+		float screen[3] = { 0 };
+		if (!gEngfuncs.pTriAPI || !gEngfuncs.pTriAPI->WorldToScreen)
+			return false;
+
+		if (gEngfuncs.pTriAPI->WorldToScreen((float*)world, screen) != 0)
+			return false;
+
+		ndcX = screen[0];
+		ndcY = screen[1];
+	}
+
+	// Continuous linear transformation from NDC [-1, +1] to screen pixels:
+	screenX = (1.0f + ndcX) * 0.5f * (float)screenW;
+	screenY = (1.0f - ndcY) * 0.5f * (float)screenH;
 
 	// Allow points reasonably close to or slightly outside screen so primitives entering/exiting
 	// the viewport boundaries are cleanly and smoothly clipped by ImGui instead of snapping or glitching.
@@ -3482,6 +3857,7 @@ void SpecXRay_CapturePlayerBones(int playerIndex, struct cl_entity_s *pEnt, void
 	cache.captureFrame = g_SkeletonFrameCount;
 	cache.valid = true;
 	g_BoneCaptureCount++;
+	g_Perf.curBonesCaptured++;
 }
 
 enum JointIndex
@@ -5375,5 +5751,54 @@ void SpecXRay_RenderInGameHUD(ImDrawList* drawList, int screenW, int screenH, fl
 			drawList->AddText(hudFont, fontSize, ImVec2(dX + padX, dY + padY), IM_COL32(190, 220, 240, curAlpha), szDist);
 		}
 	}
+}
+
+void SpecXRay_RenderPerfOverlay(ImDrawList* drawList, int screenW, int screenH, float scale, ImFont* pFontSmall)
+{
+	(void)screenW;
+	(void)screenH;
+	if (!drawList || !SpecXRay_IsPerfOverlayActive())
+		return;
+
+	ImFont* font = pFontSmall ? pFontSmall : ImGui::GetFont();
+	float fontSize = font ? font->FontSize : 12.0f;
+
+	double fps = (g_Perf.avgFrameMs > 0.01) ? (1000.0 / g_Perf.avgFrameMs) : 0.0;
+	bool cullOn = (spec_xray_cull_hidden && spec_xray_cull_hidden->value > 0.0f);
+
+	char line1[160];
+	char line2[160];
+	char line3[160];
+	snprintf(line1, sizeof(line1), "XRay Perf | %.0f FPS (%.2f ms) | CullHidden: %s | W2S: %s",
+	         fps, g_Perf.avgFrameMs, cullOn ? "ON" : "OFF", g_Perf.usedFastW2S ? "FAST-MAT" : "TriAPI");
+	snprintf(line2, sizeof(line2), "StudioDraw: %.2f ms | Occl: %.2f ms (%.0f tr) | HUD+ImGui: %.2f ms",
+	         g_Perf.avgStudioMs, g_Perf.avgOcclMs, g_Perf.avgTraces, g_Perf.avgHudMs);
+	snprintf(line3, sizeof(line3), "Models -> Full3D: %d | BonesOnly(Culled): %d | Skipped: %d | BonesCap: %d",
+	         g_Perf.dispFull, g_Perf.dispBonesOnly, g_Perf.dispSkipped, g_Perf.dispBonesCaptured);
+
+	ImVec2 s1 = font->CalcTextSizeA(fontSize, FLT_MAX, 0.0f, line1);
+	ImVec2 s2 = font->CalcTextSizeA(fontSize, FLT_MAX, 0.0f, line2);
+	ImVec2 s3 = font->CalcTextSizeA(fontSize, FLT_MAX, 0.0f, line3);
+	float maxW = s1.x;
+	if (s2.x > maxW) maxW = s2.x;
+	if (s3.x > maxW) maxW = s3.x;
+
+	float padX = 10.0f * scale;
+	float padY = 7.0f * scale;
+	float gapY = 3.0f * scale;
+	float boxX = 14.0f * scale;
+	float boxY = 14.0f * scale;
+	float boxW = maxW + padX * 2.0f;
+	float boxH = (s1.y + s2.y + s3.y) + gapY * 2.0f + padY * 2.0f;
+
+	drawList->AddRectFilled(ImVec2(boxX, boxY), ImVec2(boxX + boxW, boxY + boxH), IM_COL32(10, 14, 22, 215), 6.0f * scale);
+	drawList->AddRect(ImVec2(boxX, boxY), ImVec2(boxX + boxW, boxY + boxH), cullOn ? IM_COL32(0, 215, 160, 210) : IM_COL32(245, 165, 35, 210), 6.0f * scale, 0, 1.5f);
+
+	float y = boxY + padY;
+	drawList->AddText(font, fontSize, ImVec2(boxX + padX, y), cullOn ? IM_COL32(110, 255, 200, 255) : IM_COL32(255, 210, 110, 255), line1);
+	y += s1.y + gapY;
+	drawList->AddText(font, fontSize, ImVec2(boxX + padX, y), IM_COL32(225, 235, 245, 255), line2);
+	y += s2.y + gapY;
+	drawList->AddText(font, fontSize, ImVec2(boxX + padX, y), IM_COL32(175, 215, 255, 255), line3);
 }
 

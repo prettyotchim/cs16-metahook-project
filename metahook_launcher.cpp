@@ -59,7 +59,9 @@ void TrimWhitespace(char *str) {
     }
 }
 
-// Dynamic core topology discovery and affinity assignment
+// Dynamic hybrid-aware core topology discovery and affinity assignment
+// On hybrid Intel CPUs (e.g., Core Ultra 7 255H), assigns ALL P-cores to Client
+// (main GoldSrc thread + OpenGL driver worker threads + audio) and 4 separate E-cores to ReHLDS Server.
 void ComputeDynamicAffinity(DWORD_PTR procMask, DWORD_PTR &clientMask, DWORD_PTR &serverMask, int &outCoreCount) {
     int coreIndices[64];
     int coreCount = 0;
@@ -79,6 +81,66 @@ void ComputeDynamicAffinity(DWORD_PTR procMask, DWORD_PTR &clientMask, DWORD_PTR
         return;
     }
 
+    // Attempt Windows 10/11 hybrid P-core/E-core topology discovery via GetSystemCpuSetInformation
+    typedef BOOL (WINAPI *PFN_GetSystemCpuSetInformation)(void*, ULONG, PULONG, HANDLE, ULONG);
+    HMODULE hKernel = GetModuleHandleA("kernel32.dll");
+    PFN_GetSystemCpuSetInformation pfnCpuSets = hKernel
+        ? (PFN_GetSystemCpuSetInformation)GetProcAddress(hKernel, "GetSystemCpuSetInformation")
+        : NULL;
+
+    if (pfnCpuSets && coreCount >= 6) {
+        ULONG bufLen = 0;
+        pfnCpuSets(NULL, 0, &bufLen, NULL, 0);
+        if (bufLen > 0 && bufLen < 65536) {
+            unsigned char *buf = (unsigned char *)malloc(bufLen);
+            if (buf) {
+                if (pfnCpuSets(buf, bufLen, &bufLen, NULL, 0)) {
+                    int lps[64];
+                    unsigned char effs[64];
+                    int found = 0;
+                    unsigned char minEff = 255, maxEff = 0;
+                    ULONG off = 0;
+                    while (off + 20 <= bufLen) {
+                        ULONG sz = *(ULONG *)(buf + off);
+                        ULONG type = *(ULONG *)(buf + off + 4);
+                        USHORT group = *(USHORT *)(buf + off + 12);
+                        unsigned char lp = buf[off + 14];
+                        unsigned char eff = buf[off + 18];
+                        if (sz == 0) break;
+                        if (type == 0 && group == 0 && lp < 64 && ((procMask >> lp) & 1) && found < 64) {
+                            lps[found] = lp;
+                            effs[found] = eff;
+                            if (eff < minEff) minEff = eff;
+                            if (eff > maxEff) maxEff = eff;
+                            found++;
+                        }
+                        off += sz;
+                    }
+                    if (maxEff > minEff && found >= 6) {
+                        DWORD_PTR pMask = 0;
+                        DWORD_PTR eMask = 0;
+                        int eAssigned = 0;
+                        for (int i = 0; i < found; i++) {
+                            if (effs[i] == maxEff) {
+                                pMask |= ((DWORD_PTR)1 << lps[i]);
+                            } else if (eAssigned < 4) {
+                                eMask |= ((DWORD_PTR)1 << lps[i]);
+                                eAssigned++;
+                            }
+                        }
+                        if (pMask != 0 && eMask != 0) {
+                            clientMask = pMask;
+                            serverMask = eMask;
+                            free(buf);
+                            return;
+                        }
+                    }
+                }
+                free(buf);
+            }
+        }
+    }
+
     if (coreCount <= 2) {
         // 1 or 2 cores: client and server share all available cores to avoid CPU starvation
         clientMask = procMask;
@@ -92,21 +154,19 @@ void ComputeDynamicAffinity(DWORD_PTR procMask, DWORD_PTR &clientMask, DWORD_PTR
             serverMask |= ((DWORD_PTR)1 << coreIndices[i]);
         }
     } else if (coreCount >= 5 && coreCount <= 7) {
-        // 5-7 cores: client gets first 2 cores; server gets next 4 cores
-        for (int i = 0; i < 2; i++) {
+        // 5-7 cores: client gets first 3 cores (game + OpenGL driver); server gets remaining
+        for (int i = 0; i < 3; i++) {
             clientMask |= ((DWORD_PTR)1 << coreIndices[i]);
         }
-        int serverEnd = (coreCount < 6) ? coreCount : 6;
-        for (int i = 2; i < serverEnd; i++) {
+        for (int i = 3; i < coreCount; i++) {
             serverMask |= ((DWORD_PTR)1 << coreIndices[i]);
         }
     } else {
-        // 8+ cores: client gets cores 0 & 1; server gets cores 2, 3, 4, 5
-        // Cores 6+ remain unassigned for OS, Steam, Discord, and streaming
-        for (int i = 0; i < 2; i++) {
+        // 8+ homogeneous cores: client gets 4 cores (0..3); server gets 4 separate cores (4..7)
+        for (int i = 0; i < 4; i++) {
             clientMask |= ((DWORD_PTR)1 << coreIndices[i]);
         }
-        for (int i = 2; i < 6; i++) {
+        for (int i = 4; i < 8; i++) {
             serverMask |= ((DWORD_PTR)1 << coreIndices[i]);
         }
     }
@@ -773,6 +833,9 @@ int main(int argc, char *argv[]) {
             bForceGui = true;
         } else if (_stricmp(argv[i], "-dry-run") == 0) {
             bDryRun = true;
+        } else if (_stricmp(argv[i], "-print-affinity") == 0) {
+            printf("%IX %IX\n", clientMask, serverMask);
+            return 0;
         } else if (_stricmp(argv[i], "-set-ip") == 0 || _stricmp(argv[i], "-save-ip") == 0) {
             if (i + 1 < argc && argv[i + 1][0] != '-') {
                 SaveServerIp(szModulePath, argv[++i]);

@@ -3900,7 +3900,7 @@ void SpecXRayGUI_Render(float flTime)
 	}
 	else
 	{
-		if (!g_bMenuOpen && !SpecXRay_IsActive())
+		if (!g_bMenuOpen && !SpecXRay_IsActive() && !SpecXRay_IsThirdPersonActive() && !SpecXRay_IsPerfOverlayActive())
 			return;
 
 		if (g_pImGuiContext)
@@ -3914,7 +3914,7 @@ void SpecXRayGUI_Render(float flTime)
 		}
 	}
 
-	if (!g_bMenuOpen && !SpecXRay_IsActive())
+	if (!g_bMenuOpen && !SpecXRay_IsActive() && !SpecXRay_IsThirdPersonActive() && !SpecXRay_IsPerfOverlayActive())
 		return;
 
 	ImGuiIO& io = ImGui::GetIO();
@@ -3946,6 +3946,14 @@ void SpecXRayGUI_Render(float flTime)
 		io.ClearInputKeys();
 	}
 
+	bool bPerf = SpecXRay_IsPerfOverlayActive();
+	LARGE_INTEGER qpcStart = { 0 }, qpcFreq = { 0 };
+	if (bPerf)
+	{
+		QueryPerformanceFrequency(&qpcFreq);
+		QueryPerformanceCounter(&qpcStart);
+	}
+
 	ImGui_ImplOpenGL2_NewFrame();
 	ImGui_ImplWin32_NewFrame();
 	ImGui::NewFrame();
@@ -3953,6 +3961,12 @@ void SpecXRayGUI_Render(float flTime)
 	// Render in-game X-Ray HUD overlay (players, 3D boxes, badges, docked distance tags)
 	ImDrawList* bgDrawList = ImGui::GetBackgroundDrawList();
 	SpecXRay_RenderInGameHUD(bgDrawList, scrinfo.iWidth, scrinfo.iHeight, scale, g_pFontSmall, g_pFontSmallBold);
+
+	// Render optional live micro-profiler pill (spec_xray_perf 1)
+	if (bPerf)
+	{
+		SpecXRay_RenderPerfOverlay(bgDrawList, scrinfo.iWidth, scrinfo.iHeight, scale, g_pFontSmall);
+	}
 
 	// If configuration window is open, render GUI window on top
 	if (g_bMenuOpen)
@@ -3962,5 +3976,12 @@ void SpecXRayGUI_Render(float flTime)
 
 	ImGui::Render();
 	ImGui_ImplOpenGL2_RenderDrawData(ImGui::GetDrawData());
+
+	if (bPerf && qpcFreq.QuadPart > 0)
+	{
+		LARGE_INTEGER qpcEnd;
+		QueryPerformanceCounter(&qpcEnd);
+		SpecXRay_PerfSetHudTime((double)(qpcEnd.QuadPart - qpcStart.QuadPart) * 1000.0 / (double)qpcFreq.QuadPart);
+	}
 }
 
