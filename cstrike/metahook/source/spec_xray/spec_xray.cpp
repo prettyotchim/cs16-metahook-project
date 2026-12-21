@@ -194,6 +194,7 @@ struct SpecXRayPerfStats
 	int    curBonesOnly;
 	int    curSkipped;
 	int    curBonesCaptured;
+	int    curStartSolid;
 
 	// Smoothed display values
 	double avgFrameMs;
@@ -205,7 +206,9 @@ struct SpecXRayPerfStats
 	int    dispBonesOnly;
 	int    dispSkipped;
 	int    dispBonesCaptured;
+	int    dispStartSolid;
 	bool   usedFastW2S;
+	bool   hookReady;
 
 	LARGE_INTEGER lastFrameQpc;
 	LARGE_INTEGER qpcFreq;
@@ -1111,7 +1114,7 @@ void SpecXRay_Init(void)
 		g_Players[i].lastUpdateTime = 0.0f;
 	}
 
-	gEngfuncs.pfnConsolePrint("[Caster X-Ray v2.1] Plugin initialized. Press [X] for X-Ray, [V] for Third-Person, [F5] for Settings GUI.\n");
+	gEngfuncs.pfnConsolePrint("[Caster X-Ray v2.6] Plugin initialized (Smart Occlusion Culling + Fast Matrix W2S). Press [X] for X-Ray, [V] for Third-Person, [F5] for Settings GUI.\n");
 }
 
 void SpecXRay_VidInit(void)
@@ -1207,6 +1210,7 @@ void SpecXRay_EndFrame(void)
 		g_Perf.dispBonesOnly     = g_Perf.curBonesOnly;
 		g_Perf.dispSkipped       = g_Perf.curSkipped;
 		g_Perf.dispBonesCaptured = g_Perf.curBonesCaptured;
+		g_Perf.dispStartSolid    = g_Perf.curStartSolid;
 		g_Perf.usedFastW2S       = (g_bViewProjValid && g_iViewProjFrame == g_SkeletonFrameCount);
 	}
 
@@ -1218,6 +1222,7 @@ void SpecXRay_EndFrame(void)
 	g_Perf.curBonesOnly = 0;
 	g_Perf.curSkipped = 0;
 	g_Perf.curBonesCaptured = 0;
+	g_Perf.curStartSolid = 0;
 
 	g_SkeletonFrameCount++;
 }
@@ -1241,6 +1246,11 @@ void SpecXRay_PerfAddStudioTime(double ms, int renderMode)
 void SpecXRay_PerfSetHudTime(double ms)
 {
 	g_Perf.curHudMs = ms;
+}
+
+void SpecXRay_PerfSetHookReady(bool ready)
+{
+	g_Perf.hookReady = ready;
 }
 
 void SpecXRay_CaptureViewProjMatrix(void)
@@ -2237,20 +2247,31 @@ static bool SpecXRay_IsPlayerSafelyOccluded(int playerIndex, struct cl_entity_s 
 
 	bool visible = false;
 	int tracesRun = 0;
+	int startSolidHits = 0;
+
+	cl_entity_t *pLocalSkip = SafeGetLocalPlayer();
+	int localSkipIdx = (pLocalSkip && pLocalSkip->index >= 1 && pLocalSkip->index <= 32) ? (pLocalSkip->index - 1) : -1;
 
 	gEngfuncs.pEventAPI->EV_PushPMStates();
-	gEngfuncs.pEventAPI->EV_SetSolidPlayers(-1);
+	gEngfuncs.pEventAPI->EV_SetSolidPlayers(localSkipIdx);
 	gEngfuncs.pEventAPI->EV_SetTraceHull(2); // Point hull
 
 	for (int pt = 0; pt < 9; pt++)
 	{
 		pmtrace_t tr;
 		memset(&tr, 0, sizeof(tr));
-		gEngfuncs.pEventAPI->EV_PlayerTrace((float *)viewPos, (float *)testPoints[pt], PM_STUDIO_IGNORE | PM_GLASS_IGNORE, -1, &tr);
+		// PM_WORLD_ONLY: trace strictly against static BSP world walls (physents[0]).
+		// Never hits local player's own bbox, other players, glass, grates, fences, or doors!
+		gEngfuncs.pEventAPI->EV_PlayerTrace((float *)viewPos, (float *)testPoints[pt], PM_WORLD_ONLY, -1, &tr);
 		tracesRun++;
 
-		// Fail-safe: if trace starts inside solid OR reaches target cleanly, treat as VISIBLE
-		if (tr.startsolid || tr.allsolid || tr.fraction >= 0.97f)
+		if (tr.startsolid || tr.allsolid)
+		{
+			startSolidHits++;
+			visible = true;
+			break;
+		}
+		if (tr.fraction >= 0.97f)
 		{
 			visible = true;
 			break;
@@ -2275,6 +2296,7 @@ static bool SpecXRay_IsPlayerSafelyOccluded(int playerIndex, struct cl_entity_s 
 		QueryPerformanceCounter(&t1);
 		g_Perf.curOcclMs += (double)(t1.QuadPart - t0.QuadPart) * 1000.0 / (double)freq.QuadPart;
 		g_Perf.curTraces += tracesRun;
+		g_Perf.curStartSolid += startSolidHits;
 	}
 
 	return !visible;
@@ -2329,10 +2351,14 @@ int SpecXRay_EvaluatePlayerRenderMode(int playerIndex, struct entity_state_s *pp
 	float distSq = dx * dx + dy * dy + dz * dz;
 
 	// Fast behind-camera cull (2 full player widths behind camera eye -> 100% off-screen)
-	float distCam = dx * camFwd[0] + dy * camFwd[1] + dz * camFwd[2];
-	if (distCam < -64.0f)
+	float fwdLenSq = camFwd[0] * camFwd[0] + camFwd[1] * camFwd[1] + camFwd[2] * camFwd[2];
+	if (fwdLenSq > 0.5f)
 	{
-		return SPEC_RENDER_SKIP_ALL;
+		float distCam = dx * camFwd[0] + dy * camFwd[1] + dz * camFwd[2];
+		if (distCam < -64.0f)
+		{
+			return SPEC_RENDER_SKIP_ALL;
+		}
 	}
 
 	// Conservative world-occlusion check (expanded box + weapon tip + CQB guard + 0.25s hysteresis)
@@ -2574,15 +2600,18 @@ bool SpecXRay_IsPlayerVisible(int playerIndex, struct cl_entity_s *pEnt, float *
 
 	if (gEngfuncs.pEventAPI && gEngfuncs.pEventAPI->EV_PlayerTrace)
 	{
+		cl_entity_t *pLocalVis = SafeGetLocalPlayer();
+		int localSkipVis = (pLocalVis && pLocalVis->index >= 1 && pLocalVis->index <= 32) ? (pLocalVis->index - 1) : -1;
+
 		gEngfuncs.pEventAPI->EV_PushPMStates();
-		gEngfuncs.pEventAPI->EV_SetSolidPlayers(-1);
+		gEngfuncs.pEventAPI->EV_SetSolidPlayers(localSkipVis);
 		gEngfuncs.pEventAPI->EV_SetTraceHull(2); // Point hull
 
 		for (int pt = 0; pt < 5; pt++)
 		{
 			pmtrace_t tr;
 			memset(&tr, 0, sizeof(tr));
-			gEngfuncs.pEventAPI->EV_PlayerTrace((float*)viewPos, (float*)testPoints[pt], PM_STUDIO_IGNORE | PM_GLASS_IGNORE, -1, &tr);
+			gEngfuncs.pEventAPI->EV_PlayerTrace((float*)viewPos, (float*)testPoints[pt], PM_WORLD_ONLY, -1, &tr);
 
 			if (!tr.allsolid && !tr.startsolid && tr.fraction >= 0.98f)
 			{
@@ -5764,15 +5793,19 @@ void SpecXRay_RenderPerfOverlay(ImDrawList* drawList, int screenW, int screenH, 
 	float fontSize = font ? font->FontSize : 12.0f;
 
 	double fps = (g_Perf.avgFrameMs > 0.01) ? (1000.0 / g_Perf.avgFrameMs) : 0.0;
+	double worldRestMs = g_Perf.avgFrameMs - g_Perf.avgStudioMs - g_Perf.avgHudMs;
+	if (worldRestMs < 0.0) worldRestMs = 0.0;
 	bool cullOn = (spec_xray_cull_hidden && spec_xray_cull_hidden->value > 0.0f);
 
-	char line1[160];
-	char line2[160];
-	char line3[160];
-	snprintf(line1, sizeof(line1), "XRay Perf | %.0f FPS (%.2f ms) | CullHidden: %s | W2S: %s",
-	         fps, g_Perf.avgFrameMs, cullOn ? "ON" : "OFF", g_Perf.usedFastW2S ? "FAST-MAT" : "TriAPI");
-	snprintf(line2, sizeof(line2), "StudioDraw: %.2f ms | Occl: %.2f ms (%.0f tr) | HUD+ImGui: %.2f ms",
-	         g_Perf.avgStudioMs, g_Perf.avgOcclMs, g_Perf.avgTraces, g_Perf.avgHudMs);
+	char line1[192];
+	char line2[192];
+	char line3[192];
+	snprintf(line1, sizeof(line1), "XRay Perf v2.6 | %.0f FPS (%.2f ms) | Cull:%s Hook:%s W2S:%s",
+	         fps, g_Perf.avgFrameMs, cullOn ? "ON" : "OFF",
+	         g_Perf.hookReady ? "OK" : "FAIL",
+	         g_Perf.usedFastW2S ? "MAT" : "TriAPI");
+	snprintf(line2, sizeof(line2), "Studio: %.2f ms (Occl: %.2f ms / %.0f tr, SS:%d) | HUD: %.2f ms | World+Rest: %.2f ms",
+	         g_Perf.avgStudioMs, g_Perf.avgOcclMs, g_Perf.avgTraces, g_Perf.dispStartSolid, g_Perf.avgHudMs, worldRestMs);
 	snprintf(line3, sizeof(line3), "Models -> Full3D: %d | BonesOnly(Culled): %d | Skipped: %d | BonesCap: %d",
 	         g_Perf.dispFull, g_Perf.dispBonesOnly, g_Perf.dispSkipped, g_Perf.dispBonesCaptured);
 

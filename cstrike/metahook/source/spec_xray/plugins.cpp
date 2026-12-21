@@ -64,7 +64,7 @@ void IPluginsV4::ExitGame(int iResult)
 
 const char *IPluginsV4::GetVersion(void)
 {
-	return "2.5.0 [" __DATE__ " " __TIME__ "]";
+	return "2.6.0 [" __DATE__ " " __TIME__ "]";
 }
 
 EXPOSE_SINGLE_INTERFACE(IPluginsV4, IPluginsV4, METAHOOK_PLUGIN_API_VERSION_V4);
@@ -1154,6 +1154,7 @@ static int Hook_StudioDrawPlayer(int flags, struct entity_state_s *pplayer)
 	{
 		HookStudioRenderer((void *)g_pfnStudioDrawPlayer);
 	}
+	SpecXRay_PerfSetHookReady(g_ppvStudioDrawPointsSlot != NULL);
 
 	// Smart Occlusion Mesh Culling:
 	// - SPEC_RENDER_SKIP_ALL: player is safely occluded/behind camera and doesn't need bones or events
@@ -1277,13 +1278,36 @@ static int Hook_StudioDrawPlayer(int flags, struct entity_state_s *pplayer)
 	if (g_pfnStudioDrawPlayer)
 	{
 		bool prevSkipMesh = s_bSkipHiddenMesh;
+		cvar_t *pFastPath = NULL;
+		float savedFastPath = 0.0f;
+
 		if (renderMode == SPEC_RENDER_BONES_ONLY)
 		{
 			s_bSkipHiddenMesh = true;
+			// Temporarily pause csldr studio_fastpath while skipping hidden mesh so csldr skips
+			// GPU shader bind / bone UBO uploads / unbind in SetupRenderer & RestoreRenderer too.
+			static cvar_t *s_pCvarStudioFastPath = NULL;
+			static bool s_bLookedUpFastPath = false;
+			if (!s_bLookedUpFastPath)
+			{
+				s_bLookedUpFastPath = true;
+				if (gEngfuncs.pfnGetCvarPointer)
+					s_pCvarStudioFastPath = gEngfuncs.pfnGetCvarPointer("studio_fastpath");
+			}
+			if (s_pCvarStudioFastPath && s_pCvarStudioFastPath->value != 0.0f)
+			{
+				pFastPath = s_pCvarStudioFastPath;
+				savedFastPath = pFastPath->value;
+				pFastPath->value = 0.0f;
+			}
 		}
 
 		res = g_pfnStudioDrawPlayer(flags, pplayer);
 
+		if (pFastPath)
+		{
+			pFastPath->value = savedFastPath;
+		}
 		s_bSkipHiddenMesh = prevSkipMesh;
 
 		if (renderMode == SPEC_RENDER_FULL_VISIBLE)

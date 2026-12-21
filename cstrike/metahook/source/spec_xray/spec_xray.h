@@ -121,6 +121,7 @@ void SpecXRay_CaptureViewProjMatrix(void);
 bool SpecXRay_IsPerfOverlayActive(void);
 void SpecXRay_PerfAddStudioTime(double ms, int renderMode);
 void SpecXRay_PerfSetHudTime(double ms);
+void SpecXRay_PerfSetHookReady(bool ready);
 
 struct PlayerBoneMapping
 {
