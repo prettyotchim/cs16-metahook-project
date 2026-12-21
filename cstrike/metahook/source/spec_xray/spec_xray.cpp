@@ -170,6 +170,7 @@ struct PlayerOcclusionCache
 {
 	int   frame;
 	int   lastTraceFrame;
+	int   lastSolid;
 	bool  occluded;
 	bool  withinXRayDist;
 	float lastVisibleTime;
@@ -187,6 +188,8 @@ static int   g_iViewProjFrame = -1;
 struct SpecXRayPerfStats
 {
 	double curStudioMs;
+	double curStudioFullMs;
+	double curStudioBonesMs;
 	double curHudMs;
 	double curOcclMs;
 	int    curTraces;
@@ -199,6 +202,8 @@ struct SpecXRayPerfStats
 	// Smoothed display values
 	double avgFrameMs;
 	double avgStudioMs;
+	double avgStudioFullMs;
+	double avgStudioBonesMs;
 	double avgHudMs;
 	double avgOcclMs;
 	double avgTraces;
@@ -1198,11 +1203,13 @@ void SpecXRay_EndFrame(void)
 			if (frameMs > 0.05 && frameMs < 250.0)
 			{
 				const double a = 0.08;
-				g_Perf.avgFrameMs  = (g_Perf.avgFrameMs  <= 0.0) ? frameMs            : (g_Perf.avgFrameMs  * (1.0 - a) + frameMs            * a);
-				g_Perf.avgStudioMs = (g_Perf.avgStudioMs <= 0.0) ? g_Perf.curStudioMs : (g_Perf.avgStudioMs * (1.0 - a) + g_Perf.curStudioMs * a);
-				g_Perf.avgHudMs    = (g_Perf.avgHudMs    <= 0.0) ? g_Perf.curHudMs    : (g_Perf.avgHudMs    * (1.0 - a) + g_Perf.curHudMs    * a);
-				g_Perf.avgOcclMs   = (g_Perf.avgOcclMs   <= 0.0) ? g_Perf.curOcclMs   : (g_Perf.avgOcclMs   * (1.0 - a) + g_Perf.curOcclMs   * a);
-				g_Perf.avgTraces   = (g_Perf.avgTraces   <= 0.0) ? (double)g_Perf.curTraces : (g_Perf.avgTraces * (1.0 - a) + (double)g_Perf.curTraces * a);
+				g_Perf.avgFrameMs       = (g_Perf.avgFrameMs  <= 0.0) ? frameMs                 : (g_Perf.avgFrameMs       * (1.0 - a) + frameMs                 * a);
+				g_Perf.avgStudioMs      = (g_Perf.avgStudioMs <= 0.0) ? g_Perf.curStudioMs      : (g_Perf.avgStudioMs      * (1.0 - a) + g_Perf.curStudioMs      * a);
+				g_Perf.avgStudioFullMs  = (g_Perf.avgStudioFullMs  <= 0.0) ? g_Perf.curStudioFullMs  : (g_Perf.avgStudioFullMs  * (1.0 - a) + g_Perf.curStudioFullMs  * a);
+				g_Perf.avgStudioBonesMs = (g_Perf.avgStudioBonesMs <= 0.0) ? g_Perf.curStudioBonesMs : (g_Perf.avgStudioBonesMs * (1.0 - a) + g_Perf.curStudioBonesMs * a);
+				g_Perf.avgHudMs         = (g_Perf.avgHudMs    <= 0.0) ? g_Perf.curHudMs         : (g_Perf.avgHudMs         * (1.0 - a) + g_Perf.curHudMs         * a);
+				g_Perf.avgOcclMs        = (g_Perf.avgOcclMs   <= 0.0) ? g_Perf.curOcclMs        : (g_Perf.avgOcclMs        * (1.0 - a) + g_Perf.curOcclMs        * a);
+				g_Perf.avgTraces        = (g_Perf.avgTraces   <= 0.0) ? (double)g_Perf.curTraces : (g_Perf.avgTraces       * (1.0 - a) + (double)g_Perf.curTraces * a);
 			}
 		}
 
@@ -1215,6 +1222,8 @@ void SpecXRay_EndFrame(void)
 	}
 
 	g_Perf.curStudioMs = 0.0;
+	g_Perf.curStudioFullMs = 0.0;
+	g_Perf.curStudioBonesMs = 0.0;
 	g_Perf.curHudMs = 0.0;
 	g_Perf.curOcclMs = 0.0;
 	g_Perf.curTraces = 0;
@@ -1236,11 +1245,19 @@ void SpecXRay_PerfAddStudioTime(double ms, int renderMode)
 {
 	g_Perf.curStudioMs += ms;
 	if (renderMode == SPEC_RENDER_SKIP_ALL)
+	{
 		g_Perf.curSkipped++;
+	}
 	else if (renderMode == SPEC_RENDER_BONES_ONLY)
+	{
 		g_Perf.curBonesOnly++;
+		g_Perf.curStudioBonesMs += ms;
+	}
 	else
+	{
 		g_Perf.curFull++;
+		g_Perf.curStudioFullMs += ms;
+	}
 }
 
 void SpecXRay_PerfSetHudTime(double ms)
@@ -1698,6 +1715,9 @@ static float TP_TraceWorldCameraSegment(const float start[3], const float end[3]
 
 static float g_vecCameraPos[3] = { 0 };
 static float g_vecCameraFwd[3] = { 0 };
+static float g_vecCameraRight[3] = { 0 };
+static float g_vecCameraUp[3] = { 0 };
+static bool  g_bCameraBasisValid = false;
 static int   g_iCameraFrame = 0;
 
 void SpecXRay_GetCameraOrigin(float outPos[3])
@@ -1769,6 +1789,13 @@ void SpecXRay_V_CalcRefdef(struct ref_params_s *pparams)
 		g_vecCameraFwd[0] = pparams->forward[0];
 		g_vecCameraFwd[1] = pparams->forward[1];
 		g_vecCameraFwd[2] = pparams->forward[2];
+		g_vecCameraRight[0] = pparams->right[0];
+		g_vecCameraRight[1] = pparams->right[1];
+		g_vecCameraRight[2] = pparams->right[2];
+		g_vecCameraUp[0] = pparams->up[0];
+		g_vecCameraUp[1] = pparams->up[1];
+		g_vecCameraUp[2] = pparams->up[2];
+		g_bCameraBasisValid = true;
 		return;
 	}
 
@@ -1780,6 +1807,13 @@ void SpecXRay_V_CalcRefdef(struct ref_params_s *pparams)
 		g_vecCameraFwd[0] = pparams->forward[0];
 		g_vecCameraFwd[1] = pparams->forward[1];
 		g_vecCameraFwd[2] = pparams->forward[2];
+		g_vecCameraRight[0] = pparams->right[0];
+		g_vecCameraRight[1] = pparams->right[1];
+		g_vecCameraRight[2] = pparams->right[2];
+		g_vecCameraUp[0] = pparams->up[0];
+		g_vecCameraUp[1] = pparams->up[1];
+		g_vecCameraUp[2] = pparams->up[2];
+		g_bCameraBasisValid = true;
 		g_bTPWasActive = false;
 		g_bTPAimPointValid = false;
 		return;
@@ -2016,12 +2050,19 @@ void SpecXRay_V_CalcRefdef(struct ref_params_s *pparams)
 	g_vecCameraPos[1] = finalCamPos[1];
 	g_vecCameraPos[2] = finalCamPos[2];
 
+	// Update camera basis vectors for pparams->viewangles
+	TP_AngleVectors(pparams->viewangles, pparams->forward, pparams->right, pparams->up);
+
 	g_vecCameraFwd[0] = pparams->forward[0];
 	g_vecCameraFwd[1] = pparams->forward[1];
 	g_vecCameraFwd[2] = pparams->forward[2];
-
-	// Update camera basis vectors for pparams->viewangles
-	TP_AngleVectors(pparams->viewangles, pparams->forward, pparams->right, pparams->up);
+	g_vecCameraRight[0] = pparams->right[0];
+	g_vecCameraRight[1] = pparams->right[1];
+	g_vecCameraRight[2] = pparams->right[2];
+	g_vecCameraUp[0] = pparams->up[0];
+	g_vecCameraUp[1] = pparams->up[1];
+	g_vecCameraUp[2] = pparams->up[2];
+	g_bCameraBasisValid = true;
 
 	// 6. Update 3D crosshair aim point & converged angles for rendering and laser sight
 	float gunShoulderPivot[3] = {
@@ -2173,15 +2214,15 @@ static bool SpecXRay_IsPlayerSafelyOccluded(int playerIndex, struct cl_entity_s 
 	PlayerOcclusionCache &oc = g_PlayerOcclusionCache[playerIndex];
 
 	// Visibility hysteresis: keep full 3D rendering for 0.25s after a player was last visible
-	if (oc.lastVisibleTime > 0.0f && curTime >= oc.lastVisibleTime && (curTime - oc.lastVisibleTime) < 0.25f)
+	if (oc.lastSolid == pEnt->curstate.solid && oc.lastVisibleTime > 0.0f && curTime >= oc.lastVisibleTime && (curTime - oc.lastVisibleTime) < 0.25f)
 		return false;
 
 	// Same-frame cache hit
-	if (oc.frame == g_SkeletonFrameCount)
+	if (oc.frame == g_SkeletonFrameCount && oc.lastSolid == pEnt->curstate.solid)
 		return oc.occluded;
 
 	// Temporal query reuse for distant, already-occluded players when neither camera nor player moved significantly
-	if (oc.occluded && distSq > (400.0f * 400.0f) &&
+	if (oc.occluded && oc.lastSolid == pEnt->curstate.solid && distSq > (400.0f * 400.0f) &&
 	    oc.lastTraceFrame > 0 && (g_SkeletonFrameCount - oc.lastTraceFrame) >= 0 && (g_SkeletonFrameCount - oc.lastTraceFrame) < 3)
 	{
 		float cdx = viewPos[0] - oc.lastCamPos[0];
@@ -2209,29 +2250,31 @@ static bool SpecXRay_IsPlayerSafelyOccluded(int playerIndex, struct cl_entity_s 
 		QueryPerformanceCounter(&t0);
 	}
 
+	bool isCorpse = (pEnt->curstate.solid == 0);
 	bool isDucking = (pEnt->curstate.usehull == 1);
 
 	float toPlayerX = origin[0] - viewPos[0];
 	float toPlayerY = origin[1] - viewPos[1];
 	float len2D = sqrtf(toPlayerX * toPlayerX + toPlayerY * toPlayerY);
+	float sideSpread = isCorpse ? 36.0f : 28.0f;
 	float sideX = 0.0f, sideY = 0.0f;
 	if (len2D > 1.0f)
 	{
-		sideX = (-toPlayerY / len2D) * 28.0f;
-		sideY = ( toPlayerX / len2D) * 28.0f;
+		sideX = (-toPlayerY / len2D) * sideSpread;
+		sideY = ( toPlayerX / len2D) * sideSpread;
 	}
 
 	float yaw = pEnt->angles[1];
 	if (yaw == 0.0f && pEnt->curstate.angles[1] != 0.0f)
 		yaw = pEnt->curstate.angles[1];
 	float yawRad = yaw * (3.1415926535f / 180.0f);
-	float entFwdX = cosf(yawRad) * 28.0f;
-	float entFwdY = sinf(yawRad) * 28.0f;
+	float entFwdX = cosf(yawRad) * sideSpread;
+	float entFwdY = sinf(yawRad) * sideSpread;
 
-	float zHead = origin[2] + (isDucking ? 24.0f : 40.0f);
-	float zTop  = origin[2] + (isDucking ? 18.0f : 28.0f);
-	float zMid  = origin[2] + (isDucking ?  4.0f : 12.0f);
-	float zBot  = origin[2] + (isDucking ? -16.0f : -34.0f);
+	float zHead = origin[2] + (isCorpse ? 12.0f : (isDucking ? 24.0f : 40.0f));
+	float zTop  = origin[2] + (isCorpse ?  4.0f : (isDucking ? 18.0f : 28.0f));
+	float zMid  = origin[2] + (isCorpse ? -10.0f : (isDucking ?  4.0f : 12.0f));
+	float zBot  = origin[2] + (isCorpse ? -30.0f : (isDucking ? -16.0f : -34.0f));
 
 	float testPoints[9][3] = {
 		{ origin[0],                 origin[1],                 zMid  }, // 0: Chest (fastest early-out for visible players)
@@ -2282,6 +2325,7 @@ static bool SpecXRay_IsPlayerSafelyOccluded(int playerIndex, struct cl_entity_s 
 
 	oc.frame = g_SkeletonFrameCount;
 	oc.lastTraceFrame = g_SkeletonFrameCount;
+	oc.lastSolid = pEnt->curstate.solid;
 	oc.occluded = !visible;
 	oc.lastCamPos[0] = viewPos[0]; oc.lastCamPos[1] = viewPos[1]; oc.lastCamPos[2] = viewPos[2];
 	oc.lastEntPos[0] = origin[0];  oc.lastEntPos[1] = origin[1];  oc.lastEntPos[2] = origin[2];
@@ -2322,12 +2366,11 @@ int SpecXRay_EvaluatePlayerRenderMode(int playerIndex, struct entity_state_s *pp
 	if (pLocal && playerIndex == pLocal->index)
 		return SPEC_RENDER_FULL_VISIBLE;
 
-	// Never cull corpses (let engine handle normally)
-	if (pEnt->curstate.solid == 0)
-		return SPEC_RENDER_FULL_VISIBLE;
+	// Dead corpses (solid == 0): X-Ray never renders them, so skip when safely occluded behind walls/camera
+	bool bIsCorpse = (pEnt->curstate.solid == 0);
 
-	// Never cull when 3D Model Glow / Chams needs to draw through walls
-	if (SpecXRay_ShouldGlowPlayerModel(playerIndex, pEnt))
+	// Never cull alive players when 3D Model Glow / Chams needs to draw through walls
+	if (!bIsCorpse && SpecXRay_ShouldGlowPlayerModel(playerIndex, pEnt))
 		return SPEC_RENDER_FULL_VISIBLE;
 
 	float origin[3] = { pEnt->origin[0], pEnt->origin[1], pEnt->origin[2] };
@@ -2351,10 +2394,11 @@ int SpecXRay_EvaluatePlayerRenderMode(int playerIndex, struct entity_state_s *pp
 	float distSq = dx * dx + dy * dy + dz * dz;
 
 	// Fast behind-camera cull (2 full player widths behind camera eye -> 100% off-screen)
+	float distCam = 0.0f;
 	float fwdLenSq = camFwd[0] * camFwd[0] + camFwd[1] * camFwd[1] + camFwd[2] * camFwd[2];
 	if (fwdLenSq > 0.5f)
 	{
-		float distCam = dx * camFwd[0] + dy * camFwd[1] + dz * camFwd[2];
+		distCam = dx * camFwd[0] + dy * camFwd[1] + dz * camFwd[2];
 		if (distCam < -64.0f)
 		{
 			return SPEC_RENDER_SKIP_ALL;
@@ -2367,7 +2411,13 @@ int SpecXRay_EvaluatePlayerRenderMode(int playerIndex, struct entity_state_s *pp
 		return SPEC_RENDER_FULL_VISIBLE;
 	}
 
-	// Player is GUARANTEED solidly behind a wall.
+	// Entity is GUARANTEED solidly behind a wall.
+	// Dead corpses behind walls don't need X-Ray bones or 3D drawing -> skip completely!
+	if (bIsCorpse)
+	{
+		return SPEC_RENDER_SKIP_ALL;
+	}
+
 	// If X-Ray is OFF, we don't even need bones -> skip StudioDrawPlayer completely.
 	if (!SpecXRay_IsActive())
 	{
@@ -2385,6 +2435,23 @@ int SpecXRay_EvaluatePlayerRenderMode(int playerIndex, struct entity_state_s *pp
 		}
 	}
 
+	// Fast same-frame frustum cone cull for occluded players outside the screen edges:
+	// Uses generous margins (covers up to ~118 deg HFOV + 64u body radius) so onscreen X-Ray targets are never clipped.
+	if (g_bCameraBasisValid && fwdLenSq > 0.5f)
+	{
+		float absRight = fabsf(dx * g_vecCameraRight[0] + dy * g_vecCameraRight[1] + dz * g_vecCameraRight[2]);
+		float absUp    = fabsf(dx * g_vecCameraUp[0]    + dy * g_vecCameraUp[1]    + dz * g_vecCameraUp[2]);
+		if (distCam <= 0.0f)
+		{
+			if (absRight > 96.0f || absUp > 96.0f)
+				return SPEC_RENDER_SKIP_ALL;
+		}
+		else if (absRight > (distCam * 1.65f + 64.0f) || absUp > (distCam * 1.25f + 64.0f))
+		{
+			return SPEC_RENDER_SKIP_ALL;
+		}
+	}
+
 	// Only need native bones when skeleton or anatomical head highlight is enabled
 	bool bNeedBones = (spec_xray_skeleton && spec_xray_skeleton->value > 0.0f) ||
 	                  (spec_xray_head && spec_xray_head->value > 0.0f);
@@ -2394,7 +2461,7 @@ int SpecXRay_EvaluatePlayerRenderMode(int playerIndex, struct entity_state_s *pp
 	}
 
 	// Run native StudioSetupBones + Hook_StudioSaveBones (100% authentic skeleton/head on all models),
-	// and skip ALL 3D mesh/weapon/shadow OpenGL draws in Hook_StudioDrawPoints!
+	// and skip ALL lighting, remap colors, weapon merge, shadows, and 3D mesh draws!
 	return SPEC_RENDER_BONES_ONLY;
 }
 
@@ -5798,15 +5865,16 @@ void SpecXRay_RenderPerfOverlay(ImDrawList* drawList, int screenW, int screenH, 
 	bool cullOn = (spec_xray_cull_hidden && spec_xray_cull_hidden->value > 0.0f);
 
 	char line1[192];
-	char line2[192];
+	char line2[224];
 	char line3[192];
-	snprintf(line1, sizeof(line1), "XRay Perf v2.6 | %.0f FPS (%.2f ms) | Cull:%s Hook:%s W2S:%s",
+	snprintf(line1, sizeof(line1), "XRay Perf v2.7 | %.0f FPS (%.2f ms) | Cull:%s Hook:%s W2S:%s",
 	         fps, g_Perf.avgFrameMs, cullOn ? "ON" : "OFF",
 	         g_Perf.hookReady ? "OK" : "FAIL",
 	         g_Perf.usedFastW2S ? "MAT" : "TriAPI");
-	snprintf(line2, sizeof(line2), "Studio: %.2f ms (Occl: %.2f ms / %.0f tr, SS:%d) | HUD: %.2f ms | World+Rest: %.2f ms",
-	         g_Perf.avgStudioMs, g_Perf.avgOcclMs, g_Perf.avgTraces, g_Perf.dispStartSolid, g_Perf.avgHudMs, worldRestMs);
-	snprintf(line3, sizeof(line3), "Models -> Full3D: %d | BonesOnly(Culled): %d | Skipped: %d | BonesCap: %d",
+	snprintf(line2, sizeof(line2), "Studio: %.2f ms (Full:%.2f Bones:%.2f Occl:%.2f/%.0ftr SS:%d) | HUD: %.2f ms | World+Rest: %.2f ms",
+	         g_Perf.avgStudioMs, g_Perf.avgStudioFullMs, g_Perf.avgStudioBonesMs,
+	         g_Perf.avgOcclMs, g_Perf.avgTraces, g_Perf.dispStartSolid, g_Perf.avgHudMs, worldRestMs);
+	snprintf(line3, sizeof(line3), "Models -> Full3D: %d | BonesOnly: %d | Skipped: %d | BonesCap: %d",
 	         g_Perf.dispFull, g_Perf.dispBonesOnly, g_Perf.dispSkipped, g_Perf.dispBonesCaptured);
 
 	ImVec2 s1 = font->CalcTextSizeA(fontSize, FLT_MAX, 0.0f, line1);

@@ -64,7 +64,7 @@ void IPluginsV4::ExitGame(int iResult)
 
 const char *IPluginsV4::GetVersion(void)
 {
-	return "2.6.0 [" __DATE__ " " __TIME__ "]";
+	return "2.7.0 [" __DATE__ " " __TIME__ "]";
 }
 
 EXPOSE_SINGLE_INTERFACE(IPluginsV4, IPluginsV4, METAHOOK_PLUGIN_API_VERSION_V4);
@@ -399,6 +399,7 @@ static void (*g_pfnSetupRenderer)(int rendermode) = NULL;
 static void (*g_pfnRestoreRenderer)(void) = NULL;
 static void (*g_pfnGL_SetRenderMode)(int mode) = NULL;
 static void (*g_pfnGL_StudioDrawShadow)(void) = NULL;
+static void (*g_pfnStudioRenderShadow)(int iSprite, float *p1, float *p2, float *p3, float *p4) = NULL;
 
 static struct model_s *g_pCurrentRenderModel = NULL;
 static studiohdr_t *g_pCurrentStudioHeader = NULL;
@@ -597,12 +598,15 @@ void StudioRenderer_Shutdown(void)
 				g_pEngineStudio->GL_SetRenderMode = g_pfnGL_SetRenderMode;
 			if (g_pfnGL_StudioDrawShadow)
 				g_pEngineStudio->GL_StudioDrawShadow = g_pfnGL_StudioDrawShadow;
+			if (g_pfnStudioRenderShadow)
+				g_pEngineStudio->StudioRenderShadow = g_pfnStudioRenderShadow;
 			VirtualProtect(g_pEngineStudio, sizeof(engine_studio_api_t), oldProtect, &oldProtect);
 		}
 		g_pfnSetupRenderer = NULL;
 		g_pfnRestoreRenderer = NULL;
 		g_pfnGL_SetRenderMode = NULL;
 		g_pfnGL_StudioDrawShadow = NULL;
+		g_pfnStudioRenderShadow = NULL;
 	}
 }
 
@@ -711,6 +715,15 @@ static void Hook_GL_StudioDrawShadow(void)
 
 	if (g_pfnGL_StudioDrawShadow)
 		g_pfnGL_StudioDrawShadow();
+}
+
+static void Hook_StudioRenderShadow(int iSprite, float *p1, float *p2, float *p3, float *p4)
+{
+	if (s_bInGlowDraw || s_bSkipHiddenMesh)
+		return;
+
+	if (g_pfnStudioRenderShadow)
+		g_pfnStudioRenderShadow(iSprite, p1, p2, p3, p4);
 }
 
 static void* Glow_GetGLProc(const char* name)
@@ -1157,19 +1170,17 @@ static int Hook_StudioDrawPlayer(int flags, struct entity_state_s *pplayer)
 	SpecXRay_PerfSetHookReady(g_ppvStudioDrawPointsSlot != NULL);
 
 	// Smart Occlusion Mesh Culling:
-	// - SPEC_RENDER_SKIP_ALL: player is safely occluded/behind camera and doesn't need bones or events
-	// - SPEC_RENDER_BONES_ONLY: player is safely occluded behind a wall, X-Ray skeleton/head ON ->
-	//     run native StudioSetupBones + Hook_StudioSaveBones, skip all 3D mesh/weapon/shadow OpenGL draws!
+	// - SPEC_RENDER_SKIP_ALL: player/corpse is safely occluded or off-screen and doesn't need bones
+	//     (player MDL events are only invisible muzzle flashes 5001/5011 behind walls; footsteps/gunshots are server-driven)
+	// - SPEC_RENDER_BONES_ONLY: alive player is safely occluded behind a wall, on-screen, X-Ray skeleton/head ON ->
+	//     pass flags = 0 into StudioDrawPlayer so client_orig runs native StudioProcessGait + StudioSetUpTransform +
+	//     StudioSetupBones + Hook_StudioSaveBones, then returns IMMEDIATELY skipping lighting, remap colors,
+	//     3D mesh, 3KB weapon entity copy + StudioMergeBones, and cl_shadows StudioRenderShadow!
 	// - SPEC_RENDER_FULL_VISIBLE: visible, close-range, peeking hysteresis, glow ON, or local 3rd-person
 	int renderMode = SPEC_RENDER_FULL_VISIBLE;
 	if (pNum >= 1 && pNum <= 32 && g_ppvStudioDrawPointsSlot != NULL)
 	{
 		renderMode = SpecXRay_EvaluatePlayerRenderMode(pNum, pplayer, pCurEnt);
-		// Preserve animation events if engine specifically requested STUDIO_EVENTS
-		if (renderMode == SPEC_RENDER_SKIP_ALL && (flags & 0x2 /* STUDIO_EVENTS */))
-		{
-			renderMode = SPEC_RENDER_BONES_ONLY;
-		}
 	}
 
 	if (renderMode == SPEC_RENDER_SKIP_ALL)
@@ -1281,9 +1292,18 @@ static int Hook_StudioDrawPlayer(int flags, struct entity_state_s *pplayer)
 		cvar_t *pFastPath = NULL;
 		float savedFastPath = 0.0f;
 
+		int drawFlags = flags;
 		if (renderMode == SPEC_RENDER_BONES_ONLY)
 		{
 			s_bSkipHiddenMesh = true;
+			// When Hook_StudioSaveBones is active (normal client_orig.dll path), clearing STUDIO_RENDER|STUDIO_EVENTS
+			// makes CGameStudioModelRenderer::StudioDrawPlayer return immediately after StudioSetupBones + StudioSaveBones,
+			// skipping StudioDynamicLight (R_LightPoint), StudioEntityLight, StudioSetupLighting, StudioSetRemapColors,
+			// StudioRenderModel, weapon StudioMergeBones, and cl_shadows StudioRenderShadow while preserving 100% native bones!
+			if (g_ppvStudioSaveBonesSlot != NULL)
+			{
+				drawFlags = 0;
+			}
 			// Temporarily pause csldr studio_fastpath while skipping hidden mesh so csldr skips
 			// GPU shader bind / bone UBO uploads / unbind in SetupRenderer & RestoreRenderer too.
 			static cvar_t *s_pCvarStudioFastPath = NULL;
@@ -1302,7 +1322,7 @@ static int Hook_StudioDrawPlayer(int flags, struct entity_state_s *pplayer)
 			}
 		}
 
-		res = g_pfnStudioDrawPlayer(flags, pplayer);
+		res = g_pfnStudioDrawPlayer(drawFlags, pplayer);
 
 		if (pFastPath)
 		{
@@ -1416,6 +1436,12 @@ int HUD_GetStudioModelInterface(int version, struct r_studio_interface_s **ppint
 		{
 			g_pfnGL_StudioDrawShadow = pstudio->GL_StudioDrawShadow;
 			pstudio->GL_StudioDrawShadow = Hook_GL_StudioDrawShadow;
+		}
+
+		if (pstudio->StudioRenderShadow && pstudio->StudioRenderShadow != Hook_StudioRenderShadow)
+		{
+			g_pfnStudioRenderShadow = pstudio->StudioRenderShadow;
+			pstudio->StudioRenderShadow = Hook_StudioRenderShadow;
 		}
 
 		VirtualProtect(pstudio, sizeof(engine_studio_api_t), oldProtect, &oldProtect);
