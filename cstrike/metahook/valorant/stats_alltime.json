@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "total_players": 1,
+  "players": [
+    {
+      "steam_id": 76561199642531515,
+      "name": "fuck",
+      "kills": 3465,
+      "deaths": 1737,
+      "headshots": 1023,
+      "knife_kills": 308,
+      "last_seen": 1797828180
+    }
+  ]
+}

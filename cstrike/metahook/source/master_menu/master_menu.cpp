@@ -1,0 +1,2660 @@
+#include "master_menu.h"
+#include "master_menu_gui.h"
+#include "player_preview.h"
+#include "master_theme.h"
+#include "plugins.h"
+#include <imgui.h>
+#include <imgui_internal.h>
+#include <cvardef.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <ctype.h>
+#include <string>
+#include <algorithm>
+#include <in_buttons.h>
+#include <com_model.h>
+#include <event_api.h>
+#include <usercmd.h>
+#include "HLSDK/engine/studio.h"
+
+struct MasterMenuSettings g_MasterSettings = {
+    MASTER_MENU_DEFAULT_KEY, // 0x4C ('L')
+    0,                       // No modifier keys
+    false,                   // Milky Beige Luxury default
+    0,                       // Tab 0 default (Crosshair)
+    0,                       // language = 0 (RU default, 1 = EN)
+    false,                   // auto_deploy_skins
+    false,                   // auto_kill_skins
+    0,                       // selected_skin_cat
+    0,                       // selected_skin_idx
+    "f",                     // inspect_key (default "f")
+    true,                    // block_vac (true by default)
+    true,                    // vac_block_sound (true by default)
+    true                     // vac_emergency_disconnect (true by default)
+};
+
+struct ServerAbility g_ServerAbilities[NUM_SERVER_ABILITIES] = {
+    {
+        "phase",
+        "Рывок",
+        "Dash",
+        "ability_phase",
+        "q",
+        "q",
+        "", "", "", "", "", "", "⚡"
+    },
+    {
+        "push",
+        "Высокий прыжок",
+        "High Jump",
+        "ability_push",
+        "shift",
+        "shift",
+        "", "", "", "", "", "", "▲"
+    },
+    {
+        "teleport",
+        "Телепорт",
+        "Teleport",
+        "ability_teleport",
+        "v",
+        "v",
+        "", "", "", "", "", "", "✦"
+    },
+    {
+        "wall",
+        "Стенка",
+        "Wall",
+        "ability_wall",
+        "ctrl",
+        "ctrl",
+        "", "", "", "", "", "", "█"
+    },
+    {
+        "recall",
+        "Назад во времени",
+        "Recall",
+        "ability_recall",
+        "c",
+        "c",
+        "", "", "", "", "", "", "↺"
+    },
+    {
+        "thirdperson",
+        "3-е лицо",
+        "3rd Person",
+        "spec_tp_toggle",
+        "f3",
+        "f3",
+        "", "", "", "", "", "", "👁"
+    }
+};
+
+static bool s_bMenuOpen = false;
+static DWORD s_dwLastToggleTime = 0;
+
+// Auto-save debounce state
+static bool s_bConfigDirty = false;
+static DWORD s_dwDirtyTime = 0;
+#define MASTER_MENU_AUTOSAVE_DEBOUNCE_MS 150
+
+// Skin mapping per weapon
+struct EquippedSkinEntry {
+    char weaponId[32];
+    char skinId[64];
+};
+static EquippedSkinEntry s_EquippedSkins[16];
+static int s_NumEquippedSkins = 0;
+
+// CVar configuration definition table
+struct CVarConfigDef {
+    const char* section;
+    const char* key;
+    const char* cvarName;
+    const char* defValue;
+};
+
+static const CVarConfigDef s_CVarConfigTable[] = {
+    // [Crosshair]
+    { "Crosshair", "enable", "ch_enable", "1" },
+    { "Crosshair", "hide_default", "ch_hide_default", "1" },
+    { "Crosshair", "size", "ch_size", "8" },
+    { "Crosshair", "gap", "ch_gap", "2" },
+    { "Crosshair", "thickness", "ch_thickness", "2" },
+    { "Crosshair", "dot", "ch_dot", "0" },
+    { "Crosshair", "dot_size", "ch_dot_size", "2" },
+    { "Crosshair", "t_style", "ch_t", "0" },
+    { "Crosshair", "color", "ch_color", "0 255 128" },
+    { "Crosshair", "color_r", "ch_color_r", "0" },
+    { "Crosshair", "color_g", "ch_color_g", "255" },
+    { "Crosshair", "color_b", "ch_color_b", "128" },
+    { "Crosshair", "alpha", "ch_alpha", "255" },
+    { "Crosshair", "outline", "ch_outline", "1" },
+    { "Crosshair", "outline_thickness", "ch_outline_thickness", "1" },
+    { "Crosshair", "rainbow", "ch_rainbow", "0" },
+    { "Crosshair", "rainbow_speed", "ch_rainbow_speed", "20" },
+    { "Crosshair", "render_mode", "ch_render_mode", "2" },
+    { "Crosshair", "sniper_crosshair", "ch_sniper_crosshair", "0" },
+    { "Crosshair", "spectator", "ch_spectator", "1" },
+    { "Crosshair", "sniper", "ch_sniper", "0" },
+    { "Crosshair", "menu_key", "ch_menu_key", "0" },
+    { "Crosshair", "menu_key_mods", "ch_menu_key_mods", "0" },
+
+    // [Recoil]
+    { "Recoil", "enable", "ch_recoil", "1" },
+    { "Recoil", "style", "ch_recoil_style", "0" },
+    { "Recoil", "size", "ch_recoil_size", "5" },
+    { "Recoil", "gap", "ch_recoil_gap", "3" },
+    { "Recoil", "thickness", "ch_recoil_thickness", "1" },
+    { "Recoil", "dot", "ch_recoil_dot", "1" },
+    { "Recoil", "dot_size", "ch_recoil_dot_size", "3" },
+    { "Recoil", "color", "ch_recoil_color", "255 75 75" },
+    { "Recoil", "color_r", "ch_recoil_color_r", "255" },
+    { "Recoil", "color_g", "ch_recoil_color_g", "75" },
+    { "Recoil", "color_b", "ch_recoil_color_b", "75" },
+    { "Recoil", "alpha", "ch_recoil_alpha", "240" },
+    { "Recoil", "outline", "ch_recoil_outline", "1" },
+    { "Recoil", "outline_thickness", "ch_recoil_outline_thickness", "1" },
+    { "Recoil", "t_style", "ch_recoil_t", "0" },
+    { "Recoil", "hide_idle", "ch_recoil_hide_idle", "0" },
+    { "Recoil", "smooth", "ch_recoil_smooth", "1" },
+    { "Recoil", "smooth_speed", "ch_recoil_smooth_speed", "38" },
+
+    // [Damage]
+    { "Damage", "enable", "ch_dmg_enable", "1" },
+    { "Damage", "font", "ch_dmg_font", "0" },
+    { "Damage", "size", "ch_dmg_size", "22" },
+    { "Damage", "duration", "ch_dmg_duration", "12" },
+    { "Damage", "anim", "ch_dmg_anim", "1" },
+    { "Damage", "pos", "ch_dmg_pos", "0" },
+    { "Damage", "color_mode", "ch_dmg_color_mode", "0" },
+    { "Damage", "custom_r", "ch_dmg_custom_r", "255" },
+    { "Damage", "custom_g", "ch_dmg_custom_g", "215" },
+    { "Damage", "custom_b", "ch_dmg_custom_b", "0" },
+    { "Damage", "show_hs", "ch_dmg_show_hs", "1" },
+    { "Damage", "outline", "ch_dmg_outline", "2" },
+    { "Damage", "sound", "ch_dmg_sound", "1" },
+    { "Damage", "dist", "ch_dmg_dist", "12" },
+
+    // [Visuals]
+    { "Visuals", "xray", "spec_xray", "1" },
+    { "Visuals", "unblock_pvs", "spec_xray_unblock_pvs", "1" },
+    { "Visuals", "custom_fov", "spec_custom_fov", "0" },
+    { "Visuals", "fov_value", "spec_custom_fov_value", "90" },
+    { "Visuals", "bhop", "spec_bhop", "0" },
+    { "Visuals", "box", "spec_xray_box", "1" },
+    { "Visuals", "box_style", "spec_xray_box_style", "1" },
+    { "Visuals", "corner_len", "spec_xray_corner_len", "28" },
+    { "Visuals", "thickness", "spec_xray_thickness", "1.6" },
+    { "Visuals", "fill", "spec_xray_fill", "15" },
+    { "Visuals", "skeleton", "spec_xray_skeleton", "1" },
+    { "Visuals", "skeleton_thick", "spec_xray_skeleton_thick", "1.2" },
+    { "Visuals", "skeleton_alpha", "spec_xray_skeleton_alpha", "220" },
+    { "Visuals", "head", "spec_xray_head", "1" },
+    { "Visuals", "head_custom_color", "spec_xray_head_custom_color", "0" },
+    { "Visuals", "head_color", "spec_xray_head_color", "255 0 0" },
+    { "Visuals", "name", "spec_xray_name", "1" },
+    { "Visuals", "avatar", "spec_xray_avatar", "1" },
+    { "Visuals", "health", "spec_xray_health", "1" },
+    { "Visuals", "health_num", "spec_xray_health_num", "1" },
+    { "Visuals", "hp_fill_alpha", "spec_xray_hp_fill_alpha", "25" },
+    { "Visuals", "distance", "spec_xray_distance", "1" },
+    { "Visuals", "snaplines", "spec_xray_snaplines", "0" },
+    { "Visuals", "rays", "spec_xray_rays", "1" },
+    { "Visuals", "team_rays", "spec_xray_team_rays", "0" },
+    { "Visuals", "rays_human_pink", "spec_xray_rays_human_pink", "0" },
+    { "Visuals", "sight_line", "spec_xray_sight_line", "1" },
+    { "Visuals", "glow", "spec_xray_glow", "1" },
+    { "Visuals", "glow_wall", "spec_xray_glow_wall", "0" },
+    { "Visuals", "glow_style", "spec_xray_glow_style", "1" },
+    { "Visuals", "glow_power", "spec_xray_glow_power", "2.5" },
+    { "Visuals", "glow_vis_only", "spec_xray_glow_vis_only", "0" },
+    { "Visuals", "glow_team_col", "spec_xray_glow_team_col", "1" },
+    { "Visuals", "glow_team", "spec_xray_glow_team", "1" },
+    { "Visuals", "glow_color", "spec_xray_glow_color", "255 45 45" },
+    { "Visuals", "common_color", "spec_xray_common_color", "0" },
+    { "Visuals", "color", "spec_xray_color", "255 255 255" },
+    { "Visuals", "t_color", "spec_xray_t_color", "235 125 35" },
+    { "Visuals", "ct_color", "spec_xray_ct_color", "45 155 245" },
+    { "Visuals", "alpha", "spec_xray_alpha", "200" },
+    { "Visuals", "fade_dist", "spec_xray_fade_dist", "180" },
+    { "Visuals", "toggle_key", "spec_xray_key", "x" },
+    { "Visuals", "badge_style", "spec_xray_badge_style", "0" },
+    { "Visuals", "menu_key", "spec_xray_menu_key", "0" },
+    { "Visuals", "menu_key_mods", "spec_xray_menu_key_mods", "0" },
+
+    // [ThirdPerson]
+    { "ThirdPerson", "enable", "spec_tp", "0" },
+    { "ThirdPerson", "dist", "spec_tp_dist", "70" },
+    { "ThirdPerson", "right", "spec_tp_right", "14" },
+    { "ThirdPerson", "up", "spec_tp_up", "10" },
+    { "ThirdPerson", "shoulder", "spec_tp_shoulder", "0" },
+    { "ThirdPerson", "smooth", "spec_tp_smooth", "1" },
+    { "ThirdPerson", "collision", "spec_tp_collision", "1" },
+    { "ThirdPerson", "aim_converge", "spec_tp_aim_converge", "1" },
+    { "ThirdPerson", "auto_scope", "spec_tp_auto_scope", "1" },
+    { "ThirdPerson", "laser", "spec_tp_laser", "0" },
+    { "ThirdPerson", "laser_color", "spec_tp_laser_color", "0 255 128" },
+    { "ThirdPerson", "pitch_anim", "spec_tp_pitch_anim", "1" },
+    { "ThirdPerson", "model_alpha", "spec_tp_model_alpha", "255" },
+    { "ThirdPerson", "key", "spec_tp_key", "86" },
+    { "ThirdPerson", "key_mods", "spec_tp_key_mods", "0" },
+    { "ThirdPerson", "swap_key", "spec_tp_swap_key", "72" },
+    { "ThirdPerson", "swap_key_mods", "spec_tp_swap_key_mods", "0" },
+    { "ThirdPerson", "smooth_speed", "spec_tp_smooth_speed", "18" },
+    { "ThirdPerson", "close_fade", "spec_tp_close_fade", "1" },
+
+    // [World]
+    { "World", "enable", "wm_enable", "1" },
+    { "World", "winter_dust", "wm_winter_dust", "1" },
+    { "World", "grading", "wm_grading", "1" },
+    { "World", "sky_exclude_grading", "wm_sky_exclude_grading", "1" },
+    { "World", "saturation", "wm_saturation", "1.25" },
+    { "World", "contrast", "wm_contrast", "1.15" },
+    { "World", "brightness", "wm_brightness", "1.05" },
+    { "World", "temperature", "wm_temperature", "0.0" },
+    { "World", "sharpen", "wm_sharpen", "0.2" },
+    { "World", "night", "wm_night", "0" },
+    { "World", "night_darkness", "wm_night_darkness", "0.65" },
+    { "World", "sunset", "wm_sunset", "0" },
+    { "World", "sunset_warmth", "wm_sunset_warmth", "0.75" },
+    { "World", "asphalt", "wm_asphalt", "0" },
+    { "World", "asphalt_darkness", "wm_asphalt_darkness", "0.50" },
+    { "World", "neon_grid", "wm_neon_grid", "0" },
+    { "World", "neon_grid_spacing", "wm_neon_grid_spacing", "64.0" },
+    { "World", "neon_grid_width", "wm_neon_grid_width", "1.2" },
+    { "World", "neon_intensity", "wm_neon_intensity", "1.2" },
+    { "World", "neon_exclude_sky", "wm_neon_exclude_sky", "1" },
+    { "World", "chrome", "wm_chrome", "0" },
+    { "World", "chrome_style", "wm_chrome_style", "0" },
+    { "World", "chrome_reflectivity", "wm_chrome_reflectivity", "0.75" },
+    { "World", "chrome_fresnel", "wm_chrome_fresnel", "2.5" },
+    { "World", "custom_sky_enable", "wm_custom_sky_enable", "0" },
+    { "World", "custom_sky_path", "wm_custom_sky_path", "" },
+    { "World", "custom_sky_mode", "wm_custom_sky_mode", "0" },
+    { "World", "custom_sky_brightness", "wm_custom_sky_brightness", "1.0" },
+    { "World", "custom_sky_rotation_speed", "wm_custom_sky_rotation_speed", "0.0" },
+    { "World", "custom_sky_horizon", "wm_custom_sky_horizon", "0.0" },
+    { "World", "custom_sky_anim_speed", "wm_custom_sky_anim_speed", "1.0" },
+    { "World", "fog", "wm_fog", "0" },
+    { "World", "fog_preset", "wm_fog_preset", "0" },
+    { "World", "fog_density", "wm_fog_density", "0.60" },
+    { "World", "fog_start", "wm_fog_start", "256.0" },
+    { "World", "fog_end", "wm_fog_end", "2500.0" },
+    { "World", "fog_color_r", "wm_fog_color_r", "0.65" },
+    { "World", "fog_color_g", "wm_fog_color_g", "0.72" },
+    { "World", "fog_color_b", "wm_fog_color_b", "0.82" },
+    { "World", "fog_curve", "wm_fog_curve", "0" },
+    { "World", "fog_exclude_world", "wm_fog_exclude_world", "1" },
+    { "World", "fog_exclude_sky", "wm_fog_exclude_sky", "0" },
+    { "World", "fog_height_enable", "wm_fog_height_enable", "0" },
+    { "World", "fog_height_start", "wm_fog_height_start", "-200.0" },
+    { "World", "fog_height_end", "wm_fog_height_end", "400.0" },
+    { "World", "render_scale", "wm_render_scale", "0" },
+    { "World", "fast_sharpen", "wm_fast_sharpen", "1" },
+
+    // [Particles]
+    { "Particles", "enable", "wm_part_enable", "0" },
+    { "Particles", "preset", "wm_part_preset", "1" },
+    { "Particles", "shape", "wm_part_shape", "0" },
+    { "Particles", "count", "wm_part_count", "1200" },
+    { "Particles", "size", "wm_part_size", "14.0" },
+    { "Particles", "speed", "wm_part_speed", "1.0" },
+    { "Particles", "wind_x", "wm_part_wind_x", "15.0" },
+    { "Particles", "wind_y", "wm_part_wind_y", "8.0" },
+    { "Particles", "wind_z", "wm_part_wind_z", "-5.0" },
+    { "Particles", "turbulence", "wm_part_turbulence", "0.8" },
+    { "Particles", "color_r", "wm_part_color_r", "1.0" },
+    { "Particles", "color_g", "wm_part_color_g", "0.85" },
+    { "Particles", "color_b", "wm_part_color_b", "0.45" },
+    { "Particles", "color_a", "wm_part_color_a", "0.80" },
+    { "Particles", "glow", "wm_part_glow", "1.3" },
+    { "Particles", "custom_path", "wm_part_custom_path", "" },
+
+    // [MotionBlur]
+    { "MotionBlur", "enable", "ch_mb_enable", "1" },
+    { "MotionBlur", "strength", "ch_mb_strength", "100" },
+    { "MotionBlur", "center_focus", "ch_mb_center_focus", "30" },
+    { "MotionBlur", "deadzone", "ch_mb_deadzone", "6" },
+    { "MotionBlur", "samples", "ch_mb_samples", "8" },
+    { "MotionBlur", "half_res", "ch_mb_half_res", "1" },
+    { "MotionBlur", "keep_weapon", "ch_mb_keep_weapon", "1" },
+    { "MotionBlur", "movement", "ch_mb_movement", "0" },
+
+    // [Interface]
+    { "Interface", "enable", "vh_enable", "1" },
+    { "Interface", "hide_default", "vh_hide_default", "1" },
+    { "Interface", "menu_override", "vh_menu_override", "1" },
+    { "Interface", "scale", "vh_scale", "1.0" },
+    { "Interface", "ammo_offset_x", "vh_ammo_offset_x", "0" },
+    { "Interface", "minimap", "vh_minimap", "1" },
+    { "Interface", "minimap_size", "vh_minimap_size", "115" },
+    { "Interface", "minimap_zoom", "vh_minimap_zoom", "1.0" },
+    { "Interface", "pink_r", "vh_pink_r", "255" },
+    { "Interface", "pink_g", "vh_pink_g", "174" },
+    { "Interface", "pink_b", "vh_pink_b", "201" },
+    { "Interface", "killfeed", "vh_killfeed", "1" },
+    { "Interface", "killfeed_avatars", "vh_killfeed_avatars", "1" },
+    { "Interface", "killfeed_streaks", "vh_killfeed_streaks", "1" },
+    { "Interface", "killfeed_me_name", "vh_killfeed_me_name", "1" },
+    { "Interface", "killfeed_time", "vh_killfeed_time", "5.0" },
+    { "Interface", "combatreport", "vh_combatreport", "1" },
+    { "Interface", "combatreport_show_enemy_hp", "vh_combatreport_show_enemy_hp", "1" },
+    { "Interface", "combatreport_time", "vh_combatreport_time", "6.0" },
+    { "Interface", "combatreport_pos_y", "vh_combatreport_pos_y", "0" },
+    { "Interface", "accent_r", "vh_accent_r", "0" },
+    { "Interface", "accent_g", "vh_accent_g", "245" },
+    { "Interface", "accent_b", "vh_accent_b", "212" },
+    { "Interface", "killfeed_alpha", "vh_killfeed_alpha", "210" },
+    { "Interface", "killfeed_max", "vh_killfeed_max", "5" },
+    { "Interface", "scoreboard", "vh_scoreboard", "1" },
+    { "Interface", "dm_topbar", "vh_dm_topbar", "1" },
+    { "Interface", "dm_timer", "vh_dm_timer", "1" },
+    { "Interface", "menu_key", "vh_menu_key", "0" },
+
+    // [Frametime]
+    { "Frametime", "enable", "ft_enable", "1" },
+    { "Frametime", "mode", "ft_mode", "0" },
+    { "Frametime", "color_mode", "ft_color_mode", "0" },
+    { "Frametime", "width", "ft_width", "320" },
+    { "Frametime", "height", "ft_height", "85" },
+    { "Frametime", "bg_alpha", "ft_bg_alpha", "120" },
+    { "Frametime", "show_text", "ft_show_text", "1" },
+    { "Frametime", "margin_x", "ft_margin_x", "16" },
+    { "Frametime", "margin_y", "ft_margin_y", "16" },
+    { "Frametime", "max_fps", "ft_max_fps", "0" },
+    { "Frametime", "min_fps", "ft_min_fps", "0" },
+    { "Frametime", "line_thick", "ft_line_thick", "1.8" },
+    { "Frametime", "show_target_lines", "ft_show_target_lines", "1" },
+
+    // [CSDM]
+    { "CSDM", "primary_idx", "csdm_primary_idx", "0" },
+    { "CSDM", "secondary_idx", "csdm_secondary_idx", "0" },
+    { "CSDM", "gungame", "csdm_gungame", "0" },
+    { "CSDM", "visual_spawns", "csdm_visual_spawns", "1" },
+
+    // [Security]
+    { "Security", "block_vac", "mm_block_vac", "1" },
+    { "Security", "vac_sound", "mm_vac_sound", "1" },
+    { "Security", "vac_emergency", "mm_vac_emergency", "1" }
+};
+static const int s_NumCVarConfigs = sizeof(s_CVarConfigTable) / sizeof(s_CVarConfigTable[0]);
+
+const char* MasterMenu_GetEquippedSkin(const char* weaponId)
+{
+    if (!weaponId) return "default";
+    for (int i = 0; i < s_NumEquippedSkins; i++)
+    {
+        if (!strcmp(s_EquippedSkins[i].weaponId, weaponId))
+            return s_EquippedSkins[i].skinId;
+    }
+    return "default";
+}
+
+void MasterMenu_SetEquippedSkin(const char* weaponId, const char* skinId)
+{
+    if (!weaponId) return;
+    const char* val = (skinId && skinId[0]) ? skinId : "default";
+
+    for (int i = 0; i < s_NumEquippedSkins; i++)
+    {
+        if (!strcmp(s_EquippedSkins[i].weaponId, weaponId))
+        {
+            strncpy(s_EquippedSkins[i].skinId, val, sizeof(s_EquippedSkins[i].skinId) - 1);
+            s_EquippedSkins[i].skinId[sizeof(s_EquippedSkins[i].skinId) - 1] = '\0';
+            return;
+        }
+    }
+
+    if (s_NumEquippedSkins < 16)
+    {
+        strncpy(s_EquippedSkins[s_NumEquippedSkins].weaponId, weaponId, sizeof(s_EquippedSkins[s_NumEquippedSkins].weaponId) - 1);
+        s_EquippedSkins[s_NumEquippedSkins].weaponId[sizeof(s_EquippedSkins[s_NumEquippedSkins].weaponId) - 1] = '\0';
+        strncpy(s_EquippedSkins[s_NumEquippedSkins].skinId, val, sizeof(s_EquippedSkins[s_NumEquippedSkins].skinId) - 1);
+        s_EquippedSkins[s_NumEquippedSkins].skinId[sizeof(s_EquippedSkins[s_NumEquippedSkins].skinId) - 1] = '\0';
+        s_NumEquippedSkins++;
+    }
+}
+
+void MasterMenu_ApplyEquippedSkins(void)
+{
+    if (!g_MasterSettings.auto_deploy_skins || !gEngfuncs.pfnClientCmd)
+        return;
+
+    for (int i = 0; i < s_NumEquippedSkins; i++)
+    {
+        if (strcmp(s_EquippedSkins[i].skinId, "default") != 0 && s_EquippedSkins[i].skinId[0] != '\0')
+        {
+            char cmd[256];
+            snprintf(cmd, sizeof(cmd), "amx_set_skin %s \"%s\"\n", s_EquippedSkins[i].weaponId, s_EquippedSkins[i].skinId);
+            gEngfuncs.pfnClientCmd(cmd);
+        }
+    }
+}
+
+void MasterMenu_MarkDirty(bool bImmediate)
+{
+    s_bConfigDirty = true;
+    s_dwDirtyTime = GetTickCount();
+    if (bImmediate)
+    {
+        MasterMenu_SaveConfig();
+        s_bConfigDirty = false;
+    }
+}
+
+void MasterMenu_CheckAutoSave(void)
+{
+    if (s_bConfigDirty)
+    {
+        DWORD dwNow = GetTickCount();
+        if (dwNow - s_dwDirtyTime >= MASTER_MENU_AUTOSAVE_DEBOUNCE_MS)
+        {
+            MasterMenu_SaveConfig();
+            s_bConfigDirty = false;
+        }
+    }
+}
+
+// =============================================================================
+// Standalone Weapon Inspection System (csldr lookat port for MetaHook)
+// =============================================================================
+enum WeaponIdType {
+    WEAPON_NONE = 0,
+    WEAPON_P228 = 1,
+    WEAPON_GLOCK = 2,
+    WEAPON_SCOUT = 3,
+    WEAPON_HEGRENADE = 4,
+    WEAPON_XM1014 = 5,
+    WEAPON_C4 = 6,
+    WEAPON_MAC10 = 7,
+    WEAPON_AUG = 8,
+    WEAPON_SMOKEGRENADE = 9,
+    WEAPON_ELITE = 10,
+    WEAPON_FIVESEVEN = 11,
+    WEAPON_UMP45 = 12,
+    WEAPON_SG550 = 13,
+    WEAPON_GALIL = 14,
+    WEAPON_FAMAS = 15,
+    WEAPON_USP = 16,
+    WEAPON_GLOCK18 = 17,
+    WEAPON_AWP = 18,
+    WEAPON_MP5N = 19,
+    WEAPON_M249 = 20,
+    WEAPON_M3 = 21,
+    WEAPON_M4A1 = 22,
+    WEAPON_TMP = 23,
+    WEAPON_G3SG1 = 24,
+    WEAPON_FLASHBANG = 25,
+    WEAPON_DEAGLE = 26,
+    WEAPON_SG552 = 27,
+    WEAPON_AK47 = 28,
+    WEAPON_KNIFE = 29,
+    WEAPON_P90 = 30
+};
+
+#define GLOCK18_IDLE2 1
+#define GLOCK18_IDLE3 2
+#define USP_ATTACH_SILENCER 7
+#define USP_UNSIL_IDLE 8
+#define USP_DETACH_SILENCER 15
+#define ELITE_IDLE_LEFTEMPTY 1
+#define M4A1_ATTACH_SILENCER 6
+#define M4A1_UNSIL_IDLE 7
+#define M4A1_DETACH_SILENCER 13
+
+// Standard CS inspect animation index fallback table (matching csldr / inspect_raw.c)
+static const int s_inspectAnims[] =
+{
+    0,  /* 0: none */
+    7,  /* 1: p228 */
+    13, /* 2: glock */
+    5,  /* 3: scout */
+    4,  /* 4: hegrenade */
+    7,  /* 5: xm1014 */
+    4,  /* 6: c4 */
+    6,  /* 7: mac10 */
+    6,  /* 8: aug */
+    4,  /* 9: smokegrenade */
+    16, /* 10: elite */
+    6,  /* 11: fiveseven */
+    6,  /* 12: ump45 */
+    5,  /* 13: sg550 */
+    6,  /* 14: galil */
+    6,  /* 15: famas */
+    16, /* 16: usp */
+    13, /* 17: glock18 */
+    6,  /* 18: awp */
+    6,  /* 19: mp5n */
+    5,  /* 20: m249 */
+    7,  /* 21: m3 */
+    14, /* 22: m4a1 */
+    6,  /* 23: tmp */
+    5,  /* 24: g3sg1 */
+    4,  /* 25: flashbang */
+    6,  /* 26: deagle */
+    6,  /* 27: sg552 */
+    6,  /* 28: ak47 */
+    8,  /* 29: knife */
+    6   /* 30: p90 */
+};
+
+static float s_flInspectEndTime = 0.0f;
+static float s_flOldViewAnimTime = 0.0f;
+static int s_iOldViewSequence = -1;
+static int s_iInspectSequence = -1;
+
+static int s_currentWeaponId = 0;
+static weapon_data_t s_currentWeapon = { 0 };
+static int s_iSpectatorUser1 = 0;
+static pfnUserMsgHook s_pfnOrigCurWeapon = NULL;
+
+static int MasterMenu_GetWeaponIdFromModelName(const char* modelName)
+{
+    if (!modelName || !modelName[0]) return WEAPON_NONE;
+    std::string s = modelName;
+    std::transform(s.begin(), s.end(), s.begin(), ::tolower);
+    if (s.find("p228") != std::string::npos) return WEAPON_P228;
+    if (s.find("scout") != std::string::npos) return WEAPON_SCOUT;
+    if (s.find("hegrenade") != std::string::npos) return WEAPON_HEGRENADE;
+    if (s.find("xm1014") != std::string::npos) return WEAPON_XM1014;
+    if (s.find("c4") != std::string::npos) return WEAPON_C4;
+    if (s.find("mac10") != std::string::npos) return WEAPON_MAC10;
+    if (s.find("aug") != std::string::npos) return WEAPON_AUG;
+    if (s.find("smokegrenade") != std::string::npos) return WEAPON_SMOKEGRENADE;
+    if (s.find("elite") != std::string::npos) return WEAPON_ELITE;
+    if (s.find("fiveseven") != std::string::npos) return WEAPON_FIVESEVEN;
+    if (s.find("ump45") != std::string::npos) return WEAPON_UMP45;
+    if (s.find("sg550") != std::string::npos) return WEAPON_SG550;
+    if (s.find("galil") != std::string::npos) return WEAPON_GALIL;
+    if (s.find("famas") != std::string::npos) return WEAPON_FAMAS;
+    if (s.find("usp") != std::string::npos) return WEAPON_USP;
+    if (s.find("glock18") != std::string::npos || s.find("glock") != std::string::npos) return WEAPON_GLOCK18;
+    if (s.find("awp") != std::string::npos) return WEAPON_AWP;
+    if (s.find("mp5n") != std::string::npos || s.find("mp5") != std::string::npos) return WEAPON_MP5N;
+    if (s.find("m249") != std::string::npos) return WEAPON_M249;
+    if (s.find("m3") != std::string::npos) return WEAPON_M3;
+    if (s.find("m4a1") != std::string::npos) return WEAPON_M4A1;
+    if (s.find("tmp") != std::string::npos) return WEAPON_TMP;
+    if (s.find("g3sg1") != std::string::npos) return WEAPON_G3SG1;
+    if (s.find("flashbang") != std::string::npos) return WEAPON_FLASHBANG;
+    if (s.find("deagle") != std::string::npos) return WEAPON_DEAGLE;
+    if (s.find("sg552") != std::string::npos) return WEAPON_SG552;
+    if (s.find("ak47") != std::string::npos) return WEAPON_AK47;
+    if (s.find("knife") != std::string::npos) return WEAPON_KNIFE;
+    if (s.find("p90") != std::string::npos) return WEAPON_P90;
+    return WEAPON_NONE;
+}
+
+static bool IsIdleSequence(int seq, int weaponID)
+{
+    if (seq == 0)
+        return true;
+
+    switch (weaponID)
+    {
+    case WEAPON_ELITE:
+        return (seq == ELITE_IDLE_LEFTEMPTY);
+    case WEAPON_USP:
+        return (seq == USP_UNSIL_IDLE);
+    case WEAPON_GLOCK:
+    case WEAPON_GLOCK18:
+        return (seq == GLOCK18_IDLE2 || seq == GLOCK18_IDLE3);
+    case WEAPON_M4A1:
+        return (seq == M4A1_UNSIL_IDLE);
+    default:
+        break;
+    }
+    return false;
+}
+
+static int LookupInspectSequence(studiohdr_t* hdr, int curSequence, int weaponID)
+{
+    if (!hdr || hdr->numseq <= 0 || hdr->seqindex <= 0)
+        return -1;
+
+    mstudioseqdesc_t* pseqs = (mstudioseqdesc_t*)((unsigned char*)hdr + hdr->seqindex);
+
+    // 1. Check for labeled inspect sequences first
+    bool bIsUnsilenced = false;
+    if (weaponID == WEAPON_USP && curSequence >= USP_UNSIL_IDLE && curSequence != 16)
+        bIsUnsilenced = true;
+    else if (weaponID == WEAPON_M4A1 && curSequence >= M4A1_UNSIL_IDLE && curSequence != 14)
+        bIsUnsilenced = true;
+
+    if (bIsUnsilenced)
+    {
+        for (int s = 0; s < hdr->numseq; s++)
+        {
+            std::string lbl = pseqs[s].label;
+            std::transform(lbl.begin(), lbl.end(), lbl.begin(), ::tolower);
+            if (lbl.find("unsil") != std::string::npos &&
+                (lbl.find("look") != std::string::npos || lbl.find("inspect") != std::string::npos))
+            {
+                return s;
+            }
+        }
+    }
+
+    for (int s = 0; s < hdr->numseq; s++)
+    {
+        std::string lbl = pseqs[s].label;
+        std::transform(lbl.begin(), lbl.end(), lbl.begin(), ::tolower);
+        if (lbl.find("lookat") != std::string::npos ||
+            lbl.find("inspect") != std::string::npos ||
+            lbl.find("look_at") != std::string::npos ||
+            (lbl.find("look") != std::string::npos && lbl.find("idle") == std::string::npos))
+        {
+            if (bIsUnsilenced && (s + 1 < hdr->numseq))
+            {
+                std::string nextLbl = pseqs[s + 1].label;
+                std::transform(nextLbl.begin(), nextLbl.end(), nextLbl.begin(), ::tolower);
+                if (nextLbl.find("unsil") != std::string::npos || nextLbl.find("look") != std::string::npos)
+                    return s + 1;
+            }
+            return s;
+        }
+    }
+
+    // 2. Fallback to standard CS sequence table
+    if (weaponID > WEAPON_NONE && weaponID < (int)(sizeof(s_inspectAnims) / sizeof(s_inspectAnims[0])))
+    {
+        int target = s_inspectAnims[weaponID];
+        if (bIsUnsilenced && target > 0)
+        {
+            target += 1;
+        }
+
+        if (target >= 0 && target < hdr->numseq)
+            return target;
+    }
+
+    return -1;
+}
+
+static int __MsgFunc_CurWeapon(const char *pszName, int iSize, void *pbuf)
+{
+    if (pbuf && iSize >= 3)
+    {
+        unsigned char* b = (unsigned char*)pbuf;
+        int iState = (int)b[0];
+        int iId = (int)b[1];
+        int iClip = (int)b[2];
+
+        if (iState)
+        {
+            if (s_currentWeaponId != iId)
+            {
+                s_flInspectEndTime = 0.0f;
+            }
+            s_currentWeaponId = iId;
+            s_currentWeapon.m_iId = iId;
+            s_currentWeapon.m_iClip = iClip;
+        }
+    }
+
+    if (s_pfnOrigCurWeapon)
+        return s_pfnOrigCurWeapon(pszName, iSize, pbuf);
+    return 0;
+}
+
+void MasterMenu_TriggerInspect(void)
+{
+    if (s_iSpectatorUser1 != 0)
+        return;
+
+    if (s_currentWeapon.m_fInReload || s_currentWeapon.m_fInSpecialReload)
+        return;
+
+    cl_entity_t *vm = gEngfuncs.GetViewModel ? gEngfuncs.GetViewModel() : NULL;
+    if (!vm || !vm->model)
+        return;
+
+    int weaponID = s_currentWeaponId;
+    if (weaponID <= 0 && vm->model->name)
+    {
+        weaponID = MasterMenu_GetWeaponIdFromModelName(vm->model->name);
+    }
+    if (weaponID <= 0)
+        return;
+
+    if (weaponID == WEAPON_USP)
+    {
+        if (vm->curstate.sequence == USP_ATTACH_SILENCER || vm->curstate.sequence == USP_DETACH_SILENCER)
+            return;
+    }
+    else if (weaponID == WEAPON_M4A1)
+    {
+        if (vm->curstate.sequence == M4A1_ATTACH_SILENCER || vm->curstate.sequence == M4A1_DETACH_SILENCER)
+            return;
+    }
+
+    studiohdr_t *hdr = (studiohdr_t *)vm->model->cache.data;
+    if (!hdr)
+        return;
+
+    int sequence = LookupInspectSequence(hdr, vm->curstate.sequence, weaponID);
+    if (sequence < 0 || sequence >= hdr->numseq)
+        return;
+
+    mstudioseqdesc_t *pseqs = (mstudioseqdesc_t *)((unsigned char *)hdr + hdr->seqindex);
+    float fps = (pseqs[sequence].fps > 0.0f) ? pseqs[sequence].fps : 30.0f;
+    float duration = (float)pseqs[sequence].numframes / fps;
+    float clientTime = (float)(gEngfuncs.GetClientTime ? gEngfuncs.GetClientTime() : 0.0);
+
+    s_flInspectEndTime = clientTime + duration;
+    s_iInspectSequence = sequence;
+    s_iOldViewSequence = sequence;
+    s_flOldViewAnimTime = vm->curstate.animtime;
+
+    if (gEngfuncs.pEventAPI && gEngfuncs.pEventAPI->EV_WeaponAnimation)
+    {
+        gEngfuncs.pEventAPI->EV_WeaponAnimation(sequence, vm->curstate.body);
+    }
+    else if (gEngfuncs.pfnWeaponAnim)
+    {
+        gEngfuncs.pfnWeaponAnim(sequence, vm->curstate.body);
+    }
+
+    vm->curstate.sequence = sequence;
+    vm->curstate.animtime = clientTime;
+    s_flOldViewAnimTime = vm->curstate.animtime;
+}
+
+void MasterMenu_InspectThink(void)
+{
+    float clientTime = (float)(gEngfuncs.GetClientTime ? gEngfuncs.GetClientTime() : 0.0);
+    if (s_flInspectEndTime > clientTime)
+    {
+        cl_entity_t *vm = gEngfuncs.GetViewModel ? gEngfuncs.GetViewModel() : NULL;
+        if (!vm)
+            return;
+
+        int weaponID = s_currentWeaponId;
+        if (weaponID <= 0 && vm->model && vm->model->name)
+        {
+            weaponID = MasterMenu_GetWeaponIdFromModelName(vm->model->name);
+        }
+
+        // If player triggered an active action (attack, reload, deploy), cancel inspect
+        if (!IsIdleSequence(vm->curstate.sequence, weaponID) && vm->curstate.sequence != s_iInspectSequence)
+        {
+            s_flInspectEndTime = 0.0f;
+            return;
+        }
+
+        // If engine/prediction switched viewmodel to idle, restore inspect animation and original start time
+        if (IsIdleSequence(vm->curstate.sequence, weaponID))
+        {
+            vm->curstate.sequence = s_iInspectSequence;
+            vm->curstate.animtime = s_flOldViewAnimTime;
+        }
+        else
+        {
+            // Inspect sequence is active, track its start time
+            s_flOldViewAnimTime = vm->curstate.animtime;
+        }
+
+        s_iOldViewSequence = vm->curstate.sequence;
+    }
+}
+
+void MasterMenu_ResetInspect(void)
+{
+    s_flInspectEndTime = 0.0f;
+    s_iInspectSequence = -1;
+    s_iOldViewSequence = -1;
+    s_flOldViewAnimTime = 0.0f;
+}
+
+void MasterMenu_PostRunCmd(struct local_state_s *from, struct local_state_s *to, struct usercmd_s *cmd, int runfuncs, double time, unsigned int random_seed)
+{
+    if (from)
+    {
+        s_iSpectatorUser1 = from->playerstate.iuser1;
+        if (from->client.m_iId > 0 && from->client.m_iId < 64)
+        {
+            s_currentWeaponId = from->client.m_iId;
+            s_currentWeapon = from->weapondata[from->client.m_iId];
+        }
+    }
+
+    if (cmd)
+    {
+        if (cmd->buttons & (IN_ATTACK | IN_ATTACK2 | IN_RELOAD))
+        {
+            s_flInspectEndTime = 0.0f;
+        }
+    }
+
+    if (s_currentWeapon.m_fInReload || s_currentWeapon.m_fInSpecialReload)
+    {
+        s_flInspectEndTime = 0.0f;
+    }
+
+    if (s_flInspectEndTime > 0.0f)
+    {
+        MasterMenu_InspectThink();
+    }
+}
+
+void MasterMenu_SetInspectKey(const char* key)
+{
+    char cmd[128];
+    if (g_MasterSettings.inspect_key[0])
+    {
+        snprintf(cmd, sizeof(cmd), "unbind \"%s\"\n", g_MasterSettings.inspect_key);
+        if (gEngfuncs.pfnClientCmd)
+            gEngfuncs.pfnClientCmd(cmd);
+    }
+
+    if (key && key[0])
+    {
+        strncpy(g_MasterSettings.inspect_key, key, sizeof(g_MasterSettings.inspect_key) - 1);
+        g_MasterSettings.inspect_key[sizeof(g_MasterSettings.inspect_key) - 1] = '\0';
+
+        snprintf(cmd, sizeof(cmd), "bind \"%s\" \"lookat\"\n", g_MasterSettings.inspect_key);
+        if (gEngfuncs.pfnClientCmd)
+            gEngfuncs.pfnClientCmd(cmd);
+    }
+    else
+    {
+        g_MasterSettings.inspect_key[0] = '\0';
+    }
+
+    MasterMenu_MarkDirty(true);
+}
+
+void MasterMenu_ApplyInspectKey(void)
+{
+    if (!gEngfuncs.pfnClientCmd)
+        return;
+
+    if (g_MasterSettings.inspect_key[0])
+    {
+        char cmd[128];
+        snprintf(cmd, sizeof(cmd), "bind \"%s\" \"lookat\"\n", g_MasterSettings.inspect_key);
+        gEngfuncs.pfnClientCmd(cmd);
+    }
+}
+
+void MasterMenu_ApplyCustomFOV(void)
+{
+    bool bEnable = false;
+    cvar_t *cvEnable = gEngfuncs.pfnGetCvarPointer ? gEngfuncs.pfnGetCvarPointer("spec_custom_fov") : NULL;
+    if (cvEnable)
+        bEnable = (cvEnable->value != 0.0f);
+
+    int fovVal = 90;
+    cvar_t *cvVal = gEngfuncs.pfnGetCvarPointer ? gEngfuncs.pfnGetCvarPointer("spec_custom_fov_value") : NULL;
+    if (cvVal)
+        fovVal = (int)(cvVal->value + 0.5f);
+
+    fovVal = 70 + ((fovVal - 70 + 2) / 5) * 5;
+    if (fovVal < 70) fovVal = 70;
+    if (fovVal > 150) fovVal = 150;
+
+    if (gEngfuncs.Cvar_SetValue)
+    {
+        gEngfuncs.Cvar_SetValue("default_fov", bEnable ? (float)fovVal : 90.0f);
+    }
+
+    if (gEngfuncs.pfnClientCmd)
+    {
+        char cmd[128];
+        if (bEnable)
+        {
+            snprintf(cmd, sizeof(cmd), "amx_fov_enable 1; amx_fov_set %d; default_fov %d\n", fovVal, fovVal);
+        }
+        else
+        {
+            snprintf(cmd, sizeof(cmd), "amx_fov_enable 0; default_fov 90\n");
+        }
+        gEngfuncs.pfnClientCmd(cmd);
+    }
+}
+
+void MasterMenu_ApplyBhop(void)
+{
+    if (!gEngfuncs.pfnClientCmd)
+        return;
+
+    bool bEnable = false;
+    cvar_t *cvEnable = gEngfuncs.pfnGetCvarPointer ? gEngfuncs.pfnGetCvarPointer("spec_bhop") : NULL;
+    if (cvEnable)
+        bEnable = (cvEnable->value != 0.0f);
+
+    char cmd[64];
+    snprintf(cmd, sizeof(cmd), "amx_bhop_enable %d\n", bEnable ? 1 : 0);
+    gEngfuncs.pfnClientCmd(cmd);
+}
+
+static void Cmd_Lookat(void)
+{
+    MasterMenu_TriggerInspect();
+}
+
+static void Cmd_LookatEmpty(void)
+{
+}
+
+static void Cmd_MasterMenuToggle(void)
+{
+    MasterMenu_Toggle();
+}
+
+static void Cmd_MasterMenuEmpty(void)
+{
+}
+
+static void Cmd_WMPreset(void)
+{
+    if (!gEngfuncs.Cmd_Argc || gEngfuncs.Cmd_Argc() < 2)
+        return;
+
+    const char* arg = gEngfuncs.Cmd_Argv(1);
+    int preset = atoi(arg);
+
+    if (!gEngfuncs.Cvar_SetValue)
+        return;
+
+    gEngfuncs.Cvar_SetValue("wm_enable", 1.0f);
+
+    switch (preset)
+    {
+    case 1: // CS2 Clean
+        gEngfuncs.Cvar_SetValue("wm_grading", 1.0f);
+        gEngfuncs.Cvar_SetValue("wm_contrast", 1.12f);
+        gEngfuncs.Cvar_SetValue("wm_saturation", 1.28f);
+        gEngfuncs.Cvar_SetValue("wm_brightness", 1.05f);
+        gEngfuncs.Cvar_SetValue("wm_temperature", 0.05f);
+        gEngfuncs.Cvar_SetValue("wm_sharpen", 0.25f);
+        gEngfuncs.Cvar_SetValue("wm_night", 0.0f);
+        gEngfuncs.Cvar_SetValue("wm_sunset", 0.0f);
+        gEngfuncs.Cvar_SetValue("wm_asphalt", 0.0f);
+        gEngfuncs.Cvar_SetValue("wm_neon_grid", 0.0f);
+        break;
+
+    case 2: // Cyberpunk 2077
+        gEngfuncs.Cvar_SetValue("wm_grading", 1.0f);
+        gEngfuncs.Cvar_SetValue("wm_contrast", 1.25f);
+        gEngfuncs.Cvar_SetValue("wm_saturation", 1.45f);
+        gEngfuncs.Cvar_SetValue("wm_brightness", 1.06f);
+        gEngfuncs.Cvar_SetValue("wm_temperature", -0.15f);
+        gEngfuncs.Cvar_SetValue("wm_sharpen", 0.15f);
+        gEngfuncs.Cvar_SetValue("wm_night", 0.0f);
+        gEngfuncs.Cvar_SetValue("wm_sunset", 0.0f);
+        gEngfuncs.Cvar_SetValue("wm_asphalt", 0.0f);
+        gEngfuncs.Cvar_SetValue("wm_neon_grid", 0.0f);
+        break;
+
+    case 3: // Noir (B&W)
+        gEngfuncs.Cvar_SetValue("wm_grading", 1.0f);
+        gEngfuncs.Cvar_SetValue("wm_contrast", 1.40f);
+        gEngfuncs.Cvar_SetValue("wm_saturation", 0.00f);
+        gEngfuncs.Cvar_SetValue("wm_brightness", 0.96f);
+        gEngfuncs.Cvar_SetValue("wm_temperature", 0.00f);
+        gEngfuncs.Cvar_SetValue("wm_sharpen", 0.20f);
+        gEngfuncs.Cvar_SetValue("wm_night", 0.0f);
+        gEngfuncs.Cvar_SetValue("wm_sunset", 0.0f);
+        gEngfuncs.Cvar_SetValue("wm_asphalt", 0.0f);
+        gEngfuncs.Cvar_SetValue("wm_neon_grid", 0.0f);
+        break;
+
+    case 4: // Sunset / Golden
+        gEngfuncs.Cvar_SetValue("wm_grading", 1.0f);
+        gEngfuncs.Cvar_SetValue("wm_contrast", 1.18f);
+        gEngfuncs.Cvar_SetValue("wm_saturation", 1.30f);
+        gEngfuncs.Cvar_SetValue("wm_brightness", 1.02f);
+        gEngfuncs.Cvar_SetValue("wm_temperature", 0.40f);
+        gEngfuncs.Cvar_SetValue("wm_sharpen", 0.00f);
+        gEngfuncs.Cvar_SetValue("wm_night", 0.0f);
+        gEngfuncs.Cvar_SetValue("wm_sunset", 1.0f);
+        gEngfuncs.Cvar_SetValue("wm_sunset_warmth", 0.75f);
+        gEngfuncs.Cvar_SetValue("wm_asphalt", 0.0f);
+        gEngfuncs.Cvar_SetValue("wm_neon_grid", 0.0f);
+        break;
+
+    case 5: // Deep Night
+        gEngfuncs.Cvar_SetValue("wm_grading", 1.0f);
+        gEngfuncs.Cvar_SetValue("wm_contrast", 1.20f);
+        gEngfuncs.Cvar_SetValue("wm_saturation", 0.65f);
+        gEngfuncs.Cvar_SetValue("wm_brightness", 0.72f);
+        gEngfuncs.Cvar_SetValue("wm_temperature", -0.45f);
+        gEngfuncs.Cvar_SetValue("wm_sharpen", 0.10f);
+        gEngfuncs.Cvar_SetValue("wm_night", 1.0f);
+        gEngfuncs.Cvar_SetValue("wm_night_darkness", 0.65f);
+        gEngfuncs.Cvar_SetValue("wm_sunset", 0.0f);
+        gEngfuncs.Cvar_SetValue("wm_asphalt", 0.0f);
+        gEngfuncs.Cvar_SetValue("wm_neon_grid", 0.0f);
+        break;
+
+    case 6: // Asphalt Dark
+        gEngfuncs.Cvar_SetValue("wm_grading", 1.0f);
+        gEngfuncs.Cvar_SetValue("wm_contrast", 1.18f);
+        gEngfuncs.Cvar_SetValue("wm_saturation", 0.35f);
+        gEngfuncs.Cvar_SetValue("wm_brightness", 0.80f);
+        gEngfuncs.Cvar_SetValue("wm_temperature", -0.10f);
+        gEngfuncs.Cvar_SetValue("wm_sharpen", 0.15f);
+        gEngfuncs.Cvar_SetValue("wm_night", 0.0f);
+        gEngfuncs.Cvar_SetValue("wm_sunset", 0.0f);
+        gEngfuncs.Cvar_SetValue("wm_asphalt", 1.0f);
+        gEngfuncs.Cvar_SetValue("wm_asphalt_darkness", 0.50f);
+        gEngfuncs.Cvar_SetValue("wm_neon_grid", 0.0f);
+        break;
+
+    case 7: // Synthwave 80s
+        gEngfuncs.Cvar_SetValue("wm_grading", 1.0f);
+        gEngfuncs.Cvar_SetValue("wm_contrast", 1.30f);
+        gEngfuncs.Cvar_SetValue("wm_saturation", 1.50f);
+        gEngfuncs.Cvar_SetValue("wm_brightness", 1.05f);
+        gEngfuncs.Cvar_SetValue("wm_temperature", -0.20f);
+        gEngfuncs.Cvar_SetValue("wm_sharpen", 0.15f);
+        gEngfuncs.Cvar_SetValue("wm_night", 0.0f);
+        gEngfuncs.Cvar_SetValue("wm_sunset", 0.0f);
+        gEngfuncs.Cvar_SetValue("wm_asphalt", 0.0f);
+        gEngfuncs.Cvar_SetValue("wm_neon_grid", 1.0f);
+        break;
+
+    default:
+        break;
+    }
+
+    MasterMenu_MarkDirty(true);
+}
+
+static void Cmd_WMReset(void)
+{
+    if (gEngfuncs.Cvar_SetValue)
+    {
+        gEngfuncs.Cvar_SetValue("wm_enable", 1.0f);
+        gEngfuncs.Cvar_SetValue("wm_grading", 1.0f);
+        gEngfuncs.Cvar_SetValue("wm_saturation", 1.25f);
+        gEngfuncs.Cvar_SetValue("wm_contrast", 1.15f);
+        gEngfuncs.Cvar_SetValue("wm_brightness", 1.05f);
+        gEngfuncs.Cvar_SetValue("wm_temperature", 0.0f);
+        gEngfuncs.Cvar_SetValue("wm_sharpen", 0.2f);
+        gEngfuncs.Cvar_SetValue("wm_night", 0.0f);
+        gEngfuncs.Cvar_SetValue("wm_night_darkness", 0.65f);
+        gEngfuncs.Cvar_SetValue("wm_sunset", 0.0f);
+        gEngfuncs.Cvar_SetValue("wm_sunset_warmth", 0.75f);
+        gEngfuncs.Cvar_SetValue("wm_asphalt", 0.0f);
+        gEngfuncs.Cvar_SetValue("wm_asphalt_darkness", 0.50f);
+        gEngfuncs.Cvar_SetValue("wm_neon_grid", 0.0f);
+        gEngfuncs.Cvar_SetValue("wm_chrome", 0.0f);
+        gEngfuncs.Cvar_SetValue("wm_sky_exclude_grading", 1.0f);
+        gEngfuncs.Cvar_SetValue("wm_custom_sky_enable", 0.0f);
+        if (gEngfuncs.Cvar_Set)
+            gEngfuncs.Cvar_Set("wm_custom_sky_path", "");
+        gEngfuncs.Cvar_SetValue("wm_custom_sky_mode", 0.0f);
+        gEngfuncs.Cvar_SetValue("wm_custom_sky_brightness", 1.0f);
+        gEngfuncs.Cvar_SetValue("wm_custom_sky_rotation_speed", 0.0f);
+        gEngfuncs.Cvar_SetValue("wm_custom_sky_horizon", 0.0f);
+        gEngfuncs.Cvar_SetValue("wm_custom_sky_anim_speed", 1.0f);
+        gEngfuncs.Cvar_SetValue("wm_fog", 0.0f);
+        gEngfuncs.Cvar_SetValue("wm_fog_preset", 0.0f);
+        gEngfuncs.Cvar_SetValue("wm_fog_density", 0.60f);
+        gEngfuncs.Cvar_SetValue("wm_fog_start", 256.0f);
+        gEngfuncs.Cvar_SetValue("wm_fog_end", 2500.0f);
+        gEngfuncs.Cvar_SetValue("wm_fog_color_r", 0.65f);
+        gEngfuncs.Cvar_SetValue("wm_fog_color_g", 0.72f);
+        gEngfuncs.Cvar_SetValue("wm_fog_color_b", 0.82f);
+        gEngfuncs.Cvar_SetValue("wm_fog_curve", 0.0f);
+        gEngfuncs.Cvar_SetValue("wm_fog_exclude_world", 1.0f);
+        gEngfuncs.Cvar_SetValue("wm_fog_exclude_sky", 0.0f);
+        gEngfuncs.Cvar_SetValue("wm_fog_height_enable", 0.0f);
+        gEngfuncs.Cvar_SetValue("wm_fog_height_start", -200.0f);
+        gEngfuncs.Cvar_SetValue("wm_fog_height_end", 400.0f);
+
+        gEngfuncs.Cvar_SetValue("wm_part_enable", 0.0f);
+        gEngfuncs.Cvar_SetValue("wm_part_preset", 1.0f);
+        gEngfuncs.Cvar_SetValue("wm_part_shape", 0.0f);
+        gEngfuncs.Cvar_SetValue("wm_part_count", 1200.0f);
+        gEngfuncs.Cvar_SetValue("wm_part_size", 14.0f);
+        gEngfuncs.Cvar_SetValue("wm_part_speed", 1.0f);
+        gEngfuncs.Cvar_SetValue("wm_part_wind_x", 15.0f);
+        gEngfuncs.Cvar_SetValue("wm_part_wind_y", 8.0f);
+        gEngfuncs.Cvar_SetValue("wm_part_wind_z", -5.0f);
+        gEngfuncs.Cvar_SetValue("wm_part_turbulence", 0.8f);
+        gEngfuncs.Cvar_SetValue("wm_part_color_r", 1.0f);
+        gEngfuncs.Cvar_SetValue("wm_part_color_g", 0.85f);
+        gEngfuncs.Cvar_SetValue("wm_part_color_b", 0.45f);
+        gEngfuncs.Cvar_SetValue("wm_part_color_a", 0.80f);
+        gEngfuncs.Cvar_SetValue("wm_part_glow", 1.3f);
+        if (gEngfuncs.Cvar_Set)
+            gEngfuncs.Cvar_Set("wm_part_custom_path", "");
+    }
+    MasterMenu_MarkDirty(true);
+}
+
+// =============================================================================
+// VAC Shield (Valve Anti-Cheat Guard & Pre-connect Blocker)
+// =============================================================================
+
+#define VENGINE_GAMEUIFUNCS_VERSION "VENGINE_GAMEUIFUNCS_VERSION001"
+
+typedef bool (__fastcall *pfnIsConnectedToVACSecureServer_t)(void *pThis, void *edx);
+static void *s_pGameUIFuncs = NULL;
+static pfnIsConnectedToVACSecureServer_t s_pfnIsVACSecureServer = NULL;
+
+static bool s_bWSAInitialized = false;
+
+static cmd_function_t **s_ppCmdFunctions = NULL;
+static xcommand_t s_pfnOrigConnect = NULL;
+static cmd_function_t *s_pCmdConnect = NULL;
+
+static float s_flVacBlockedTime = -100.0f;
+static char  s_szVacBlockedServer[128] = { 0 };
+static char  s_szVacBlockedName[128] = { 0 };
+static int   s_nVacBlocksTotal = 0;
+
+static void MasterMenu_OnVACServerBlocked(const char *arg, const char *serverName)
+{
+    s_flVacBlockedTime = (float)ImGui::GetTime();
+    strncpy(s_szVacBlockedServer, (arg && arg[0]) ? arg : "Unknown", sizeof(s_szVacBlockedServer) - 1);
+    s_szVacBlockedServer[sizeof(s_szVacBlockedServer) - 1] = '\0';
+
+    if (serverName && serverName[0] != '\0')
+    {
+        strncpy(s_szVacBlockedName, serverName, sizeof(s_szVacBlockedName) - 1);
+        s_szVacBlockedName[sizeof(s_szVacBlockedName) - 1] = '\0';
+    }
+    else
+    {
+        strncpy(s_szVacBlockedName, "VAC-Secured Server", sizeof(s_szVacBlockedName) - 1);
+        s_szVacBlockedName[sizeof(s_szVacBlockedName) - 1] = '\0';
+    }
+
+    s_nVacBlocksTotal++;
+
+    // Print notice to console
+    if (gEngfuncs.Con_Printf)
+    {
+        gEngfuncs.Con_Printf("\n===================================================================\n");
+        gEngfuncs.Con_Printf(Loc("[MasterMenu] [VAC SHIELD] ПОДКЛЮЧЕНИЕ ЗАБЛОКИРОВАНО!\n",
+                                 "[MasterMenu] [VAC SHIELD] CONNECTION BLOCKED!\n"));
+        gEngfuncs.Con_Printf(Loc("[MasterMenu] Сервер: \"%s\" (%s)\n",
+                                 "[MasterMenu] Server: \"%s\" (%s)\n"), s_szVacBlockedName, s_szVacBlockedServer);
+        gEngfuncs.Con_Printf(Loc("[MasterMenu] Причина: На сервере активирован VAC (Valve Anti-Cheat).\n",
+                                 "[MasterMenu] Reason: Server is secured by VAC (Valve Anti-Cheat).\n"));
+        gEngfuncs.Con_Printf(Loc("[MasterMenu] Вход отклонён для защиты вашего Steam аккаунта от бана!\n",
+                                 "[MasterMenu] Connection aborted to protect your Steam account from VAC ban!\n"));
+        gEngfuncs.Con_Printf(Loc("[MasterMenu] Управление: Master Menu -> Настройки -> Безопасность\n",
+                                 "[MasterMenu] Settings: Master Menu -> Settings -> Security\n"));
+        gEngfuncs.Con_Printf("===================================================================\n\n");
+    }
+
+    // Audio warning
+    cvar_t *cvSound = gEngfuncs.pfnGetCvarPointer ? gEngfuncs.pfnGetCvarPointer("mm_vac_sound") : NULL;
+    bool bSound = cvSound ? (cvSound->value != 0.0f) : g_MasterSettings.vac_block_sound;
+    if (bSound)
+    {
+        if (gEngfuncs.pfnPlaySoundByName)
+            gEngfuncs.pfnPlaySoundByName("buttons/button10.wav", 1.0f);
+        MessageBeep(MB_ICONWARNING);
+    }
+
+    // On-screen center banner
+    if (gEngfuncs.pfnCenterPrint)
+    {
+        char msg[256];
+        snprintf(msg, sizeof(msg), Loc("ВХОД ЗАБЛОКИРОВАН: СЕРВЕР ЗАЩИЩЕН VAC!\n\"%s\" (%s)",
+                                       "CONNECTION BLOCKED: SERVER IS VAC SECURED!\n\"%s\" (%s)"),
+                 s_szVacBlockedName, s_szVacBlockedServer);
+        gEngfuncs.pfnCenterPrint(msg);
+    }
+}
+
+bool MasterMenu_CheckServerVAC(const char* address, bool& outHasVAC, char* outServerName, size_t maxNameLen)
+{
+    outHasVAC = false;
+    if (outServerName && maxNameLen > 0)
+        outServerName[0] = '\0';
+
+    if (!address || address[0] == '\0')
+        return false;
+
+    if (address[0] == '#')
+        return false; // Server browser index
+
+    if (!s_bWSAInitialized)
+    {
+        WSADATA wsa;
+        if (WSAStartup(MAKEWORD(2, 2), &wsa) == 0)
+            s_bWSAInitialized = true;
+        else
+            return false;
+    }
+
+    // Strip quotes and spaces
+    const char *start = address;
+    while (*start && (isspace((unsigned char)*start) || *start == '\"' || *start == '\''))
+        start++;
+
+    char cleanAddr[128];
+    strncpy(cleanAddr, start, sizeof(cleanAddr) - 1);
+    cleanAddr[sizeof(cleanAddr) - 1] = '\0';
+
+    char *pEnd = cleanAddr + strlen(cleanAddr) - 1;
+    while (pEnd >= cleanAddr && (isspace((unsigned char)*pEnd) || *pEnd == ';' || *pEnd == '\"' || *pEnd == '\''))
+    {
+        *pEnd = '\0';
+        pEnd--;
+    }
+
+    char host[128] = { 0 };
+    int port = 27015;
+
+    const char *colon = strchr(cleanAddr, ':');
+    if (colon)
+    {
+        size_t hLen = colon - cleanAddr;
+        if (hLen >= sizeof(host)) hLen = sizeof(host) - 1;
+        strncpy(host, cleanAddr, hLen);
+        host[hLen] = '\0';
+        port = atoi(colon + 1);
+        if (port <= 0 || port > 65535) port = 27015;
+    }
+    else
+    {
+        strncpy(host, cleanAddr, sizeof(host) - 1);
+        host[sizeof(host) - 1] = '\0';
+    }
+
+    struct sockaddr_in srvAddr;
+    memset(&srvAddr, 0, sizeof(srvAddr));
+    srvAddr.sin_family = AF_INET;
+    srvAddr.sin_port = htons((unsigned short)port);
+
+    unsigned long ip = inet_addr(host);
+    if (ip != INADDR_NONE)
+    {
+        srvAddr.sin_addr.s_addr = ip;
+    }
+    else
+    {
+        struct hostent *he = gethostbyname(host);
+        if (!he || !he->h_addr_list[0])
+            return false;
+        memcpy(&srvAddr.sin_addr, he->h_addr_list[0], sizeof(struct in_addr));
+    }
+
+    SOCKET sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (sock == INVALID_SOCKET)
+        return false;
+
+    DWORD dwTimeout = 350; // 350 ms timeout
+    setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, (const char*)&dwTimeout, sizeof(dwTimeout));
+    setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, (const char*)&dwTimeout, sizeof(dwTimeout));
+
+    const unsigned char reqQuery[25] = {
+        0xFF, 0xFF, 0xFF, 0xFF, 0x54,
+        'S', 'o', 'u', 'r', 'c', 'e', ' ',
+        'E', 'n', 'g', 'i', 'n', 'e', ' ',
+        'Q', 'u', 'e', 'r', 'y', 0x00
+    };
+    sendto(sock, (const char*)reqQuery, sizeof(reqQuery), 0, (struct sockaddr*)&srvAddr, sizeof(srvAddr));
+
+    char recvBuf[1400];
+    int addrLen = sizeof(srvAddr);
+    int nRecv = recvfrom(sock, recvBuf, sizeof(recvBuf), 0, (struct sockaddr*)&srvAddr, &addrLen);
+
+    // If challenge received \xFF\xFF\xFF\xFF\x41:
+    if (nRecv >= 9 && (unsigned char)recvBuf[0] == 0xFF && (unsigned char)recvBuf[1] == 0xFF &&
+        (unsigned char)recvBuf[2] == 0xFF && (unsigned char)recvBuf[3] == 0xFF && (unsigned char)recvBuf[4] == 0x41)
+    {
+        char reqChallenge[29];
+        memcpy(reqChallenge, reqQuery, sizeof(reqQuery));
+        memcpy(reqChallenge + sizeof(reqQuery), recvBuf + 5, 4);
+        sendto(sock, reqChallenge, sizeof(reqChallenge), 0, (struct sockaddr*)&srvAddr, sizeof(srvAddr));
+
+        nRecv = recvfrom(sock, recvBuf, sizeof(recvBuf), 0, (struct sockaddr*)&srvAddr, &addrLen);
+    }
+
+    closesocket(sock);
+
+    if (nRecv < 6)
+        return false;
+
+    if ((unsigned char)recvBuf[0] != 0xFF || (unsigned char)recvBuf[1] != 0xFF ||
+        (unsigned char)recvBuf[2] != 0xFF || (unsigned char)recvBuf[3] != 0xFF)
+        return false;
+
+    // Standard A2S_INFO (0x49 'I')
+    if ((unsigned char)recvBuf[4] == 0x49)
+    {
+        int pos = 5;
+        pos++; // protocol byte
+
+        auto ReadStr = [&](char *out, size_t maxLen) -> bool
+        {
+            if (pos >= nRecv) return false;
+            int startIdx = pos;
+            while (pos < nRecv && recvBuf[pos] != '\0') pos++;
+            if (pos >= nRecv) return false;
+            int len = pos - startIdx;
+            if (out && maxLen > 0)
+            {
+                if ((size_t)len >= maxLen) len = (int)maxLen - 1;
+                memcpy(out, recvBuf + startIdx, len);
+                out[len] = '\0';
+            }
+            pos++; // skip null
+            return true;
+        };
+
+        if (!ReadStr(outServerName, maxNameLen)) return false;
+        if (!ReadStr(NULL, 0)) return false; // Map
+        if (!ReadStr(NULL, 0)) return false; // Folder
+        if (!ReadStr(NULL, 0)) return false; // Game
+
+        // ID(2) + Players(1) + MaxPlayers(1) + Bots(1) + Type(1) + Env(1) + Visibility(1) = 8 bytes
+        pos += 8;
+        if (pos >= nRecv) return false;
+
+        unsigned char vac = (unsigned char)recvBuf[pos];
+        outHasVAC = (vac == 1);
+        return true;
+    }
+    // Legacy GoldSrc format (0x6D 'm')
+    else if ((unsigned char)recvBuf[4] == 0x6D)
+    {
+        int pos = 5;
+        auto ReadStr = [&](char *out, size_t maxLen) -> bool
+        {
+            if (pos >= nRecv) return false;
+            int startIdx = pos;
+            while (pos < nRecv && recvBuf[pos] != '\0') pos++;
+            if (pos >= nRecv) return false;
+            int len = pos - startIdx;
+            if (out && maxLen > 0)
+            {
+                if ((size_t)len >= maxLen) len = (int)maxLen - 1;
+                memcpy(out, recvBuf + startIdx, len);
+                out[len] = '\0';
+            }
+            pos++; // skip null
+            return true;
+        };
+
+        if (!ReadStr(NULL, 0)) return false;                  // Address
+        if (!ReadStr(outServerName, maxNameLen)) return false; // Name
+        if (!ReadStr(NULL, 0)) return false;                  // Map
+        if (!ReadStr(NULL, 0)) return false;                  // Folder
+        if (!ReadStr(NULL, 0)) return false;                  // Game
+        pos += 6; // players, max_players, protocol, type, env, password
+        if (pos >= nRecv) return false;
+        unsigned char modByte = (unsigned char)recvBuf[pos++];
+        if (modByte == 1)
+        {
+            ReadStr(NULL, 0); // mod url
+            ReadStr(NULL, 0); // download url
+            ReadStr(NULL, 0); // empty
+            pos += 10;        // version(4) + size(4) + svonly(1) + cldll(1)
+        }
+        if (pos >= nRecv) return false;
+        unsigned char secureByte = (unsigned char)recvBuf[pos];
+        outHasVAC = (secureByte == 1);
+        return true;
+    }
+
+    return false;
+}
+
+static void Hooked_Connect(void)
+{
+    cvar_t *cvBlock = gEngfuncs.pfnGetCvarPointer ? gEngfuncs.pfnGetCvarPointer("mm_block_vac") : NULL;
+    bool bBlockVAC = cvBlock ? (cvBlock->value != 0.0f) : g_MasterSettings.block_vac;
+
+    if (!bBlockVAC || !s_pfnOrigConnect)
+    {
+        if (s_pfnOrigConnect)
+            s_pfnOrigConnect();
+        return;
+    }
+
+    int argc = gEngfuncs.Cmd_Argc();
+    if (argc < 2)
+    {
+        s_pfnOrigConnect();
+        return;
+    }
+
+    const char *arg = gEngfuncs.Cmd_Argv(1);
+    if (!arg || arg[0] == '\0')
+    {
+        s_pfnOrigConnect();
+        return;
+    }
+
+    // Strip leading quotes and spaces
+    const char *start = arg;
+    while (*start && (isspace((unsigned char)*start) || *start == '\"' || *start == '\''))
+        start++;
+
+    char cleanAddr[128];
+    strncpy(cleanAddr, start, sizeof(cleanAddr) - 1);
+    cleanAddr[sizeof(cleanAddr) - 1] = '\0';
+
+    char *pEnd = cleanAddr + strlen(cleanAddr) - 1;
+    while (pEnd >= cleanAddr && (isspace((unsigned char)*pEnd) || *pEnd == ';' || *pEnd == '\"' || *pEnd == '\''))
+    {
+        *pEnd = '\0';
+        pEnd--;
+    }
+
+    // Skip local loopback games and private LAN IP ranges (no VAC risk)
+    if (cleanAddr[0] == '\0' ||
+        !stricmp(cleanAddr, "loopback") || !stricmp(cleanAddr, "localhost") ||
+        !strncmp(cleanAddr, "127.", 4) || !strncmp(cleanAddr, "10.", 3) ||
+        !strncmp(cleanAddr, "192.168.", 8) || !strncmp(cleanAddr, "172.16.", 7))
+    {
+        s_pfnOrigConnect();
+        return;
+    }
+
+    // Fast check via UDP A2S_INFO
+    bool bHasVAC = false;
+    char szServerName[128] = { 0 };
+    bool bQueried = MasterMenu_CheckServerVAC(cleanAddr, bHasVAC, szServerName, sizeof(szServerName));
+
+    if (bQueried && bHasVAC)
+    {
+        // VAC DETECTED! BLOCK AND ABORT CONNECTION!
+        MasterMenu_OnVACServerBlocked(cleanAddr, szServerName);
+        return;
+    }
+
+    if (bQueried && !bHasVAC)
+    {
+        if (gEngfuncs.Con_Printf)
+            gEngfuncs.Con_Printf(Loc("[MasterMenu] [VAC Shield] Сервер '%s' проверен: VAC отключен (безопасно).\n",
+                                     "[MasterMenu] [VAC Shield] Server '%s' verified: VAC disabled (safe).\n"),
+                                 szServerName[0] ? szServerName : cleanAddr);
+    }
+
+    // Proceed with connection
+    s_pfnOrigConnect();
+}
+
+void MasterMenu_InitVACShield(void)
+{
+    if (!s_bWSAInitialized)
+    {
+        WSADATA wsa;
+        if (WSAStartup(MAKEWORD(2, 2), &wsa) == 0)
+            s_bWSAInitialized = true;
+    }
+
+    if (!s_pfnIsVACSecureServer && g_pMetaHookAPI && g_pMetaHookAPI->GetEngineFactory)
+    {
+        CreateInterfaceFn engineFactory = g_pMetaHookAPI->GetEngineFactory();
+        if (engineFactory)
+        {
+            s_pGameUIFuncs = (void*)engineFactory(VENGINE_GAMEUIFUNCS_VERSION, NULL);
+            if (s_pGameUIFuncs)
+            {
+                void **vtable = *(void***)s_pGameUIFuncs;
+                if (vtable)
+                {
+                    // In hw.dll (MSVC vtable), slot 8 is CGameUIFuncs::IsConnectedToVACSecureServer
+                    s_pfnIsVACSecureServer = (pfnIsConnectedToVACSecureServer_t)vtable[8];
+                }
+            }
+        }
+    }
+
+    void *pEngineBase = g_pMetaHookAPI ? g_pMetaHookAPI->GetEngineBase() : NULL;
+    DWORD dwEngineSize = g_pMetaHookAPI ? g_pMetaHookAPI->GetEngineSize() : 0;
+
+    if (pEngineBase && dwEngineSize)
+    {
+        // Locate cmd_functions via pattern in Cmd_AddCommand
+        if (!s_ppCmdFunctions)
+        {
+            const char sigCmd[] = "\x83\xC4\x08\x5F\x8B\xE5\x5D\xC3\x56\x8B\x35";
+            void *pMatch = g_pMetaHookAPI->SearchPattern(pEngineBase, dwEngineSize, sigCmd, sizeof(sigCmd) - 1);
+            if (pMatch)
+            {
+                s_ppCmdFunctions = *(cmd_function_t***)((char*)pMatch + 11);
+            }
+        }
+    }
+
+    // Hook 'connect' command if cmd_functions resolved
+    if (s_ppCmdFunctions && *s_ppCmdFunctions && !s_pCmdConnect)
+    {
+        for (cmd_function_t *cmd = *s_ppCmdFunctions; cmd; cmd = cmd->next)
+        {
+            if (cmd->name && !strcmp(cmd->name, "connect"))
+            {
+                s_pCmdConnect = cmd;
+                s_pfnOrigConnect = cmd->function;
+                cmd->function = Hooked_Connect;
+                break;
+            }
+        }
+    }
+}
+
+void MasterMenu_ShutdownVACShield(void)
+{
+    if (s_pCmdConnect && s_pfnOrigConnect)
+    {
+        s_pCmdConnect->function = s_pfnOrigConnect;
+        s_pCmdConnect = NULL;
+        s_pfnOrigConnect = NULL;
+    }
+
+    if (s_bWSAInitialized)
+    {
+        WSACleanup();
+        s_bWSAInitialized = false;
+    }
+}
+
+void MasterMenu_CheckInGameVAC(void)
+{
+    cvar_t *cvBlock = gEngfuncs.pfnGetCvarPointer ? gEngfuncs.pfnGetCvarPointer("mm_block_vac") : NULL;
+    bool bBlockVAC = cvBlock ? (cvBlock->value != 0.0f) : g_MasterSettings.block_vac;
+    if (!bBlockVAC)
+        return;
+
+    cvar_t *cvEmerg = gEngfuncs.pfnGetCvarPointer ? gEngfuncs.pfnGetCvarPointer("mm_vac_emergency") : NULL;
+    bool bEmergency = cvEmerg ? (cvEmerg->value != 0.0f) : g_MasterSettings.vac_emergency_disconnect;
+    if (!bEmergency)
+        return;
+
+    // Rate limit check to once every 2 seconds
+    static DWORD s_dwLastCheck = 0;
+    DWORD dwNow = GetTickCount();
+    if (dwNow - s_dwLastCheck < 2000)
+        return;
+    s_dwLastCheck = dwNow;
+
+    bool bInGameVAC = false;
+
+    if (s_pfnIsVACSecureServer && s_pGameUIFuncs)
+    {
+        bInGameVAC = s_pfnIsVACSecureServer(s_pGameUIFuncs, NULL);
+    }
+
+    if (bInGameVAC)
+    {
+        // Emergency abort: instantly disconnect
+        if (gEngfuncs.pfnClientCmd)
+            gEngfuncs.pfnClientCmd("disconnect\n");
+
+        static DWORD s_dwLastAlert = 0;
+        if (dwNow - s_dwLastAlert > 5000)
+        {
+            s_dwLastAlert = dwNow;
+            MasterMenu_OnVACServerBlocked(Loc("Текущий сервер", "Current Server"),
+                                          Loc("VAC Сервер", "VAC Server"));
+        }
+    }
+}
+
+bool MasterMenu_IsVACBlockedRecently(void)
+{
+    return ((float)ImGui::GetTime() - s_flVacBlockedTime < 6.0f);
+}
+
+const char* MasterMenu_GetLastBlockedServer(void)
+{
+    return s_szVacBlockedServer;
+}
+
+const char* MasterMenu_GetLastBlockedName(void)
+{
+    return s_szVacBlockedName;
+}
+
+float MasterMenu_GetLastBlockedTime(void)
+{
+    return s_flVacBlockedTime;
+}
+
+int MasterMenu_GetTotalVACBlocks(void)
+{
+    return s_nVacBlocksTotal;
+}
+
+bool MasterMenu_IsCurrentServerVAC(void)
+{
+    if (s_pfnIsVACSecureServer && s_pGameUIFuncs)
+        return s_pfnIsVACSecureServer(s_pGameUIFuncs, NULL);
+    return false;
+}
+
+static void MasterMenu_RegisterCVar(const char *name, const char *defaultValue, int flags = FCVAR_ARCHIVE)
+{
+    if (gEngfuncs.pfnGetCvarPointer && gEngfuncs.pfnRegisterVariable)
+    {
+        if (!gEngfuncs.pfnGetCvarPointer(name))
+        {
+            gEngfuncs.pfnRegisterVariable((char*)name, (char*)defaultValue, flags);
+        }
+    }
+}
+
+void MasterMenu_RegisterCommands(void)
+{
+    static bool s_bRegistered = false;
+    if (s_bRegistered)
+        return;
+
+    // Register all CVars from all tabs with FCVAR_ARCHIVE
+    for (int i = 0; i < s_NumCVarConfigs; i++)
+    {
+        MasterMenu_RegisterCVar(s_CVarConfigTable[i].cvarName, s_CVarConfigTable[i].defValue, FCVAR_ARCHIVE);
+    }
+
+    if (gEngfuncs.pfnAddCommand)
+    {
+        gEngfuncs.pfnAddCommand("master_menu", Cmd_MasterMenuToggle);
+        gEngfuncs.pfnAddCommand("+master_menu", Cmd_MasterMenuToggle);
+        gEngfuncs.pfnAddCommand("-master_menu", Cmd_MasterMenuEmpty);
+        gEngfuncs.pfnAddCommand("mm_menu", Cmd_MasterMenuToggle);
+        gEngfuncs.pfnAddCommand("+mm_menu", Cmd_MasterMenuToggle);
+        gEngfuncs.pfnAddCommand("-mm_menu", Cmd_MasterMenuEmpty);
+
+        gEngfuncs.pfnAddCommand("lookat", Cmd_Lookat);
+        gEngfuncs.pfnAddCommand("+lookat", Cmd_Lookat);
+        gEngfuncs.pfnAddCommand("-lookat", Cmd_LookatEmpty);
+
+        gEngfuncs.pfnAddCommand("wm_preset", Cmd_WMPreset);
+        gEngfuncs.pfnAddCommand("wm_reset", Cmd_WMReset);
+        s_bRegistered = true;
+    }
+}
+
+static const char* GetCVarValueSafe(const char* name, const char* defVal)
+{
+    static char s_bufs[8][128];
+    static int s_bufIdx = 0;
+    char* s_buf = s_bufs[s_bufIdx++ & 7];
+
+    if (gEngfuncs.pfnGetCvarPointer)
+    {
+        cvar_t* cv = gEngfuncs.pfnGetCvarPointer(name);
+        if (cv)
+        {
+            if (cv->string && cv->string[0] != '\0')
+            {
+                char* end = NULL;
+                double num = strtod(cv->string, &end);
+                if (end && *end == '\0')
+                {
+                    if (fabsf((float)num - cv->value) > 0.001f)
+                    {
+                        snprintf(s_buf, 128, "%g", cv->value);
+                        return s_buf;
+                    }
+                }
+                return cv->string;
+            }
+            snprintf(s_buf, 128, "%g", cv->value);
+            return s_buf;
+        }
+    }
+    return defVal;
+}
+
+static void GetMasterMenuConfigPath(char *outPath, size_t maxLen, const char *filename)
+{
+    // Check if relative path "cstrike/metahook/configs" is accessible
+    snprintf(outPath, maxLen, "cstrike/metahook/configs/%s", filename);
+    FILE *fp = fopen(outPath, "r");
+    if (fp)
+    {
+        fclose(fp);
+        return;
+    }
+
+    DWORD dwAttrib = GetFileAttributesA("cstrike/metahook/configs");
+    if (dwAttrib != INVALID_FILE_ATTRIBUTES && (dwAttrib & FILE_ATTRIBUTE_DIRECTORY))
+    {
+        return;
+    }
+
+    // Fallback: resolve from DLL / module path
+    HMODULE hMod = NULL;
+    GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                       (LPCSTR)&MasterMenu_SaveConfig, &hMod);
+    if (hMod)
+    {
+        char modPath[MAX_PATH];
+        if (GetModuleFileNameA(hMod, modPath, sizeof(modPath)))
+        {
+            for (char *c = modPath; *c; c++) { if (*c == '/') *c = '\\'; }
+            char *pMeta = strstr(modPath, "\\metahook\\");
+            if (pMeta)
+            {
+                pMeta[9] = '\0'; // Truncate right after \metahook
+                snprintf(outPath, maxLen, "%s\\configs\\%s", modPath, filename);
+                return;
+            }
+        }
+    }
+
+    snprintf(outPath, maxLen, "cstrike/metahook/configs/%s", filename);
+}
+
+static void GetCStrikeFilePath(char *outPath, size_t maxLen, const char *filename)
+{
+    snprintf(outPath, maxLen, "cstrike/%s", filename);
+    FILE *fp = fopen(outPath, "r");
+    if (fp)
+    {
+        fclose(fp);
+        return;
+    }
+
+    DWORD dwAttrib = GetFileAttributesA("cstrike");
+    if (dwAttrib != INVALID_FILE_ATTRIBUTES && (dwAttrib & FILE_ATTRIBUTE_DIRECTORY))
+    {
+        return;
+    }
+
+    HMODULE hMod = NULL;
+    GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                       (LPCSTR)&MasterMenu_SaveConfig, &hMod);
+    if (hMod)
+    {
+        char modPath[MAX_PATH];
+        if (GetModuleFileNameA(hMod, modPath, sizeof(modPath)))
+        {
+            for (char *c = modPath; *c; c++) { if (*c == '/') *c = '\\'; }
+            char *pCstrike = strstr(modPath, "\\cstrike\\");
+            if (pCstrike)
+            {
+                pCstrike[8] = '\0';
+                snprintf(outPath, maxLen, "%s\\%s", modPath, filename);
+                return;
+            }
+        }
+    }
+
+    snprintf(outPath, maxLen, "cstrike/%s", filename);
+}
+
+void MasterMenu_ApplyAbilities(void)
+{
+    if (!gEngfuncs.pfnClientCmd)
+        return;
+
+    for (int a = 0; a < NUM_SERVER_ABILITIES; a++)
+    {
+        if (g_ServerAbilities[a].boundKey[0])
+        {
+            char cmd[128];
+            snprintf(cmd, sizeof(cmd), "bind \"%s\" \"%s\"\n", g_ServerAbilities[a].boundKey, g_ServerAbilities[a].cmd);
+            gEngfuncs.pfnClientCmd(cmd);
+        }
+    }
+}
+
+void MasterMenu_InitAbilities(void)
+{
+}
+
+void MasterMenu_SetAbilityBind(int idx, const char* key)
+{
+    if (idx < 0 || idx >= NUM_SERVER_ABILITIES)
+        return;
+
+    char cmd[128];
+    if (g_ServerAbilities[idx].boundKey[0])
+    {
+        snprintf(cmd, sizeof(cmd), "unbind \"%s\"\n", g_ServerAbilities[idx].boundKey);
+        if (gEngfuncs.pfnClientCmd)
+            gEngfuncs.pfnClientCmd(cmd);
+    }
+
+    if (key && key[0])
+    {
+        strncpy(g_ServerAbilities[idx].boundKey, key, sizeof(g_ServerAbilities[idx].boundKey) - 1);
+        g_ServerAbilities[idx].boundKey[sizeof(g_ServerAbilities[idx].boundKey) - 1] = '\0';
+
+        snprintf(cmd, sizeof(cmd), "bind \"%s\" \"%s\"\n", key, g_ServerAbilities[idx].cmd);
+        if (gEngfuncs.pfnClientCmd)
+            gEngfuncs.pfnClientCmd(cmd);
+    }
+    else
+    {
+        g_ServerAbilities[idx].boundKey[0] = '\0';
+    }
+
+    MasterMenu_MarkDirty(true);
+}
+
+void MasterMenu_ResetAbilityBinds(void)
+{
+    for (int i = 0; i < NUM_SERVER_ABILITIES; i++)
+    {
+        MasterMenu_SetAbilityBind(i, g_ServerAbilities[i].defaultKey);
+    }
+}
+
+static void SyncWorldModIni(void)
+{
+    char szWorldIni[MAX_PATH];
+    GetMasterMenuConfigPath(szWorldIni, sizeof(szWorldIni), "world_mod.ini");
+    FILE *fp = fopen(szWorldIni, "w");
+    if (!fp)
+        return;
+
+    fprintf(fp, "[General]\n");
+    fprintf(fp, "master_enable=%s\n", GetCVarValueSafe("wm_enable", "1"));
+    fprintf(fp, "winter_dust=%s\n", GetCVarValueSafe("wm_winter_dust", "1"));
+    fprintf(fp, "menu_key=0\n\n");
+
+    fprintf(fp, "[Lighting]\n");
+    fprintf(fp, "night_enable=%s\n", GetCVarValueSafe("wm_night", "0"));
+    fprintf(fp, "night_darkness=%s\n", GetCVarValueSafe("wm_night_darkness", "0.650"));
+    fprintf(fp, "night_tint=0.220,0.320,0.580\n");
+    fprintf(fp, "night_glow_boost=1.400\n");
+    fprintf(fp, "sunset_enable=%s\n", GetCVarValueSafe("wm_sunset", "0"));
+    fprintf(fp, "sunset_warmth=%s\n", GetCVarValueSafe("wm_sunset_warmth", "0.750"));
+    fprintf(fp, "sunset_golden=1.150,0.750,0.350\n");
+    fprintf(fp, "sunset_dusk=0.380,0.200,0.450\n");
+    fprintf(fp, "asphalt_enable=%s\n", GetCVarValueSafe("wm_asphalt", "0"));
+    fprintf(fp, "asphalt_darkness=%s\n", GetCVarValueSafe("wm_asphalt_darkness", "0.500"));
+    fprintf(fp, "asphalt_desat=0.850\n\n");
+
+    fprintf(fp, "[Materials]\n");
+    fprintf(fp, "neon_grid_enable=%s\n", GetCVarValueSafe("wm_neon_grid", "0"));
+    fprintf(fp, "neon_grid_color=0.000,0.950,1.000,1.000\n");
+    fprintf(fp, "neon_grid_spacing=%s\n", GetCVarValueSafe("wm_neon_grid_spacing", "64.00"));
+    fprintf(fp, "neon_grid_width=%s\n", GetCVarValueSafe("wm_neon_grid_width", "1.20"));
+    fprintf(fp, "neon_intensity=%s\n", GetCVarValueSafe("wm_neon_intensity", "1.20"));
+    fprintf(fp, "neon_exclude_sky=%s\n", GetCVarValueSafe("wm_neon_exclude_sky", "1"));
+    fprintf(fp, "props_chrome_enable=%s\n", GetCVarValueSafe("wm_chrome", "0"));
+    fprintf(fp, "chrome_apply_props=1\n");
+    fprintf(fp, "chrome_apply_viewmodel=0\n");
+    fprintf(fp, "chrome_apply_weapons=0\n");
+    fprintf(fp, "chrome_apply_players=0\n");
+    fprintf(fp, "chrome_style=%s\n", GetCVarValueSafe("wm_chrome_style", "0"));
+    fprintf(fp, "chrome_reflectivity=%s\n", GetCVarValueSafe("wm_chrome_reflectivity", "0.750"));
+    fprintf(fp, "chrome_fresnel=%s\n", GetCVarValueSafe("wm_chrome_fresnel", "2.500"));
+    fprintf(fp, "chrome_tint=0.850,0.920,1.000\n\n");
+
+    fprintf(fp, "[ColorGrading]\n");
+    fprintf(fp, "grading_enable=%s\n", GetCVarValueSafe("wm_grading", "1"));
+    fprintf(fp, "grading_preset=0\n");
+    fprintf(fp, "saturation=%s\n", GetCVarValueSafe("wm_saturation", "1.250"));
+    fprintf(fp, "contrast=%s\n", GetCVarValueSafe("wm_contrast", "1.150"));
+    fprintf(fp, "brightness=%s\n", GetCVarValueSafe("wm_brightness", "1.050"));
+    fprintf(fp, "temperature=%s\n", GetCVarValueSafe("wm_temperature", "0.000"));
+    fprintf(fp, "tint=0.000\n");
+    fprintf(fp, "sharpen=%s\n\n", GetCVarValueSafe("wm_sharpen", "0.200"));
+
+    fprintf(fp, "[Performance]\n");
+    fprintf(fp, "backend_mode=0\n");
+    fprintf(fp, "render_scale=%s\n", GetCVarValueSafe("wm_render_scale", "0"));
+    fprintf(fp, "fast_sharpen=%s\n\n", GetCVarValueSafe("wm_fast_sharpen", "1"));
+
+    fprintf(fp, "[MotionBlur]\n");
+    fprintf(fp, "motion_blur_enable=%s\n", GetCVarValueSafe("ch_mb_enable", "1"));
+    fprintf(fp, "motion_blur_strength=%s\n", GetCVarValueSafe("ch_mb_strength", "100.00"));
+    fprintf(fp, "motion_blur_center_focus=%s\n", GetCVarValueSafe("ch_mb_center_focus", "30.00"));
+    fprintf(fp, "motion_blur_deadzone=%s\n", GetCVarValueSafe("ch_mb_deadzone", "6.00"));
+    fprintf(fp, "motion_blur_samples=%s\n\n", GetCVarValueSafe("ch_mb_samples", "8"));
+
+    fprintf(fp, "[Skybox]\n");
+    fprintf(fp, "sky_exclude_grading=%s\n", GetCVarValueSafe("wm_sky_exclude_grading", "1"));
+    fprintf(fp, "custom_sky_enable=%s\n", GetCVarValueSafe("wm_custom_sky_enable", "0"));
+    fprintf(fp, "custom_sky_path=%s\n", GetCVarValueSafe("wm_custom_sky_path", ""));
+    fprintf(fp, "custom_sky_mode=%s\n", GetCVarValueSafe("wm_custom_sky_mode", "0"));
+    fprintf(fp, "custom_sky_brightness=%s\n", GetCVarValueSafe("wm_custom_sky_brightness", "1.00"));
+    fprintf(fp, "custom_sky_rotation_speed=%s\n", GetCVarValueSafe("wm_custom_sky_rotation_speed", "0.00"));
+    fprintf(fp, "custom_sky_horizon=%s\n", GetCVarValueSafe("wm_custom_sky_horizon", "0.00"));
+    fprintf(fp, "custom_sky_anim_speed=%s\n\n", GetCVarValueSafe("wm_custom_sky_anim_speed", "1.00"));
+
+    fprintf(fp, "[Fog]\n");
+    fprintf(fp, "fog_enable=%s\n", GetCVarValueSafe("wm_fog", "0"));
+    fprintf(fp, "fog_preset=%s\n", GetCVarValueSafe("wm_fog_preset", "0"));
+    fprintf(fp, "fog_density=%s\n", GetCVarValueSafe("wm_fog_density", "0.60"));
+    fprintf(fp, "fog_start=%s\n", GetCVarValueSafe("wm_fog_start", "256.0"));
+    fprintf(fp, "fog_end=%s\n", GetCVarValueSafe("wm_fog_end", "2500.0"));
+    fprintf(fp, "fog_color=%s,%s,%s\n",
+            GetCVarValueSafe("wm_fog_color_r", "0.65"),
+            GetCVarValueSafe("wm_fog_color_g", "0.72"),
+            GetCVarValueSafe("wm_fog_color_b", "0.82"));
+    fprintf(fp, "fog_curve=%s\n", GetCVarValueSafe("wm_fog_curve", "0"));
+    fprintf(fp, "fog_exclude_world=%s\n", GetCVarValueSafe("wm_fog_exclude_world", "1"));
+    fprintf(fp, "fog_exclude_sky=%s\n", GetCVarValueSafe("wm_fog_exclude_sky", "0"));
+    fprintf(fp, "fog_height_enable=%s\n", GetCVarValueSafe("wm_fog_height_enable", "0"));
+    fprintf(fp, "fog_height_start=%s\n", GetCVarValueSafe("wm_fog_height_start", "-200.0"));
+    fprintf(fp, "fog_height_end=%s\n\n", GetCVarValueSafe("wm_fog_height_end", "400.0"));
+
+    fprintf(fp, "[Particles]\n");
+    fprintf(fp, "particle_enable=%s\n", GetCVarValueSafe("wm_part_enable", "0"));
+    fprintf(fp, "particle_preset=%s\n", GetCVarValueSafe("wm_part_preset", "1"));
+    fprintf(fp, "particle_shape=%s\n", GetCVarValueSafe("wm_part_shape", "0"));
+    fprintf(fp, "particle_count=%s\n", GetCVarValueSafe("wm_part_count", "1200"));
+    fprintf(fp, "particle_size=%s\n", GetCVarValueSafe("wm_part_size", "14.0"));
+    fprintf(fp, "particle_speed=%s\n", GetCVarValueSafe("wm_part_speed", "1.00"));
+    fprintf(fp, "particle_wind=%s,%s,%s\n",
+            GetCVarValueSafe("wm_part_wind_x", "15.0"),
+            GetCVarValueSafe("wm_part_wind_y", "8.0"),
+            GetCVarValueSafe("wm_part_wind_z", "-5.0"));
+    fprintf(fp, "particle_turbulence=%s\n", GetCVarValueSafe("wm_part_turbulence", "0.80"));
+    fprintf(fp, "particle_color=%s,%s,%s,%s\n",
+            GetCVarValueSafe("wm_part_color_r", "1.000"),
+            GetCVarValueSafe("wm_part_color_g", "0.850"),
+            GetCVarValueSafe("wm_part_color_b", "0.450"),
+            GetCVarValueSafe("wm_part_color_a", "0.800"));
+    fprintf(fp, "particle_glow=%s\n", GetCVarValueSafe("wm_part_glow", "1.30"));
+    fprintf(fp, "particle_custom_path=%s\n", GetCVarValueSafe("wm_part_custom_path", ""));
+
+    fclose(fp);
+}
+
+static void SyncSpecXRayCfg(void)
+{
+    char szPath[MAX_PATH];
+    GetCStrikeFilePath(szPath, sizeof(szPath), "spec_xray.cfg");
+    FILE *fp = fopen(szPath, "w");
+    if (!fp)
+        return;
+
+    fprintf(fp, "// =========================================================\n");
+    fprintf(fp, "// MetaHook Caster X-Ray & Third-Person Configuration\n");
+    fprintf(fp, "// Synchronized automatically by Master Menu\n");
+    fprintf(fp, "// =========================================================\n\n");
+
+    fprintf(fp, "spec_xray %s\n", GetCVarValueSafe("spec_xray", "1"));
+    fprintf(fp, "spec_xray_unblock_pvs %s\n", GetCVarValueSafe("spec_xray_unblock_pvs", "1"));
+    fprintf(fp, "spec_xray_box %s\n", GetCVarValueSafe("spec_xray_box", "1"));
+    fprintf(fp, "spec_xray_box_style %s\n", GetCVarValueSafe("spec_xray_box_style", "0"));
+    fprintf(fp, "spec_xray_corner_len %s\n", GetCVarValueSafe("spec_xray_corner_len", "28"));
+    fprintf(fp, "spec_xray_thickness %s\n", GetCVarValueSafe("spec_xray_thickness", "1.6"));
+    fprintf(fp, "spec_xray_fill %s\n", GetCVarValueSafe("spec_xray_fill", "15"));
+    fprintf(fp, "spec_xray_sight_line %s\n", GetCVarValueSafe("spec_xray_sight_line", "1"));
+    fprintf(fp, "spec_xray_name %s\n", GetCVarValueSafe("spec_xray_name", "1"));
+    fprintf(fp, "spec_xray_health %s\n", GetCVarValueSafe("spec_xray_health", "1"));
+    fprintf(fp, "spec_xray_hp_fill_alpha %s\n", GetCVarValueSafe("spec_xray_hp_fill_alpha", "25"));
+    fprintf(fp, "spec_xray_health_num %s\n", GetCVarValueSafe("spec_xray_health_num", "1"));
+    fprintf(fp, "spec_xray_avatar %s\n", GetCVarValueSafe("spec_xray_avatar", "1"));
+    fprintf(fp, "spec_xray_distance %s\n", GetCVarValueSafe("spec_xray_distance", "1"));
+    fprintf(fp, "spec_xray_snaplines %s\n", GetCVarValueSafe("spec_xray_snaplines", "0"));
+    fprintf(fp, "spec_xray_rays %s\n", GetCVarValueSafe("spec_xray_rays", "1"));
+    fprintf(fp, "spec_xray_team_rays %s\n", GetCVarValueSafe("spec_xray_team_rays", "0"));
+    fprintf(fp, "spec_xray_rays_human_pink %s\n", GetCVarValueSafe("spec_xray_rays_human_pink", "0"));
+    fprintf(fp, "spec_xray_head %s\n", GetCVarValueSafe("spec_xray_head", "1"));
+    fprintf(fp, "spec_xray_head_custom_color %s\n", GetCVarValueSafe("spec_xray_head_custom_color", "0"));
+    fprintf(fp, "spec_xray_head_color \"%s\"\n", GetCVarValueSafe("spec_xray_head_color", "255 0 0"));
+    fprintf(fp, "spec_xray_skeleton %s\n", GetCVarValueSafe("spec_xray_skeleton", "1"));
+    fprintf(fp, "spec_xray_skeleton_thick %s\n", GetCVarValueSafe("spec_xray_skeleton_thick", "1.2"));
+    fprintf(fp, "spec_xray_skeleton_alpha %s\n", GetCVarValueSafe("spec_xray_skeleton_alpha", "220"));
+    fprintf(fp, "spec_xray_common_color %s\n", GetCVarValueSafe("spec_xray_common_color", "0"));
+    fprintf(fp, "spec_xray_alpha %s\n", GetCVarValueSafe("spec_xray_alpha", "200"));
+    fprintf(fp, "spec_xray_fade_dist %s\n", GetCVarValueSafe("spec_xray_fade_dist", "180"));
+    fprintf(fp, "spec_xray_key \"%s\"\n", GetCVarValueSafe("spec_xray_key", "x"));
+    fprintf(fp, "spec_xray_badge_style %s\n", GetCVarValueSafe("spec_xray_badge_style", "0"));
+    fprintf(fp, "spec_xray_menu_key %s\n", GetCVarValueSafe("spec_xray_menu_key", "0"));
+    fprintf(fp, "spec_xray_menu_key_mods %s\n", GetCVarValueSafe("spec_xray_menu_key_mods", "0"));
+    fprintf(fp, "spec_xray_glow %s\n", GetCVarValueSafe("spec_xray_glow", "1"));
+    fprintf(fp, "spec_xray_glow_wall %s\n", GetCVarValueSafe("spec_xray_glow_wall", "0"));
+    fprintf(fp, "spec_xray_glow_vis_only %s\n", GetCVarValueSafe("spec_xray_glow_vis_only", "0"));
+    fprintf(fp, "spec_xray_glow_style %s\n", GetCVarValueSafe("spec_xray_glow_style", "0"));
+    fprintf(fp, "spec_xray_glow_power %s\n", GetCVarValueSafe("spec_xray_glow_power", "2.2"));
+    fprintf(fp, "spec_xray_glow_team_col %s\n", GetCVarValueSafe("spec_xray_glow_team_col", "1"));
+    fprintf(fp, "spec_xray_glow_team %s\n", GetCVarValueSafe("spec_xray_glow_team_col", "1"));
+    fprintf(fp, "spec_xray_glow_color \"%s\"\n", GetCVarValueSafe("spec_xray_glow_color", "255 45 45"));
+    fprintf(fp, "spec_xray_color \"%s\"\n", GetCVarValueSafe("spec_xray_color", "255 255 255"));
+    fprintf(fp, "spec_xray_t_color \"%s\"\n", GetCVarValueSafe("spec_xray_t_color", "235 125 35"));
+    fprintf(fp, "spec_xray_ct_color \"%s\"\n", GetCVarValueSafe("spec_xray_ct_color", "45 155 245"));
+    fprintf(fp, "spec_xray_preview_model %d\n", g_iPreviewModelChoice);
+    fprintf(fp, "spec_xray_preview_zoom %.1f\n", g_flPreviewCamDist);
+    fprintf(fp, "spec_xray_preview_anim %d\n", g_iPreviewAnimMode);
+    fprintf(fp, "spec_xray_preview_custom_path \"%s\"\n\n", g_szCustomModelPath);
+
+    fprintf(fp, "// Third-Person Mode Settings\n");
+    fprintf(fp, "spec_tp %s\n", GetCVarValueSafe("spec_tp", "0"));
+    fprintf(fp, "spec_tp_dist %s\n", GetCVarValueSafe("spec_tp_dist", "70"));
+    fprintf(fp, "spec_tp_right %s\n", GetCVarValueSafe("spec_tp_right", "14"));
+    fprintf(fp, "spec_tp_up %s\n", GetCVarValueSafe("spec_tp_up", "10"));
+    fprintf(fp, "spec_tp_shoulder %s\n", GetCVarValueSafe("spec_tp_shoulder", "0"));
+    fprintf(fp, "spec_tp_aim_converge %s\n", GetCVarValueSafe("spec_tp_aim_converge", "1"));
+    fprintf(fp, "spec_tp_collision %s\n", GetCVarValueSafe("spec_tp_collision", "1"));
+    fprintf(fp, "spec_tp_smooth %s\n", GetCVarValueSafe("spec_tp_smooth", "1"));
+    fprintf(fp, "spec_tp_smooth_speed %s\n", GetCVarValueSafe("spec_tp_smooth_speed", "18"));
+    fprintf(fp, "spec_tp_auto_scope %s\n", GetCVarValueSafe("spec_tp_auto_scope", "1"));
+    fprintf(fp, "spec_tp_model_alpha %s\n", GetCVarValueSafe("spec_tp_model_alpha", "255"));
+    fprintf(fp, "spec_tp_close_fade %s\n", GetCVarValueSafe("spec_tp_close_fade", "1"));
+    fprintf(fp, "spec_tp_pitch_anim %s\n", GetCVarValueSafe("spec_tp_pitch_anim", "1"));
+    fprintf(fp, "spec_tp_laser %s\n", GetCVarValueSafe("spec_tp_laser", "0"));
+    fprintf(fp, "spec_tp_laser_color \"%s\"\n", GetCVarValueSafe("spec_tp_laser_color", "0 255 128"));
+    fprintf(fp, "spec_tp_key %s\n", GetCVarValueSafe("spec_tp_key", "86"));
+    fprintf(fp, "spec_tp_key_mods %s\n", GetCVarValueSafe("spec_tp_key_mods", "0"));
+    fprintf(fp, "spec_tp_swap_key %s\n", GetCVarValueSafe("spec_tp_swap_key", "72"));
+    fprintf(fp, "spec_tp_swap_key_mods %s\n", GetCVarValueSafe("spec_tp_swap_key_mods", "0"));
+
+    fclose(fp);
+}
+
+static void SyncCrosshairCfg(void)
+{
+    char szPath[MAX_PATH];
+    GetCStrikeFilePath(szPath, sizeof(szPath), "crosshair.cfg");
+    FILE *fp = fopen(szPath, "w");
+    if (!fp)
+        return;
+
+    fprintf(fp, "// =========================================================\n");
+    fprintf(fp, "// MetaHook Custom Crosshair & Damage Counter Configuration\n");
+    fprintf(fp, "// Synchronized automatically by Master Menu\n");
+    fprintf(fp, "// =========================================================\n\n");
+
+    fprintf(fp, "ch_enable %s\n", GetCVarValueSafe("ch_enable", "1"));
+    fprintf(fp, "ch_hide_default %s\n", GetCVarValueSafe("ch_hide_default", "1"));
+    fprintf(fp, "ch_size %s\n", GetCVarValueSafe("ch_size", "8"));
+    fprintf(fp, "ch_gap %s\n", GetCVarValueSafe("ch_gap", "2"));
+    fprintf(fp, "ch_thickness %s\n", GetCVarValueSafe("ch_thickness", "2"));
+    fprintf(fp, "ch_dot %s\n", GetCVarValueSafe("ch_dot", "0"));
+    fprintf(fp, "ch_dot_size %s\n", GetCVarValueSafe("ch_dot_size", "2"));
+    fprintf(fp, "ch_outline %s\n", GetCVarValueSafe("ch_outline", "1"));
+    fprintf(fp, "ch_outline_thickness %s\n", GetCVarValueSafe("ch_outline_thickness", "1"));
+    fprintf(fp, "ch_t %s\n", GetCVarValueSafe("ch_t", "0"));
+    fprintf(fp, "ch_sniper %s\n", GetCVarValueSafe("ch_sniper", "0"));
+    fprintf(fp, "ch_sniper_crosshair %s\n", GetCVarValueSafe("ch_sniper_crosshair", "0"));
+    fprintf(fp, "ch_spectator %s\n", GetCVarValueSafe("ch_spectator", "1"));
+    fprintf(fp, "ch_rainbow %s\n", GetCVarValueSafe("ch_rainbow", "0"));
+    fprintf(fp, "ch_rainbow_speed %s\n", GetCVarValueSafe("ch_rainbow_speed", "20"));
+    fprintf(fp, "ch_menu_key %s\n", GetCVarValueSafe("ch_menu_key", "0"));
+    fprintf(fp, "ch_menu_key_mods %s\n", GetCVarValueSafe("ch_menu_key_mods", "0"));
+    fprintf(fp, "ch_color \"%s\"\n", GetCVarValueSafe("ch_color", "0 255 128"));
+    fprintf(fp, "ch_color_r %s\n", GetCVarValueSafe("ch_color_r", "0"));
+    fprintf(fp, "ch_color_g %s\n", GetCVarValueSafe("ch_color_g", "255"));
+    fprintf(fp, "ch_color_b %s\n", GetCVarValueSafe("ch_color_b", "128"));
+    fprintf(fp, "ch_alpha %s\n", GetCVarValueSafe("ch_alpha", "255"));
+    fprintf(fp, "ch_render_mode %s\n", GetCVarValueSafe("ch_render_mode", "2"));
+
+    // Damage Counter
+    fprintf(fp, "ch_dmg_enable %s\n", GetCVarValueSafe("ch_dmg_enable", "1"));
+    fprintf(fp, "ch_dmg_font %s\n", GetCVarValueSafe("ch_dmg_font", "0"));
+    fprintf(fp, "ch_dmg_size %s\n", GetCVarValueSafe("ch_dmg_size", "22"));
+    fprintf(fp, "ch_dmg_duration %s\n", GetCVarValueSafe("ch_dmg_duration", "12"));
+    fprintf(fp, "ch_dmg_anim %s\n", GetCVarValueSafe("ch_dmg_anim", "1"));
+    fprintf(fp, "ch_dmg_pos %s\n", GetCVarValueSafe("ch_dmg_pos", "0"));
+    fprintf(fp, "ch_dmg_color_mode %s\n", GetCVarValueSafe("ch_dmg_color_mode", "0"));
+    fprintf(fp, "ch_dmg_custom_r %s\n", GetCVarValueSafe("ch_dmg_custom_r", "255"));
+    fprintf(fp, "ch_dmg_custom_g %s\n", GetCVarValueSafe("ch_dmg_custom_g", "215"));
+    fprintf(fp, "ch_dmg_custom_b %s\n", GetCVarValueSafe("ch_dmg_custom_b", "0"));
+    fprintf(fp, "ch_dmg_show_hs %s\n", GetCVarValueSafe("ch_dmg_show_hs", "1"));
+    fprintf(fp, "ch_dmg_outline %s\n", GetCVarValueSafe("ch_dmg_outline", "2"));
+    fprintf(fp, "ch_dmg_sound %s\n", GetCVarValueSafe("ch_dmg_sound", "1"));
+    fprintf(fp, "ch_dmg_dist %s\n", GetCVarValueSafe("ch_dmg_dist", "12"));
+
+    // Recoil Crosshair
+    fprintf(fp, "ch_recoil %s\n", GetCVarValueSafe("ch_recoil", "1"));
+    fprintf(fp, "ch_recoil_style %s\n", GetCVarValueSafe("ch_recoil_style", "0"));
+    fprintf(fp, "ch_recoil_size %s\n", GetCVarValueSafe("ch_recoil_size", "5"));
+    fprintf(fp, "ch_recoil_gap %s\n", GetCVarValueSafe("ch_recoil_gap", "3"));
+    fprintf(fp, "ch_recoil_thickness %s\n", GetCVarValueSafe("ch_recoil_thickness", "1"));
+    fprintf(fp, "ch_recoil_dot %s\n", GetCVarValueSafe("ch_recoil_dot", "1"));
+    fprintf(fp, "ch_recoil_dot_size %s\n", GetCVarValueSafe("ch_recoil_dot_size", "3"));
+    fprintf(fp, "ch_recoil_outline %s\n", GetCVarValueSafe("ch_recoil_outline", "1"));
+    fprintf(fp, "ch_recoil_outline_thickness %s\n", GetCVarValueSafe("ch_recoil_outline_thickness", "1"));
+    fprintf(fp, "ch_recoil_t %s\n", GetCVarValueSafe("ch_recoil_t", "0"));
+    fprintf(fp, "ch_recoil_hide_idle %s\n", GetCVarValueSafe("ch_recoil_hide_idle", "0"));
+    fprintf(fp, "ch_recoil_smooth %s\n", GetCVarValueSafe("ch_recoil_smooth", "1"));
+    fprintf(fp, "ch_recoil_smooth_speed %s\n", GetCVarValueSafe("ch_recoil_smooth_speed", "38"));
+    fprintf(fp, "ch_recoil_color \"%s\"\n", GetCVarValueSafe("ch_recoil_color", "255 75 75"));
+    fprintf(fp, "ch_recoil_color_r %s\n", GetCVarValueSafe("ch_recoil_color_r", "255"));
+    fprintf(fp, "ch_recoil_color_g %s\n", GetCVarValueSafe("ch_recoil_color_g", "75"));
+    fprintf(fp, "ch_recoil_color_b %s\n", GetCVarValueSafe("ch_recoil_color_b", "75"));
+    fprintf(fp, "ch_recoil_alpha %s\n", GetCVarValueSafe("ch_recoil_alpha", "240"));
+
+    // GPU Motion Blur
+    fprintf(fp, "ch_mb_enable %s\n", GetCVarValueSafe("ch_mb_enable", "1"));
+    fprintf(fp, "ch_mb_strength %s\n", GetCVarValueSafe("ch_mb_strength", "100"));
+    fprintf(fp, "ch_mb_center_focus %s\n", GetCVarValueSafe("ch_mb_center_focus", "30"));
+    fprintf(fp, "ch_mb_deadzone %s\n", GetCVarValueSafe("ch_mb_deadzone", "6"));
+    fprintf(fp, "ch_mb_samples %s\n", GetCVarValueSafe("ch_mb_samples", "8"));
+    fprintf(fp, "ch_mb_half_res %s\n", GetCVarValueSafe("ch_mb_half_res", "1"));
+    fprintf(fp, "ch_mb_keep_weapon %s\n", GetCVarValueSafe("ch_mb_keep_weapon", "1"));
+    fprintf(fp, "ch_mb_movement %s\n", GetCVarValueSafe("ch_mb_movement", "0"));
+
+    // Valorant HUD & Interface
+    fprintf(fp, "\n// Valorant HUD & Interface\n");
+    fprintf(fp, "vh_enable %s\n", GetCVarValueSafe("vh_enable", "1"));
+    fprintf(fp, "vh_menu_key %s\n", GetCVarValueSafe("vh_menu_key", "0"));
+    fprintf(fp, "vh_hide_default %s\n", GetCVarValueSafe("vh_hide_default", "1"));
+    fprintf(fp, "vh_menu_override %s\n", GetCVarValueSafe("vh_menu_override", "1"));
+    fprintf(fp, "vh_ammo_offset_x %s\n", GetCVarValueSafe("vh_ammo_offset_x", "0"));
+    fprintf(fp, "vh_scale %s\n", GetCVarValueSafe("vh_scale", "1.0"));
+    fprintf(fp, "vh_scoreboard %s\n", GetCVarValueSafe("vh_scoreboard", "1"));
+    fprintf(fp, "vh_dm_topbar %s\n", GetCVarValueSafe("vh_dm_topbar", "1"));
+    fprintf(fp, "vh_dm_timer %s\n", GetCVarValueSafe("vh_dm_timer", "1"));
+    fprintf(fp, "vh_accent_r %s\n", GetCVarValueSafe("vh_accent_r", "0"));
+    fprintf(fp, "vh_accent_g %s\n", GetCVarValueSafe("vh_accent_g", "245"));
+    fprintf(fp, "vh_accent_b %s\n", GetCVarValueSafe("vh_accent_b", "212"));
+    fprintf(fp, "vh_killfeed %s\n", GetCVarValueSafe("vh_killfeed", "1"));
+    fprintf(fp, "vh_killfeed_avatars %s\n", GetCVarValueSafe("vh_killfeed_avatars", "1"));
+    fprintf(fp, "vh_killfeed_streaks %s\n", GetCVarValueSafe("vh_killfeed_streaks", "1"));
+    fprintf(fp, "vh_killfeed_me_name %s\n", GetCVarValueSafe("vh_killfeed_me_name", "1"));
+    fprintf(fp, "vh_killfeed_time %s\n", GetCVarValueSafe("vh_killfeed_time", "5.0"));
+    fprintf(fp, "vh_killfeed_alpha %s\n", GetCVarValueSafe("vh_killfeed_alpha", "210"));
+    fprintf(fp, "vh_killfeed_max %s\n", GetCVarValueSafe("vh_killfeed_max", "5"));
+    fprintf(fp, "vh_combatreport %s\n", GetCVarValueSafe("vh_combatreport", "1"));
+    fprintf(fp, "vh_combatreport_show_enemy_hp %s\n", GetCVarValueSafe("vh_combatreport_show_enemy_hp", "1"));
+    fprintf(fp, "vh_combatreport_time %s\n", GetCVarValueSafe("vh_combatreport_time", "6.0"));
+    fprintf(fp, "vh_combatreport_pos_y %s\n", GetCVarValueSafe("vh_combatreport_pos_y", "0"));
+
+    fclose(fp);
+}
+
+static void SyncMapMenuIni(void)
+{
+    char szPath[MAX_PATH];
+    GetMasterMenuConfigPath(szPath, sizeof(szPath), "map_menu.ini");
+
+    char bindKey[64] = "p";
+    FILE *fpRead = fopen(szPath, "r");
+    if (fpRead)
+    {
+        char line[128];
+        while (fgets(line, sizeof(line), fpRead))
+        {
+            char k[64], v[64];
+            if (sscanf(line, "%63[^=]=%63s", k, v) == 2)
+            {
+                if (!strcmp(k, "bind_key") && v[0])
+                {
+                    strncpy(bindKey, (strcmp(v, "none") == 0) ? "" : v, sizeof(bindKey) - 1);
+                    bindKey[sizeof(bindKey) - 1] = '\0';
+                    break;
+                }
+            }
+        }
+        fclose(fpRead);
+    }
+
+    if (gEngfuncs.Key_LookupBinding)
+    {
+        const char *b = gEngfuncs.Key_LookupBinding("mapmenu");
+        if (!b || !b[0]) b = gEngfuncs.Key_LookupBinding("mapsmenu");
+        if (!b || !b[0]) b = gEngfuncs.Key_LookupBinding("map_menu");
+        if (b && b[0])
+        {
+            strncpy(bindKey, b, sizeof(bindKey) - 1);
+            bindKey[sizeof(bindKey) - 1] = '\0';
+        }
+    }
+
+    FILE *fp = fopen(szPath, "w");
+    if (!fp)
+        return;
+
+    fprintf(fp, "bind_key=%s\n", bindKey);
+    fprintf(fp, "primary=%s\n", GetCVarValueSafe("csdm_primary_idx", "0"));
+    fprintf(fp, "secondary=%s\n", GetCVarValueSafe("csdm_secondary_idx", "0"));
+    fprintf(fp, "gungame=%s\n", GetCVarValueSafe("csdm_gungame", "0"));
+    for (int s = 0; s < s_NumEquippedSkins; s++)
+    {
+        fprintf(fp, "skin_%s=%s\n", s_EquippedSkins[s].weaponId, s_EquippedSkins[s].skinId);
+    }
+    fprintf(fp, "skin_autodeploy=%d\n", g_MasterSettings.auto_deploy_skins ? 1 : 0);
+    fprintf(fp, "skin_autokill=%d\n", g_MasterSettings.auto_kill_skins ? 1 : 0);
+    fclose(fp);
+}
+
+void MasterMenu_SaveConfig(void)
+{
+    char szConfigPath[MAX_PATH];
+    GetMasterMenuConfigPath(szConfigPath, sizeof(szConfigPath), "master_menu.ini");
+    FILE *fp = fopen(szConfigPath, "w");
+    if (!fp)
+        return;
+
+    // Sync g_MasterSettings from CVars if present
+    cvar_t *cvBlock = gEngfuncs.pfnGetCvarPointer ? gEngfuncs.pfnGetCvarPointer("mm_block_vac") : NULL;
+    if (cvBlock) g_MasterSettings.block_vac = (cvBlock->value != 0.0f);
+    cvar_t *cvSound = gEngfuncs.pfnGetCvarPointer ? gEngfuncs.pfnGetCvarPointer("mm_vac_sound") : NULL;
+    if (cvSound) g_MasterSettings.vac_block_sound = (cvSound->value != 0.0f);
+    cvar_t *cvEmerg = gEngfuncs.pfnGetCvarPointer ? gEngfuncs.pfnGetCvarPointer("mm_vac_emergency") : NULL;
+    if (cvEmerg) g_MasterSettings.vac_emergency_disconnect = (cvEmerg->value != 0.0f);
+
+    // 1. [MasterMenu]
+    fprintf(fp, "[MasterMenu]\n");
+    fprintf(fp, "menu_key=%d\n", g_MasterSettings.menu_key);
+    fprintf(fp, "menu_key_mods=%d\n", g_MasterSettings.menu_key_mods);
+    fprintf(fp, "dark_theme=%d\n", g_MasterSettings.dark_theme ? 1 : 0);
+    fprintf(fp, "active_tab=%d\n", g_MasterSettings.active_tab);
+    fprintf(fp, "language=%d\n\n", g_MasterSettings.language);
+
+    // 2. [Skins]
+    fprintf(fp, "[Skins]\n");
+    fprintf(fp, "auto_deploy=%d\n", g_MasterSettings.auto_deploy_skins ? 1 : 0);
+    fprintf(fp, "auto_kill=%d\n", g_MasterSettings.auto_kill_skins ? 1 : 0);
+    fprintf(fp, "selected_category=%d\n", g_MasterSettings.selected_skin_cat);
+    fprintf(fp, "selected_index=%d\n", g_MasterSettings.selected_skin_idx);
+    fprintf(fp, "inspect_key=%s\n", g_MasterSettings.inspect_key[0] ? g_MasterSettings.inspect_key : "f");
+    for (int s = 0; s < s_NumEquippedSkins; s++)
+    {
+        fprintf(fp, "skin_%s=%s\n", s_EquippedSkins[s].weaponId, s_EquippedSkins[s].skinId);
+    }
+    fprintf(fp, "\n");
+
+    // 3. [Preview] (3D Mannequin)
+    fprintf(fp, "[Preview]\n");
+    fprintf(fp, "preview_team=%d\n", g_iPreviewTeam);
+    fprintf(fp, "preview_model=%d\n", g_iPreviewModelChoice);
+    fprintf(fp, "preview_anim=%d\n", g_iPreviewAnimMode);
+    fprintf(fp, "preview_bg=%d\n", g_iPreviewBgType);
+    fprintf(fp, "preview_dist=%.1f\n", g_flPreviewCamDist);
+    fprintf(fp, "preview_yaw=%.1f\n", g_flPreviewYaw);
+    fprintf(fp, "preview_custom_path=%s\n\n", g_szCustomModelPath);
+
+    // 4. [Abilities] (Server Ability Binds)
+    fprintf(fp, "[Abilities]\n");
+    for (int a = 0; a < NUM_SERVER_ABILITIES; a++)
+    {
+        fprintf(fp, "bind_%s=%s\n", g_ServerAbilities[a].id, g_ServerAbilities[a].boundKey);
+    }
+    fprintf(fp, "\n");
+
+    // 5. CVars organized by sections
+    const char* curSection = "";
+    for (int i = 0; i < s_NumCVarConfigs; i++)
+    {
+        if (strcmp(curSection, s_CVarConfigTable[i].section) != 0)
+        {
+            curSection = s_CVarConfigTable[i].section;
+            fprintf(fp, "[%s]\n", curSection);
+        }
+
+        const char* val = GetCVarValueSafe(s_CVarConfigTable[i].cvarName, s_CVarConfigTable[i].defValue);
+        fprintf(fp, "%s=%s\n", s_CVarConfigTable[i].key, val);
+
+        if (i == s_NumCVarConfigs - 1 || strcmp(curSection, s_CVarConfigTable[i + 1].section) != 0)
+        {
+            fprintf(fp, "\n");
+        }
+    }
+    fclose(fp);
+
+    // Also sync all legacy configs so other plugins never revert settings upon map change / restart
+    SyncWorldModIni();
+    SyncSpecXRayCfg();
+    SyncCrosshairCfg();
+    SyncMapMenuIni();
+
+    // Trigger engine writeconfig so config.cfg also stays in sync
+    if (gEngfuncs.pfnClientCmd)
+    {
+        gEngfuncs.pfnClientCmd("host_writeconfig\n");
+    }
+}
+
+void MasterMenu_LoadConfig(void)
+{
+    char szConfigPath[MAX_PATH];
+    GetMasterMenuConfigPath(szConfigPath, sizeof(szConfigPath), "master_menu.ini");
+    FILE *fp = fopen(szConfigPath, "r");
+    if (!fp)
+        return;
+
+    char currentSection[64] = "";
+    char line[512];
+
+    while (fgets(line, sizeof(line), fp))
+    {
+        // Trim leading whitespace
+        char *p = line;
+        while (*p && isspace((unsigned char)*p)) p++;
+
+        // Comments or empty line
+        if (*p == ';' || *p == '#' || *p == '\0' || *p == '\r' || *p == '\n')
+            continue;
+
+        // Section header [SectionName]
+        if (*p == '[')
+        {
+            char *end = strchr(p, ']');
+            if (end)
+            {
+                *end = '\0';
+                strncpy(currentSection, p + 1, sizeof(currentSection) - 1);
+                currentSection[sizeof(currentSection) - 1] = '\0';
+            }
+            continue;
+        }
+
+        // Key = Value
+        char key[128], val[256];
+        val[0] = '\0';
+        int numParsed = sscanf(p, "%127[^=]=%255[^\r\n]", key, val);
+        if (numParsed >= 1)
+        {
+            if (numParsed == 1) val[0] = '\0';
+            // Trim trailing spaces in key
+            char *endKey = key + strlen(key) - 1;
+            while (endKey > key && isspace((unsigned char)*endKey)) { *endKey = '\0'; endKey--; }
+
+            // Trim leading spaces in val
+            char *startVal = val;
+            while (*startVal && isspace((unsigned char)*startVal)) startVal++;
+
+            if (!strcmp(currentSection, "MasterMenu"))
+            {
+                if (!strcmp(key, "menu_key"))
+                    g_MasterSettings.menu_key = atoi(startVal);
+                else if (!strcmp(key, "menu_key_mods"))
+                    g_MasterSettings.menu_key_mods = atoi(startVal);
+                else if (!strcmp(key, "dark_theme"))
+                {
+                    g_MasterSettings.dark_theme = (atoi(startVal) != 0);
+                    MasterTheme_SetDark(g_MasterSettings.dark_theme);
+                }
+                else if (!strcmp(key, "active_tab"))
+                    g_MasterSettings.active_tab = atoi(startVal);
+                else if (!strcmp(key, "language"))
+                    g_MasterSettings.language = atoi(startVal);
+            }
+            else if (!strcmp(currentSection, "Skins"))
+            {
+                if (!strcmp(key, "auto_deploy"))
+                    g_MasterSettings.auto_deploy_skins = (atoi(startVal) != 0);
+                else if (!strcmp(key, "auto_kill"))
+                    g_MasterSettings.auto_kill_skins = (atoi(startVal) != 0);
+                else if (!strcmp(key, "selected_category"))
+                    g_MasterSettings.selected_skin_cat = atoi(startVal);
+                else if (!strcmp(key, "selected_index"))
+                    g_MasterSettings.selected_skin_idx = atoi(startVal);
+                else if (!strcmp(key, "inspect_key"))
+                {
+                    strncpy(g_MasterSettings.inspect_key, startVal, sizeof(g_MasterSettings.inspect_key) - 1);
+                    g_MasterSettings.inspect_key[sizeof(g_MasterSettings.inspect_key) - 1] = '\0';
+                }
+                else if (!strncmp(key, "skin_", 5))
+                {
+                    const char *wpn = key + 5;
+                    MasterMenu_SetEquippedSkin(wpn, startVal);
+                }
+            }
+            else if (!strcmp(currentSection, "Preview"))
+            {
+                if (!strcmp(key, "preview_team"))
+                    g_iPreviewTeam = atoi(startVal);
+                else if (!strcmp(key, "preview_model"))
+                    g_iPreviewModelChoice = atoi(startVal);
+                else if (!strcmp(key, "preview_anim"))
+                    g_iPreviewAnimMode = atoi(startVal);
+                else if (!strcmp(key, "preview_bg"))
+                    g_iPreviewBgType = atoi(startVal);
+                else if (!strcmp(key, "preview_dist"))
+                    g_flPreviewCamDist = (float)atof(startVal);
+                else if (!strcmp(key, "preview_yaw"))
+                    g_flPreviewYaw = (float)atof(startVal);
+                else if (!strcmp(key, "preview_custom_path"))
+                {
+                    strncpy(g_szCustomModelPath, startVal, sizeof(g_szCustomModelPath) - 1);
+                    g_szCustomModelPath[sizeof(g_szCustomModelPath) - 1] = '\0';
+                }
+            }
+            else if (!strcmp(currentSection, "Security"))
+            {
+                if (!strcmp(key, "block_vac"))
+                {
+                    g_MasterSettings.block_vac = (atoi(startVal) != 0);
+                    if (gEngfuncs.Cvar_SetValue)
+                        gEngfuncs.Cvar_SetValue("mm_block_vac", g_MasterSettings.block_vac ? 1.0f : 0.0f);
+                }
+                else if (!strcmp(key, "vac_sound"))
+                {
+                    g_MasterSettings.vac_block_sound = (atoi(startVal) != 0);
+                    if (gEngfuncs.Cvar_SetValue)
+                        gEngfuncs.Cvar_SetValue("mm_vac_sound", g_MasterSettings.vac_block_sound ? 1.0f : 0.0f);
+                }
+                else if (!strcmp(key, "vac_emergency"))
+                {
+                    g_MasterSettings.vac_emergency_disconnect = (atoi(startVal) != 0);
+                    if (gEngfuncs.Cvar_SetValue)
+                        gEngfuncs.Cvar_SetValue("mm_vac_emergency", g_MasterSettings.vac_emergency_disconnect ? 1.0f : 0.0f);
+                }
+            }
+            else if (!strcmp(currentSection, "Abilities"))
+            {
+                for (int a = 0; a < NUM_SERVER_ABILITIES; a++)
+                {
+                    char bindKeyName[64];
+                    snprintf(bindKeyName, sizeof(bindKeyName), "bind_%s", g_ServerAbilities[a].id);
+                    if (!strcmp(key, bindKeyName))
+                    {
+                        strncpy(g_ServerAbilities[a].boundKey, startVal, sizeof(g_ServerAbilities[a].boundKey) - 1);
+                        g_ServerAbilities[a].boundKey[sizeof(g_ServerAbilities[a].boundKey) - 1] = '\0';
+                        break;
+                    }
+                }
+            }
+            else
+            {
+                // Match against CVar table
+                for (int c = 0; c < s_NumCVarConfigs; c++)
+                {
+                    if (!strcmp(currentSection, s_CVarConfigTable[c].section) && !strcmp(key, s_CVarConfigTable[c].key))
+                    {
+                        cvar_t* cv = gEngfuncs.pfnGetCvarPointer ? gEngfuncs.pfnGetCvarPointer(s_CVarConfigTable[c].cvarName) : NULL;
+                        char* endPtr = NULL;
+                        float f = (float)strtod(startVal, &endPtr);
+                        if (endPtr && endPtr != startVal && *endPtr == '\0')
+                        {
+                            if (cv) cv->value = f;
+                            if (gEngfuncs.Cvar_SetValue)
+                                gEngfuncs.Cvar_SetValue(s_CVarConfigTable[c].cvarName, f);
+                        }
+                        if (gEngfuncs.Cvar_Set)
+                        {
+                            gEngfuncs.Cvar_Set(s_CVarConfigTable[c].cvarName, startVal);
+                        }
+                        char cmd[256];
+                        snprintf(cmd, sizeof(cmd), "%s \"%s\"\n", s_CVarConfigTable[c].cvarName, startVal);
+                        if (gEngfuncs.pfnClientCmd)
+                            gEngfuncs.pfnClientCmd(cmd);
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    fclose(fp);
+
+    // Apply equipped skins if auto_deploy is enabled
+    MasterMenu_ApplyEquippedSkins();
+    MasterMenu_ApplyAbilities();
+    MasterMenu_ApplyInspectKey();
+    MasterMenu_ApplyCustomFOV();
+    MasterMenu_ApplyBhop();
+}
+
+void MasterMenu_Init(void)
+{
+    MasterMenu_RegisterCommands();
+    MasterMenu_InitAbilities();
+    MasterMenu_LoadConfig();
+    MasterMenu_InitVACShield();
+
+    if (g_pMetaHookAPI && g_pMetaHookAPI->HookUserMsg)
+    {
+        s_pfnOrigCurWeapon = g_pMetaHookAPI->HookUserMsg("CurWeapon", __MsgFunc_CurWeapon);
+    }
+
+    MasterMenuGUI_Init();
+}
+
+void MasterMenu_Shutdown(void)
+{
+    MasterMenu_SaveConfig();
+    MasterMenu_ShutdownVACShield();
+    MasterMenuGUI_Shutdown();
+}
+
+void MasterMenu_Toggle(void)
+{
+    DWORD dwNow = GetTickCount();
+    if (dwNow - s_dwLastToggleTime < MASTER_MENU_DEBOUNCE_MS)
+        return;
+    s_dwLastToggleTime = dwNow;
+
+    if (s_bMenuOpen)
+        MasterMenu_Close();
+    else
+        MasterMenu_Open();
+}
+
+void MasterMenu_Open(void)
+{
+    if (s_bMenuOpen)
+        return;
+
+    // Release any active game movement / attack buttons and dismiss console / pause menu
+    if (gEngfuncs.pfnClientCmd)
+    {
+        gEngfuncs.pfnClientCmd("-attack; -attack2; -forward; -back; -moveright; -moveleft; -speed; -duck; -jump; -use; -reload; hideconsole; cancelselect; -commandmenu\n");
+    }
+
+    s_bMenuOpen = true;
+    s_dwLastToggleTime = GetTickCount();
+
+    // Release engine mouse capture
+    if (gEngfuncs.pfnSetMouseEnable)
+    {
+        gEngfuncs.pfnSetMouseEnable(1);
+    }
+    ClipCursor(NULL);
+
+    MasterMenuGUI_OnOpen();
+
+    if (gEngfuncs.Con_Printf)
+    {
+        gEngfuncs.Con_Printf("[MasterMenu] CS2 Luxury Master Menu opened (press 'L' or type 'master_menu' to close).\n");
+    }
+}
+
+void MasterMenu_Close(void)
+{
+    if (!s_bMenuOpen)
+        return;
+
+    s_bMenuOpen = false;
+    s_dwLastToggleTime = GetTickCount();
+
+    // Re-enable engine mouse control
+    if (gEngfuncs.pfnSetMouseEnable)
+    {
+        gEngfuncs.pfnSetMouseEnable(0);
+    }
+
+    MasterMenuGUI_OnClose();
+    MasterMenu_SaveConfig();
+
+    // Unlatch movement commands to ensure no stuck inputs
+    if (gEngfuncs.pfnClientCmd)
+    {
+        gEngfuncs.pfnClientCmd("-attack; -attack2; -forward; -back; -moveright; -moveleft; -speed; -duck; -jump; -use; -reload;\n");
+    }
+
+    if (gEngfuncs.Con_Printf)
+    {
+        gEngfuncs.Con_Printf("[MasterMenu] Menu closed. All settings saved to master_menu.ini.\n");
+    }
+}
+
+bool MasterMenu_IsOpen(void)
+{
+    return s_bMenuOpen;
+}
+
+int MasterMenu_KeyEvent(int down, int keynum, const char *pszCurrentBinding)
+{
+    if (s_bMenuOpen)
+    {
+        ImGuiContext* ctx = ImGui::GetCurrentContext();
+        if (ctx)
+        {
+            ImGuiIO& io = ImGui::GetIO();
+            if (io.WantTextInput)
+            {
+                // In text input mode: ESC cancels input field focus instead of closing menu
+                if (keynum == 27) // K_ESCAPE
+                {
+                    if (down)
+                    {
+                        ImGui::ClearActiveID();
+                    }
+                    return 1;
+                }
+                // Intercept key from game engine while typing so bindings don't fire
+                return 1;
+            }
+        }
+    }
+
+    bool match = false;
+    int boundKey = g_MasterSettings.menu_key;
+
+    if (boundKey == 'l' || boundKey == 'L' || boundKey == 0x4C)
+    {
+        if (keynum == 'l' || keynum == 'L' || keynum == 0x4C)
+            match = true;
+    }
+    else if (keynum == boundKey)
+    {
+        match = true;
+    }
+    else if (boundKey >= 'A' && boundKey <= 'Z' && keynum == (boundKey + 32))
+    {
+        match = true;
+    }
+    else if (boundKey >= 'a' && boundKey <= 'z' && keynum == (boundKey - 32))
+    {
+        match = true;
+    }
+
+    if (match)
+    {
+        if (down)
+            MasterMenu_Toggle();
+        return 1;
+    }
+
+    if (s_bMenuOpen)
+    {
+        // 27 = K_ESCAPE -> Close menu
+        if (keynum == 27)
+        {
+            if (down)
+                MasterMenu_Close();
+            return 1;
+        }
+        return 1; // Intercept other game hotkeys while menu is open
+    }
+
+    if (!s_bMenuOpen && down)
+    {
+        if (pszCurrentBinding && (!strcmp(pszCurrentBinding, "lookat") || !strcmp(pszCurrentBinding, "+lookat")))
+        {
+            MasterMenu_TriggerInspect();
+            return 1;
+        }
+
+        if (g_MasterSettings.inspect_key[0])
+        {
+            char keyBuf[32];
+            const char* keyName = GoldSrcKeyToName(keynum, keyBuf, sizeof(keyBuf));
+            if (keyName && !stricmp(keyName, g_MasterSettings.inspect_key))
+            {
+                MasterMenu_TriggerInspect();
+                return 1;
+            }
+        }
+    }
+
+    return 0;
+}

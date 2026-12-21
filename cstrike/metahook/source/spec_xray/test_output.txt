@@ -1,0 +1,36 @@
+Starting test_renderer...
+client_orig.dll loaded at 67e40000
+pfnDrawPlayer = 67e8a420
+Found pattern at +329 (0x149): p1 = 67f5c740, next 5: 57 53 ff 50 64
+pRenderer found: 67f5c740
+vtable = 67f0f164
+  slot 0 (+0x0): 67e8adc0
+  slot 1 (+0x4): 67ea61d0
+  slot 2 (+0x8): 67ea6b50
+  slot 3 (+0xc): 67e8b450
+  slot 4 (+0x10): 67ea7cd0
+  slot 5 (+0x14): 67ea86f0
+  slot 6 (+0x18): 67e8bf00
+  slot 7 (+0x1c): 67ea6250
+  slot 8 (+0x20): 67ea8620
+  slot 9 (+0x24): 67ea7d70
+  slot 10 (+0x28): 67ea7b20
+  slot 11 (+0x2c): 67ea7750
+  slot 12 (+0x30): 67e8bba0
+  slot 13 (+0x34): 67ea9270
+  slot 14 (+0x38): 67ea62f0
+  slot 15 (+0x3c): 67ea6720
+  slot 16 (+0x40): 67ea6560
+  slot 17 (+0x44): 67ea6910
+  slot 18 (+0x48): 67ea8580
+  slot 19 (+0x4c): 67ea8390
+  slot 20 (+0x50): 67ea84b0
+  slot 21 (+0x54): 67ea83b0
+  slot 22 (+0x58): 67e8bd70
+  slot 23 (+0x5c): 67e8b7c0
+  slot 24 (+0x60): 67e8bdf0
+  slot 25 (+0x64): 67e8cc00
+  slot 26 (+0x68): 67e8aed0
+  slot 27 (+0x6c): 67e8ae50
+  slot 28 (+0x70): 00000000
+  slot 29 (+0x74): 003a0063
