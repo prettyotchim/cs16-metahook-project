@@ -162,39 +162,32 @@ static void CaptureEngineFramebuffers(void)
         g_ePrevReadBuffer = GL_BACK;
     }
 
+    // Zero glGetError() calls in the per-frame hot path (eliminates Intel Arc / OpenGL driver command-queue sync stalls).
     GLint drawFbo = 0;
     GLint readFbo = 0;
-    GLint drawBuf = GL_BACK;
-    GLint readBuf = GL_BACK;
-
-    while (glGetError() != GL_NO_ERROR) {}
     glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &drawFbo);
-    if (glGetError() != GL_NO_ERROR || drawFbo < 0)
-        drawFbo = 0;
-
+    if (drawFbo < 0) drawFbo = 0;
     glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &readFbo);
-    if (glGetError() != GL_NO_ERROR || readFbo < 0)
-        readFbo = drawFbo;
+    if (readFbo < 0) readFbo = drawFbo;
 
     if (!IsInternalFBO((GLuint)drawFbo))
     {
-        glGetIntegerv(GL_DRAW_BUFFER, &drawBuf);
-        if (glGetError() != GL_NO_ERROR)
-            drawBuf = (drawFbo == 0) ? GL_BACK : GL_COLOR_ATTACHMENT0;
+        GLint drawBuf = GL_BACK;
+        if (drawFbo != 0)
+            glGetIntegerv(GL_DRAW_BUFFER, &drawBuf);
         g_uiPrevDrawFBO = (GLuint)drawFbo;
         g_ePrevDrawBuffer = GetValidDrawBufferForFBO(g_uiPrevDrawFBO, (GLenum)drawBuf);
     }
 
     if (!IsInternalFBO((GLuint)readFbo))
     {
-        glGetIntegerv(GL_READ_BUFFER, &readBuf);
-        if (glGetError() != GL_NO_ERROR)
-            readBuf = (readFbo == 0) ? GL_BACK : GL_COLOR_ATTACHMENT0;
+        GLint readBuf = GL_BACK;
+        if (readFbo != 0)
+            glGetIntegerv(GL_READ_BUFFER, &readBuf);
         g_uiPrevReadFBO = (GLuint)readFbo;
         g_ePrevReadBuffer = GetValidReadBufferForFBO(g_uiPrevReadFBO, (GLenum)readBuf);
     }
 
-    while (glGetError() != GL_NO_ERROR) {}
     g_bHasPrevFBOState = true;
 }
 
@@ -3629,9 +3622,36 @@ struct CVarSyncCache
 
 static CVarSyncCache s_SyncCache = { false };
 
+// Fast cached cvar_t* lookup table to avoid ~110 linear linked-list pfnGetCvarPointer scans every frame
+struct CachedCVarSlot
+{
+    const char* namePtr;
+    cvar_t*     cvar;
+};
+static CachedCVarSlot s_CVarCache[128] = { 0 };
+static int s_CVarCacheCount = 0;
+static unsigned int s_uLastCVarSyncFrame = 0xFFFFFFFFu;
+
+static inline cvar_t* GetCachedCVarPtr(const char* name)
+{
+    for (int i = 0; i < s_CVarCacheCount; i++)
+    {
+        if (s_CVarCache[i].namePtr == name)
+            return s_CVarCache[i].cvar;
+    }
+    cvar_t* cv = gEngfuncs.pfnGetCvarPointer ? gEngfuncs.pfnGetCvarPointer((char*)name) : NULL;
+    if (cv && s_CVarCacheCount < 128)
+    {
+        s_CVarCache[s_CVarCacheCount].namePtr = name;
+        s_CVarCache[s_CVarCacheCount].cvar = cv;
+        s_CVarCacheCount++;
+    }
+    return cv;
+}
+
 static inline void SyncCVarBool(const char* name, bool* pSetting, bool* pCache)
 {
-    cvar_t* cv = gEngfuncs.pfnGetCvarPointer((char*)name);
+    cvar_t* cv = GetCachedCVarPtr(name);
     if (!cv) return;
 
     bool cvVal = (cv->value > 0.5f);
@@ -3650,7 +3670,7 @@ static inline void SyncCVarBool(const char* name, bool* pSetting, bool* pCache)
 
 static inline void SyncCVarFloat(const char* name, float* pSetting, float* pCache)
 {
-    cvar_t* cv = gEngfuncs.pfnGetCvarPointer((char*)name);
+    cvar_t* cv = GetCachedCVarPtr(name);
     if (!cv) return;
 
     float cvVal = cv->value;
@@ -3669,7 +3689,7 @@ static inline void SyncCVarFloat(const char* name, float* pSetting, float* pCach
 
 static inline void SyncCVarInt(const char* name, int* pSetting, int* pCache)
 {
-    cvar_t* cv = gEngfuncs.pfnGetCvarPointer((char*)name);
+    cvar_t* cv = GetCachedCVarPtr(name);
     if (!cv) return;
 
     int cvVal = (int)cv->value;
@@ -3826,6 +3846,10 @@ static void WorldShader_SyncSettingsFromCVars(void)
 {
     if (!gEngfuncs.pfnGetCvarPointer)
         return;
+
+    if (s_SyncCache.inited && s_uLastCVarSyncFrame == g_uRenderFrameIndex)
+        return;
+    s_uLastCVarSyncFrame = g_uRenderFrameIndex;
 
     if (!s_SyncCache.inited)
     {
@@ -4000,7 +4024,7 @@ static void WorldShader_SyncSettingsFromCVars(void)
     SyncCVarBool("wm_sky_exclude_grading", &g_Settings.sky_exclude_grading, &s_SyncCache.sky_exclude_grading);
     SyncCVarBool("wm_custom_sky_enable", &g_Settings.custom_sky_enable, &s_SyncCache.custom_sky_enable);
     {
-        cvar_t* cv = gEngfuncs.pfnGetCvarPointer("wm_custom_sky_path");
+        cvar_t* cv = GetCachedCVarPtr("wm_custom_sky_path");
         if (cv && cv->string)
         {
             if (strcmp(cv->string, s_SyncCache.custom_sky_path) != 0)
@@ -4126,7 +4150,7 @@ static void WorldShader_SyncSettingsFromCVars(void)
 
     if (gEngfuncs.pfnGetCvarPointer)
     {
-        cvar_t* cv = gEngfuncs.pfnGetCvarPointer("wm_part_custom_path");
+        cvar_t* cv = GetCachedCVarPtr("wm_part_custom_path");
         if (cv && cv->string)
         {
             const char* effectivePath = (strcmp(cv->string, "0") == 0) ? "" : cv->string;

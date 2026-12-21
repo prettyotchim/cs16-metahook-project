@@ -3,6 +3,7 @@
 #include <cvardef.h>
 #include <usercmd.h>
 #include <windows.h>
+#include <mmsystem.h>
 #include <GL/gl.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -30,10 +31,14 @@ static cvar_t *ft_show_text = NULL;
 static cvar_t *ft_mode = NULL;           // 0 = FPS graph (Top=Max FPS, Bottom=0, straight line unless drop), 1 = Frametime ms
 static cvar_t *ft_color_mode = NULL;     // 0 = Adaptive (Green -> Yellow -> Red on drops), 1 = CS2 Neon Cyan
 static cvar_t *ft_show_target_lines = NULL; // 1 = Draw reference lines for 100, 60, 30 FPS
+static cvar_t *ft_smooth = NULL;         // 0 = Raw 1-frame, 1 = Light (4 frames), 2 = Smooth (8 frames, default), 3 = Calm (16 frames)
+static cvar_t *g_pCvarFpsMax = NULL;     // Cached pointer to engine fps_max
+static bool    g_bTimerPeriodSet = false;
 
 // Ring buffer of sampled frame FPS values
 #define FT_HISTORY_CAPACITY 512
 static float g_HistoryFPS[FT_HISTORY_CAPACITY] = { 0 };
+static float g_HistoryRawFPS[FT_HISTORY_CAPACITY] = { 0 };
 static float g_HistoryMS[FT_HISTORY_CAPACITY] = { 0 };
 static int g_HistoryCount = 0;
 static int g_HistoryHead = 0;
@@ -166,6 +171,13 @@ static void Cmd_Frametime_Menu(void)
 
 void Frametime_Init(void)
 {
+	// Request 1 ms Windows system timer resolution so hw.dll's Sleep(1) frame limiter
+	// doesn't overshoot by 5-15.6 ms on Windows 11 (eliminates artificial frame-pacing sawtooth).
+	if (!g_bTimerPeriodSet && timeBeginPeriod(1) == TIMERR_NOERROR)
+	{
+		g_bTimerPeriodSet = true;
+	}
+
 	QueryPerformanceFrequency(&g_TimerFrequency);
 	QueryPerformanceCounter(&g_LastCounter);
 	g_bTimerInit = true;
@@ -183,11 +195,13 @@ void Frametime_Init(void)
 	ft_mode             = RegisterCVar("ft_mode", "0", FCVAR_ARCHIVE);       // 0 = FPS график (Верх=Max FPS, Низ=0), 1 = миллисекунды
 	ft_color_mode       = RegisterCVar("ft_color_mode", "0", FCVAR_ARCHIVE); // 0 = адаптивный цвет
 	ft_show_target_lines= RegisterCVar("ft_show_target_lines", "1", FCVAR_ARCHIVE);
+	ft_smooth           = RegisterCVar("ft_smooth", "2", FCVAR_ARCHIVE);     // 0=Raw, 1=4f, 2=8f (по умолчанию), 3=16f
+	g_pCvarFpsMax       = gEngfuncs.pfnGetCvarPointer ? gEngfuncs.pfnGetCvarPointer("fps_max") : NULL;
 
 	gEngfuncs.pfnAddCommand("ft_toggle", Cmd_Frametime_Toggle);
 	gEngfuncs.pfnAddCommand("ft_menu", Cmd_Frametime_Menu);
 
-	gEngfuncs.Con_Printf("[Frametime] Plugin loaded! Clean FPS/Frametime graph in bottom-right. F6 to configure.\n");
+	gEngfuncs.Con_Printf("[Frametime] Plugin v1.1 loaded (1ms timer + smoothed FPS graph). F6 to configure.\n");
 }
 
 void Frametime_VidInit(void)
@@ -241,6 +255,12 @@ void Frametime_Reset(void)
 
 void Frametime_Shutdown(void)
 {
+	if (g_bTimerPeriodSet)
+	{
+		timeEndPeriod(1);
+		g_bTimerPeriodSet = false;
+	}
+
 	if (g_bImGuiInitialized)
 	{
 		if (g_hGameWnd && g_pfnOrigWndProc)
@@ -338,9 +358,11 @@ static float GetEffectiveMaxFPS(void)
 	if (ft_max_fps && ft_max_fps->value > 10.0f)
 		return ft_max_fps->value;
 
-	cvar_t* pEngineFpsMax = gEngfuncs.pfnGetCvarPointer("fps_max");
-	if (pEngineFpsMax && pEngineFpsMax->value > 10.0f)
-		return pEngineFpsMax->value;
+	if (!g_pCvarFpsMax && gEngfuncs.pfnGetCvarPointer)
+		g_pCvarFpsMax = gEngfuncs.pfnGetCvarPointer("fps_max");
+
+	if (g_pCvarFpsMax && g_pCvarFpsMax->value > 10.0f)
+		return g_pCvarFpsMax->value;
 
 	return 120.0f; // Default standard
 }
@@ -537,7 +559,8 @@ static void DrawFrametimeGraphHUD(ImDrawList* drawList, float screenW, float scr
 			}
 
 			// Точка на текущем (последнем) значении кадра
-			ImU32 dotCol = (colorMode == 1) ? IM_COL32(255, 255, 255, 255) : GetFPSColor(g_InstantFPS, maxFPS, 1.0f);
+			float displayFPS = (ft_smooth && ft_smooth->value <= 0.0f) ? g_InstantFPS : (g_SmoothFPS > 0.0f ? g_SmoothFPS : g_InstantFPS);
+			ImU32 dotCol = (colorMode == 1) ? IM_COL32(255, 255, 255, 255) : GetFPSColor(displayFPS, maxFPS, 1.0f);
 			drawList->AddCircleFilled(pts[0], 2.5f * scale, dotCol);
 			drawList->AddCircle(pts[0], 4.0f * scale, IM_COL32(255, 255, 255, 120), 0, 1.0f);
 		}
@@ -549,9 +572,13 @@ static void DrawFrametimeGraphHUD(ImDrawList* drawList, float screenW, float scr
 		ImFont* pHeaderFont = g_pFontSmall ? g_pFontSmall : ImGui::GetFont();
 		float textY = y1 + 5.0f * scale;
 
-		// Текущий FPS
+		bool bRaw = (ft_smooth && ft_smooth->value <= 0.0f);
+		float dispFPS = (!bRaw && g_SmoothFPS > 0.0f) ? g_SmoothFPS : g_InstantFPS;
+		float dispMS  = (!bRaw && g_SmoothMS  > 0.0f) ? g_SmoothMS  : g_InstantMS;
+
+		// Текущий FPS (плавный или сырой в зависимости от ft_smooth)
 		char fpsBuf[64];
-		snprintf(fpsBuf, sizeof(fpsBuf), "%.0f FPS", g_InstantFPS);
+		snprintf(fpsBuf, sizeof(fpsBuf), "%.0f FPS", dispFPS);
 
 		// Минимальный зафиксированный в окне (чтобы сразу видеть просадку, например: MIN: 78)
 		char minBuf[64];
@@ -559,10 +586,10 @@ static void DrawFrametimeGraphHUD(ImDrawList* drawList, float screenW, float scr
 
 		// Время кадра (понятно в скобках, например 8.3 ms)
 		char msBuf[64];
-		snprintf(msBuf, sizeof(msBuf), "(%.1f ms)", g_InstantMS);
+		snprintf(msBuf, sizeof(msBuf), "(%.1f ms)", dispMS);
 
 		ImU32 textTitleCol = IM_COL32(220, 230, 245, 220);
-		ImU32 fpsColor = GetFPSColor(g_InstantFPS, maxFPS, 1.0f);
+		ImU32 fpsColor = GetFPSColor(dispFPS, maxFPS, 1.0f);
 
 		// Заголовок и текущий FPS
 		drawList->AddText(pHeaderFont, 12.0f * scale, ImVec2(x1 + 10.0f * scale, textY), textTitleCol, "FPS:");
@@ -647,6 +674,21 @@ static void DrawSettingsWindow(float screenW, float screenH, float scale)
 				gEngfuncs.Cvar_SetValue("ft_color_mode", (float)cMode);
 		}
 
+		if (ft_smooth)
+		{
+			int sMode = (int)ft_smooth->value;
+			if (sMode < 0) sMode = 0;
+			if (sMode > 3) sMode = 3;
+			const char* sModes[] = {
+				"Выкл (каждый кадр, видна пила)",
+				"Лёгкое (4 кадра)",
+				"Плавное (8 кадров, рекомендуется)",
+				"Спокойное (16 кадров)"
+			};
+			if (ImGui::Combo("Сглаживание графика", &sMode, sModes, 4))
+				gEngfuncs.Cvar_SetValue("ft_smooth", (float)sMode);
+		}
+
 		ImGui::Spacing();
 		ImGui::Separator();
 		ImGui::Spacing();
@@ -679,14 +721,39 @@ void Frametime_Redraw(float time, int intermission)
 			g_InstantMS = frameMs;
 			g_InstantFPS = frameFPS;
 
-			// Запись в кольцевой буфер
-			g_HistoryFPS[g_HistoryHead] = frameFPS;
+			// Запись сырых значений в кольцевой буфер
+			g_HistoryRawFPS[g_HistoryHead] = frameFPS;
 			g_HistoryMS[g_HistoryHead] = frameMs;
+
+			// Вычисление сглаженного среднего по времени кадра (среднее время -> 1000/ms — математически честный FPS!)
+			int smoothMode = ft_smooth ? (int)ft_smooth->value : 2;
+			int avgWindow = 1;
+			if (smoothMode == 1)      avgWindow = 4;
+			else if (smoothMode == 2) avgWindow = 8;
+			else if (smoothMode >= 3) avgWindow = 16;
+
+			int curAvail = (g_HistoryCount < FT_HISTORY_CAPACITY) ? (g_HistoryCount + 1) : FT_HISTORY_CAPACITY;
+			if (avgWindow > curAvail) avgWindow = curAvail;
+
+			float sumMs = 0.0f;
+			for (int k = 0; k < avgWindow; k++)
+			{
+				int idx = (g_HistoryHead - k + FT_HISTORY_CAPACITY) % FT_HISTORY_CAPACITY;
+				sumMs += g_HistoryMS[idx];
+			}
+			float avgMs = (avgWindow > 0) ? (sumMs / (float)avgWindow) : frameMs;
+			float plottedFPS = (avgMs > 0.01f) ? (1000.0f / avgMs) : frameFPS;
+
+			// Плавное значение для верхней строки (EMA, чтобы цифры не мельтешили)
+			g_SmoothMS  = (g_SmoothMS  <= 0.0f) ? avgMs      : (g_SmoothMS  * 0.88f + avgMs      * 0.12f);
+			g_SmoothFPS = (g_SmoothMS  > 0.01f) ? (1000.0f / g_SmoothMS) : plottedFPS;
+
+			g_HistoryFPS[g_HistoryHead] = (smoothMode <= 0) ? frameFPS : plottedFPS;
 			g_HistoryHead = (g_HistoryHead + 1) % FT_HISTORY_CAPACITY;
 			if (g_HistoryCount < FT_HISTORY_CAPACITY)
 				g_HistoryCount++;
 
-			// Расчет минимального FPS в видимом окне (последние 128 кадров)
+			// Расчет минимального FPS в видимом окне (последние 128 сэмплов, с учётом режима сглаживания)
 			int checkCount = (g_HistoryCount < 128) ? g_HistoryCount : 128;
 			float minF = 9999.0f;
 			float maxF = 0.0f;

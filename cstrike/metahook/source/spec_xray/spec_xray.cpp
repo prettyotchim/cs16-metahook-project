@@ -190,6 +190,8 @@ struct SpecXRayPerfStats
 	double curStudioMs;
 	double curStudioFullMs;
 	double curStudioBonesMs;
+	double curSlowFullMs;
+	char   curSlowFullModel[32];
 	double curHudMs;
 	double curOcclMs;
 	int    curTraces;
@@ -204,6 +206,8 @@ struct SpecXRayPerfStats
 	double avgStudioMs;
 	double avgStudioFullMs;
 	double avgStudioBonesMs;
+	double dispSlowFullMs;
+	char   dispSlowFullModel[32];
 	double avgHudMs;
 	double avgOcclMs;
 	double avgTraces;
@@ -1219,11 +1223,25 @@ void SpecXRay_EndFrame(void)
 		g_Perf.dispBonesCaptured = g_Perf.curBonesCaptured;
 		g_Perf.dispStartSolid    = g_Perf.curStartSolid;
 		g_Perf.usedFastW2S       = (g_bViewProjValid && g_iViewProjFrame == g_SkeletonFrameCount);
+		if (g_Perf.curSlowFullMs > 0.05)
+		{
+			g_Perf.dispSlowFullMs = g_Perf.curSlowFullMs;
+			strncpy(g_Perf.dispSlowFullModel, g_Perf.curSlowFullModel, sizeof(g_Perf.dispSlowFullModel) - 1);
+			g_Perf.dispSlowFullModel[sizeof(g_Perf.dispSlowFullModel) - 1] = '\0';
+		}
+		else if (g_Perf.curFull == 0)
+		{
+			g_Perf.dispSlowFullMs *= 0.92;
+			if (g_Perf.dispSlowFullMs < 0.05)
+				g_Perf.dispSlowFullModel[0] = '\0';
+		}
 	}
 
 	g_Perf.curStudioMs = 0.0;
 	g_Perf.curStudioFullMs = 0.0;
 	g_Perf.curStudioBonesMs = 0.0;
+	g_Perf.curSlowFullMs = 0.0;
+	g_Perf.curSlowFullModel[0] = '\0';
 	g_Perf.curHudMs = 0.0;
 	g_Perf.curOcclMs = 0.0;
 	g_Perf.curTraces = 0;
@@ -1241,7 +1259,7 @@ bool SpecXRay_IsPerfOverlayActive(void)
 	return (spec_xray_perf && spec_xray_perf->value > 0.0f);
 }
 
-void SpecXRay_PerfAddStudioTime(double ms, int renderMode)
+void SpecXRay_PerfAddStudioTime(double ms, int renderMode, const char *modelName)
 {
 	g_Perf.curStudioMs += ms;
 	if (renderMode == SPEC_RENDER_SKIP_ALL)
@@ -1257,6 +1275,19 @@ void SpecXRay_PerfAddStudioTime(double ms, int renderMode)
 	{
 		g_Perf.curFull++;
 		g_Perf.curStudioFullMs += ms;
+		if (ms > g_Perf.curSlowFullMs)
+		{
+			g_Perf.curSlowFullMs = ms;
+			if (modelName && modelName[0])
+			{
+				const char *base = strrchr(modelName, '/');
+				const char *base2 = strrchr(modelName, '\\');
+				if (base2 && (!base || base2 > base)) base = base2;
+				base = base ? (base + 1) : modelName;
+				strncpy(g_Perf.curSlowFullModel, base, sizeof(g_Perf.curSlowFullModel) - 1);
+				g_Perf.curSlowFullModel[sizeof(g_Perf.curSlowFullModel) - 1] = '\0';
+			}
+		}
 	}
 }
 
@@ -5864,18 +5895,37 @@ void SpecXRay_RenderPerfOverlay(ImDrawList* drawList, int screenW, int screenH, 
 	if (worldRestMs < 0.0) worldRestMs = 0.0;
 	bool cullOn = (spec_xray_cull_hidden && spec_xray_cull_hidden->value > 0.0f);
 
-	char line1[192];
+	static cvar_t *s_pPerfFastPath = NULL;
+	static bool s_bPerfCheckedFP = false;
+	if (!s_bPerfCheckedFP)
+	{
+		s_bPerfCheckedFP = true;
+		if (gEngfuncs.pfnGetCvarPointer)
+			s_pPerfFastPath = gEngfuncs.pfnGetCvarPointer("studio_fastpath");
+	}
+	int fpVal = s_pPerfFastPath ? (int)s_pPerfFastPath->value : -1;
+
+	char line1[224];
 	char line2[224];
-	char line3[192];
-	snprintf(line1, sizeof(line1), "XRay Perf v2.7 | %.0f FPS (%.2f ms) | Cull:%s Hook:%s W2S:%s",
+	char line3[224];
+	snprintf(line1, sizeof(line1), "XRay Perf v2.7.1 | %.0f FPS (%.2f ms) | Cull:%s Hook:%s W2S:%s FP:%d",
 	         fps, g_Perf.avgFrameMs, cullOn ? "ON" : "OFF",
 	         g_Perf.hookReady ? "OK" : "FAIL",
-	         g_Perf.usedFastW2S ? "MAT" : "TriAPI");
+	         g_Perf.usedFastW2S ? "MAT" : "TriAPI", fpVal);
 	snprintf(line2, sizeof(line2), "Studio: %.2f ms (Full:%.2f Bones:%.2f Occl:%.2f/%.0ftr SS:%d) | HUD: %.2f ms | World+Rest: %.2f ms",
 	         g_Perf.avgStudioMs, g_Perf.avgStudioFullMs, g_Perf.avgStudioBonesMs,
 	         g_Perf.avgOcclMs, g_Perf.avgTraces, g_Perf.dispStartSolid, g_Perf.avgHudMs, worldRestMs);
-	snprintf(line3, sizeof(line3), "Models -> Full3D: %d | BonesOnly: %d | Skipped: %d | BonesCap: %d",
-	         g_Perf.dispFull, g_Perf.dispBonesOnly, g_Perf.dispSkipped, g_Perf.dispBonesCaptured);
+	if (g_Perf.dispSlowFullModel[0])
+	{
+		snprintf(line3, sizeof(line3), "Models -> Full3D: %d | BonesOnly: %d | Skipped: %d | BonesCap: %d | PeakFull: %s (%.2fms)",
+		         g_Perf.dispFull, g_Perf.dispBonesOnly, g_Perf.dispSkipped, g_Perf.dispBonesCaptured,
+		         g_Perf.dispSlowFullModel, g_Perf.dispSlowFullMs);
+	}
+	else
+	{
+		snprintf(line3, sizeof(line3), "Models -> Full3D: %d | BonesOnly: %d | Skipped: %d | BonesCap: %d",
+		         g_Perf.dispFull, g_Perf.dispBonesOnly, g_Perf.dispSkipped, g_Perf.dispBonesCaptured);
+	}
 
 	ImVec2 s1 = font->CalcTextSizeA(fontSize, FLT_MAX, 0.0f, line1);
 	ImVec2 s2 = font->CalcTextSizeA(fontSize, FLT_MAX, 0.0f, line2);

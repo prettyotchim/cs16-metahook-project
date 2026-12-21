@@ -64,7 +64,7 @@ void IPluginsV4::ExitGame(int iResult)
 
 const char *IPluginsV4::GetVersion(void)
 {
-	return "2.7.0 [" __DATE__ " " __TIME__ "]";
+	return "2.7.1 [" __DATE__ " " __TIME__ "]";
 }
 
 EXPOSE_SINGLE_INTERFACE(IPluginsV4, IPluginsV4, METAHOOK_PLUGIN_API_VERSION_V4);
@@ -1375,7 +1375,10 @@ static int Hook_StudioDrawPlayer(int flags, struct entity_state_s *pplayer)
 		LARGE_INTEGER qpcEnd;
 		QueryPerformanceCounter(&qpcEnd);
 		double ms = (double)(qpcEnd.QuadPart - qpcStart.QuadPart) * 1000.0 / (double)qpcFreq.QuadPart;
-		SpecXRay_PerfAddStudioTime(ms, renderMode);
+		const char *mdlName = (g_pCurrentStudioHeader && g_pCurrentStudioHeader->name[0])
+			? g_pCurrentStudioHeader->name
+			: ((pCurEnt && pCurEnt->model) ? pCurEnt->model->name : NULL);
+		SpecXRay_PerfAddStudioTime(ms, renderMode, mdlName);
 	}
 
 	return res;

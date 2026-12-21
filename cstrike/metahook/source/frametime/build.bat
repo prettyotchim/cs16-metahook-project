@@ -18,7 +18,10 @@ if exist "%OUT%" (
     powershell -NoProfile -Command "Remove-Item -LiteralPath '%OUT%' -Force" >nul 2>&1
 )
 
-echo Building frametime.dll with Smooth Frametime Graph for MetaHookSv...
+set LOCAL_OUT=frametime_local.dll
+if exist "%LOCAL_OUT%" del /f /q "%LOCAL_OUT%"
+
+echo Building %LOCAL_OUT% with Smooth Frametime Graph + 1ms Windows Timer...
 "%GCC%" -shared -m32 -O2 ^
   -I "%SDK%\include" ^
   -I "%SDK%\include\HLSDK\cl_dll" ^
@@ -40,15 +43,15 @@ echo Building frametime.dll with Smooth Frametime Graph for MetaHookSv...
   "imgui\imgui_impl_win32.cpp" ^
   "imgui\imgui_impl_opengl2.cpp" ^
   "%SDK%\include\HLSDK\common\interface.cpp" ^
-  -lopengl32 -lgdi32 -ldwmapi -static-libgcc -static-libstdc++ ^
-  -o "%OUT%"
+  -lopengl32 -lgdi32 -ldwmapi -lwinmm -static-libgcc -static-libstdc++ ^
+  -o "%LOCAL_OUT%"
 
 if %ERRORLEVEL% NEQ 0 (
     echo [ERROR] Build failed!
     exit /b %ERRORLEVEL%
 )
 
-:: Automatically unblock file in Windows to prevent Smart App Control / 0xc0e90002 / 4551
-powershell -NoProfile -Command "Unblock-File -LiteralPath '%OUT%'"
+:: Copy cleanly into plugins directory and unblock (Smart App Control safe)
+powershell -NoProfile -Command "Remove-Item -LiteralPath '%OUT%' -Force -ErrorAction SilentlyContinue; Copy-Item -LiteralPath '%LOCAL_OUT%' -Destination '%OUT%' -Force; Unblock-File -LiteralPath '%OUT%'"
 
 echo [OK] Built "%OUT%" successfully! No invalid signature, unblocked and ready to run.

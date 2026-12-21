@@ -119,7 +119,7 @@ int  SpecXRay_EvaluatePlayerRenderMode(int playerIndex, struct entity_state_s *p
 bool SpecXRay_ShouldCaptureBonesForPlayer(int playerIndex, struct cl_entity_s *pEnt);
 void SpecXRay_CaptureViewProjMatrix(void);
 bool SpecXRay_IsPerfOverlayActive(void);
-void SpecXRay_PerfAddStudioTime(double ms, int renderMode);
+void SpecXRay_PerfAddStudioTime(double ms, int renderMode, const char *modelName = NULL);
 void SpecXRay_PerfSetHudTime(double ms);
 void SpecXRay_PerfSetHookReady(bool ready);
 

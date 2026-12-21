@@ -117,7 +117,7 @@ void IPluginsV4::ExitGame(int iResult)
 
 const char *IPluginsV4::GetVersion(void)
 {
-    return "2.2.0 [Zero-Copy Scene FBO Architecture - 100 FPS on 3K] [" __DATE__ " " __TIME__ "]";
+    return "2.2.1 [Zero-Copy Scene FBO + Sync-Free Hotpath] [" __DATE__ " " __TIME__ "]";
 }
 
 EXPOSE_SINGLE_INTERFACE(IPluginsV4, IPluginsV4, METAHOOK_PLUGIN_API_VERSION_V4);
