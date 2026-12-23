@@ -45,6 +45,17 @@ echo Building %LOCAL_OUT%...
   "master_menu.cpp" ^
   "master_menu_gui.cpp" ^
   "master_theme.cpp" ^
+  "master_widgets.cpp" ^
+  "gui_common.cpp" ^
+  "tab_crosshair.cpp" ^
+  "tab_visuals.cpp" ^
+  "tab_world.cpp" ^
+  "tab_interface.cpp" ^
+  "tab_match.cpp" ^
+  "tab_abilities.cpp" ^
+  "tab_maps.cpp" ^
+  "tab_skins.cpp" ^
+  "tab_settings.cpp" ^
   "model_renderer.cpp" ^
   "player_preview.cpp" ^
   "imgui\imgui.cpp" ^
