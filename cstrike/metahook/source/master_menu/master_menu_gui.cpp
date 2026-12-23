@@ -822,8 +822,18 @@ static void DrawSubTabs(const char* items[], int count, int& activeIdx, float sc
     ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 6.0f * scale);
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(6.0f * scale, 4.0f * scale));
 
+    float maxRight = ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x;
+
     for (int i = 0; i < count; i++)
     {
+        if (i > 0)
+        {
+            float nextW = ImGui::CalcTextSize(items[i], NULL, true).x + ImGui::GetStyle().FramePadding.x * 2.0f;
+            float nextRight = ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + nextW;
+            if (nextRight <= maxRight)
+                ImGui::SameLine();
+        }
+
         bool isSel = (activeIdx == i);
         if (isSel)
         {
@@ -858,9 +868,6 @@ static void DrawSubTabs(const char* items[], int count, int& activeIdx, float sc
         }
 
         ImGui::PopStyleColor(2);
-
-        if (i < count - 1)
-            ImGui::SameLine();
     }
 
     ImGui::PopStyleVar(2);
@@ -1956,10 +1963,13 @@ static void DrawTab_World(float scale)
         Loc("Материалы & Шейдеры", "Materials & Shaders"),
         Loc("Размытие (Motion Blur)", "Motion Blur"),
         Loc("Туман (World Fog)", "World Fog"),
-        Loc("Скайбокс (Custom Sky)", "Custom Skybox"),
-        Loc("Атмосферные партиклы", "Atmospheric Particles")
+        Loc("Небо & Лучи", "Sky & God Rays"),
+        Loc("Атмосферные партиклы", "Atmospheric Particles"),
+        Loc("Вода & Лужи", "Water & Puddles"),
+        Loc("Тени & Bloom", "Shadows & Bloom"),
+        Loc("Погода (Дождь/Снег)", "Weather (Rain/Snow)")
     };
-    DrawSubTabs(subTabs, 6, s_iSubTabWorld, scale);
+    DrawSubTabs(subTabs, 9, s_iSubTabWorld, scale);
 
     float availW = ImGui::GetContentRegionAvail().x;
     float availH = ImGui::GetContentRegionAvail().y;
@@ -1972,12 +1982,16 @@ static void DrawTab_World(float scale)
 
         ImGui::SameLine(0.0f, 25.0f * scale);
 
-        bool bWinterDust = GetCVarBool("wm_winter_dust", false);
+        bool bWinterDust = GetCVarBool("wm_winter_dust", true);
         if (ImGui::Checkbox(Loc("Зимний даст", "Winter Dust"), &bWinterDust))
             SetCVarBool("wm_winter_dust", bWinterDust);
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip(Loc("Мгновенно заменяет песчаные текстуры карт Dust / Dust2 на снежные прямо во время игры.",
                                   "Instantly swaps sand textures of Dust / Dust2 maps with snowy textures in real time."));
+
+        bool bVmExclude = GetCVarBool("wm_viewmodel_exclude", true);
+        if (ImGui::Checkbox(Loc("Исключить руки и оружие из пост-обработки", "Exclude hands & weapon from post-process"), &bVmExclude))
+            SetCVarBool("wm_viewmodel_exclude", bVmExclude);
 
         ImGui::Spacing();
 
@@ -2010,7 +2024,8 @@ static void DrawTab_World(float scale)
         ImGui::Spacing();
 
         float colW = (availW - 14.0f * scale) * 0.5f;
-        ImGui::BeginChild("AtmCol1", ImVec2(colW, availH - 130.0f * scale), false, ImGuiWindowFlags_NoScrollbar);
+        float remColH = ImGui::GetContentRegionAvail().y;
+        ImGui::BeginChild("AtmCol1", ImVec2(colW, remColH), false, ImGuiWindowFlags_NoScrollbar);
         {
             BeginCard(Loc("Цветокоррекция экрана (Color Grading)", "Screen Color Grading"), 0, 0.0f);
             {
@@ -2048,7 +2063,7 @@ static void DrawTab_World(float scale)
 
         ImGui::SameLine();
 
-        ImGui::BeginChild("AtmCol2", ImVec2(colW, availH - 130.0f * scale), false, ImGuiWindowFlags_NoScrollbar);
+        ImGui::BeginChild("AtmCol2", ImVec2(colW, remColH), false, ImGuiWindowFlags_NoScrollbar);
         {
             BeginCard(Loc("Тонкая настройка освещения мира", "World Lighting Fine-Tuning"), 0, 0.0f);
             {
@@ -2083,6 +2098,35 @@ static void DrawTab_World(float scale)
                 {
                     ExecCmd("wm_reset");
                 }
+            }
+            EndCard();
+
+            ImGui::Spacing();
+
+            BeginCard(Loc("Оптимизация 3K+ / Масштаб рендера", "3K+ Optimization & Render Scale"), 0, 0.0f);
+            {
+                const char* auto3kModes[] = {
+                    Loc("Выкл (Нативный 3K)", "Off (Native 3K)"),
+                    Loc("Только тяжёлые буферы (PostFX + Вода)", "Heavy Buffers Only (PostFX + Water)"),
+                    Loc("Вся 3D-сцена + буферы (Макс. FPS)", "Full 3D Scene + Buffers (Max FPS)")
+                };
+                int auto3k = GetCVarInt("wm_3k_autoscale", 2);
+                if (auto3k < 0) auto3k = 0;
+                if (auto3k > 2) auto3k = 2;
+                if (ImGui::Combo(Loc("Оптимизация 3K+", "3K+ Optimization"), &auto3k, auto3kModes, 3))
+                    SetCVarInt("wm_3k_autoscale", auto3k);
+
+                const char* renderScales[] = {
+                    Loc("Авто / Нативный", "Auto / Native"),
+                    Loc("Баланс (1080p)", "Balanced (1080p)"),
+                    Loc("Производительность (50%)", "Performance (50%)"),
+                    Loc("Ультра (720p)", "Ultra (720p)")
+                };
+                int rScale = GetCVarInt("wm_render_scale", 0);
+                if (rScale < 0) rScale = 0;
+                if (rScale > 3) rScale = 3;
+                if (ImGui::Combo(Loc("Масштаб рендера", "Render Scale"), &rScale, renderScales, 4))
+                    SetCVarInt("wm_render_scale", rScale);
             }
             EndCard();
         }
@@ -2129,7 +2173,7 @@ static void DrawTab_World(float scale)
 
         ImGui::BeginChild("MatCol2", ImVec2(colW, availH), false, ImGuiWindowFlags_NoScrollbar);
         {
-            BeginCard(Loc("Металлический хром (Chrome Props)", "Metallic Chrome (Chrome Props)"), 0, 0.0f);
+            BeginCard(Loc("Металлический хром (Metallic Chrome)", "Metallic Chrome"), 0, 0.0f);
             {
                 bool bChrome = GetCVarBool("wm_chrome", false);
                 if (ImGui::Checkbox(Loc("Включить зеркальный хром объектов", "Enable specular chrome for objects"), &bChrome))
@@ -2154,6 +2198,54 @@ static void DrawTab_World(float scale)
                 float fres = GetCVarFloat("wm_chrome_fresnel", 2.5f);
                 if (ImGui::SliderFloat(Loc("Френелевский блеск", "Fresnel Shine"), &fres, 1.0f, 5.0f, "%.1f"))
                     SetCVarFloat("wm_chrome_fresnel", fres);
+
+                ImGui::Separator();
+
+                bool bChVm = GetCVarBool("wm_chrome_viewmodel", false);
+                if (ImGui::Checkbox(Loc("Chrome на руках/оружии", "Chrome on viewmodel"), &bChVm))
+                    SetCVarBool("wm_chrome_viewmodel", bChVm);
+
+                bool bChPl = GetCVarBool("wm_chrome_players", false);
+                if (ImGui::Checkbox(Loc("Chrome на игроках", "Chrome on players"), &bChPl))
+                    SetCVarBool("wm_chrome_players", bChPl);
+
+                bool bChWp = GetCVarBool("wm_chrome_weapons", true);
+                if (ImGui::Checkbox(Loc("Chrome на оружии мира", "Chrome on world weapons"), &bChWp))
+                    SetCVarBool("wm_chrome_weapons", bChWp);
+
+                bool bChPr = GetCVarBool("wm_chrome_props", true);
+                if (ImGui::Checkbox(Loc("Chrome на моделях мира", "Chrome on world props"), &bChPr))
+                    SetCVarBool("wm_chrome_props", bChPr);
+
+                bool bChBr = GetCVarBool("wm_chrome_brushes", true);
+                if (ImGui::Checkbox(Loc("Chrome на браш-объектах карты", "Chrome on map brush objects"), &bChBr))
+                    SetCVarBool("wm_chrome_brushes", bChBr);
+
+                bool bChWd = GetCVarBool("wm_chrome_world", true);
+                if (ImGui::Checkbox(Loc("Chrome на стенах и полу карты", "Chrome on map walls & floor"), &bChWd))
+                    SetCVarBool("wm_chrome_world", bChWd);
+            }
+            EndCard();
+
+            ImGui::Spacing();
+
+            BeginCard(Loc("Освещение скинов (Rim-Light & Specular)", "Skin Lighting (Rim-Light & Specular)"), 0, 0.0f);
+            {
+                bool bSkinLight = GetCVarBool("wm_skin_light", true);
+                if (ImGui::Checkbox(Loc("Rim-Light и блики на скинах", "Skin Rim-Light & Specular"), &bSkinLight))
+                    SetCVarBool("wm_skin_light", bSkinLight);
+
+                bool bSkinPlayers = GetCVarBool("wm_skin_light_players", false);
+                if (ImGui::Checkbox(Loc("Rim-Light и блики на игроках/оружии", "Rim-Light & specular on players/weapons"), &bSkinPlayers))
+                    SetCVarBool("wm_skin_light_players", bSkinPlayers);
+
+                float rimInt = GetCVarFloat("wm_skin_rim_intensity", 0.65f);
+                if (ImGui::SliderFloat(Loc("Сила контрового света (Rim)", "Rim-Light Intensity"), &rimInt, 0.0f, 2.0f, "%.2f"))
+                    SetCVarFloat("wm_skin_rim_intensity", rimInt);
+
+                float specInt = GetCVarFloat("wm_skin_spec_intensity", 0.70f);
+                if (ImGui::SliderFloat(Loc("Металлический блик (Specular)", "Metallic Specular"), &specInt, 0.0f, 2.0f, "%.2f"))
+                    SetCVarFloat("wm_skin_spec_intensity", specInt);
             }
             EndCard();
         }
@@ -2171,11 +2263,11 @@ static void DrawTab_World(float scale)
             if (ImGui::SliderInt(Loc("Сила размытия (Strength)", "Blur Strength"), &str, 10, 250, "%d %%"))
                 SetCVarInt("ch_mb_strength", str);
 
-            int foc = GetCVarInt("ch_mb_center_focus", 40);
+            int foc = GetCVarInt("ch_mb_center_focus", 30);
             if (ImGui::SliderInt(Loc("Фокус чёткости в центре экрана", "Center Screen Focus"), &foc, 0, 100, "%d %%"))
                 SetCVarInt("ch_mb_center_focus", foc);
 
-            int dead = GetCVarInt("ch_mb_deadzone", 8);
+            int dead = GetCVarInt("ch_mb_deadzone", 6);
             if (ImGui::SliderInt(Loc("Порог микро-доводки", "Micro-Aim Deadzone"), &dead, 0, 60, Loc("%d град/с", "%d deg/s")))
                 SetCVarInt("ch_mb_deadzone", dead);
 
@@ -2390,7 +2482,7 @@ static void DrawTab_World(float scale)
         }
         ImGui::EndChild();
     }
-    else if (s_iSubTabWorld == 4) // Скайбокс (Custom Sky)
+    else if (s_iSubTabWorld == 4) // Небо & Лучи (Sky & God Rays)
     {
         float colW = (availW - 14.0f * scale) * 0.5f;
 
@@ -2485,13 +2577,9 @@ static void DrawTab_World(float scale)
                 }
             }
             EndCard();
-        }
-        ImGui::EndChild();
 
-        ImGui::SameLine();
+            ImGui::Spacing();
 
-        ImGui::BeginChild("SkyCol2", ImVec2(colW, availH), false, ImGuiWindowFlags_NoScrollbar);
-        {
             BeginCard(Loc("Геометрия проекции и параметры", "Projection Geometry & Parameters"), 0, 0.0f);
             {
                 const char* projectionModes[] = {
@@ -2532,6 +2620,54 @@ static void DrawTab_World(float scale)
             EndCard();
         }
         ImGui::EndChild();
+
+        ImGui::SameLine();
+
+        ImGui::BeginChild("SkyCol2", ImVec2(colW, availH), false, ImGuiWindowFlags_NoScrollbar);
+        {
+            BeginCard(Loc("Процедурное живое небо (Live Sky & Clouds)", "Procedural Live Sky & Clouds"), 0, 0.0f);
+            {
+                bool bProcSky = GetCVarBool("wm_proc_sky", true);
+                if (ImGui::Checkbox(Loc("Процедурное живое небо + облака", "Procedural Live Sky + Clouds"), &bProcSky))
+                    SetCVarBool("wm_proc_sky", bProcSky);
+
+                float cloudCov = GetCVarFloat("wm_sky_cloud_cov", 0.48f);
+                if (ImGui::SliderFloat(Loc("Плотность облаков", "Cloud Coverage"), &cloudCov, 0.0f, 1.0f, "%.2f"))
+                    SetCVarFloat("wm_sky_cloud_cov", cloudCov);
+
+                float cloudSpd = GetCVarFloat("wm_sky_cloud_speed", 1.0f);
+                if (ImGui::SliderFloat(Loc("Скорость ветра облаков", "Cloud Wind Speed"), &cloudSpd, 0.0f, 3.0f, "%.2fx"))
+                    SetCVarFloat("wm_sky_cloud_speed", cloudSpd);
+
+                float sunElev = GetCVarFloat("wm_sky_sun_elev", 32.0f);
+                if (ImGui::SliderFloat(Loc("Высота солнца (°)", "Sun Elevation (°)"), &sunElev, 5.0f, 85.0f, "%.0f°"))
+                    SetCVarFloat("wm_sky_sun_elev", sunElev);
+
+                float sunAzim = GetCVarFloat("wm_sky_sun_azim", 42.0f);
+                if (ImGui::SliderFloat(Loc("Азимут солнца (°)", "Sun Azimuth (°)"), &sunAzim, 0.0f, 360.0f, "%.0f°"))
+                    SetCVarFloat("wm_sky_sun_azim", sunAzim);
+            }
+            EndCard();
+
+            ImGui::Spacing();
+
+            BeginCard(Loc("Объёмные солнечные лучи (Volumetric God Rays)", "Volumetric God Rays"), 0, 0.0f);
+            {
+                bool bGodRays = GetCVarBool("wm_godrays", true);
+                if (ImGui::Checkbox(Loc("Объёмные солнечные лучи (God Rays)", "Enable Volumetric God Rays"), &bGodRays))
+                    SetCVarBool("wm_godrays", bGodRays);
+
+                float grInt = GetCVarFloat("wm_godrays_intensity", 0.45f);
+                if (ImGui::SliderFloat(Loc("Интенсивность лучей", "God Rays Intensity"), &grInt, 0.0f, 1.5f, "%.2f"))
+                    SetCVarFloat("wm_godrays_intensity", grInt);
+
+                float grDecay = GetCVarFloat("wm_godrays_decay", 0.95f);
+                if (ImGui::SliderFloat(Loc("Длина шлейфа лучей", "God Rays Decay"), &grDecay, 0.85f, 0.99f, "%.3f"))
+                    SetCVarFloat("wm_godrays_decay", grDecay);
+            }
+            EndCard();
+        }
+        ImGui::EndChild();
     }
     else if (s_iSubTabWorld == 5) // Атмосферные партиклы
     {
@@ -2539,7 +2675,7 @@ static void DrawTab_World(float scale)
         if (ImGui::Checkbox(Loc("Включить атмосферные партиклы в мире (Master Particles)", "Enable World Atmospheric Particles (Master Particles)"), &bPartEnable))
         {
             SetCVarBool("wm_part_enable", bPartEnable);
-            if (bPartEnable && !GetCVarBool("wm_enable", false))
+            if (bPartEnable && !GetCVarBool("wm_enable", true))
                 SetCVarBool("wm_enable", true);
             MasterMenu_MarkDirty(true);
         }
@@ -2565,7 +2701,7 @@ static void DrawTab_World(float scale)
                     char cmd[64];
                     snprintf(cmd, sizeof(cmd), "wm_part_preset %d", partIds[i]);
                     ExecCmd(cmd);
-                    if (partIds[i] > 0 && !GetCVarBool("wm_enable", false))
+                    if (partIds[i] > 0 && !GetCVarBool("wm_enable", true))
                         SetCVarBool("wm_enable", true);
                     MasterMenu_MarkDirty(true);
                 }
@@ -2595,7 +2731,7 @@ static void DrawTab_World(float scale)
                 if (ImGui::SliderFloat(Loc("Скорость движения", "Movement Speed"), &pSpeed, 0.05f, 3.5f, "%.2fx"))
                     SetCVarFloat("wm_part_speed", pSpeed);
 
-                float pTurb = GetCVarFloat("wm_part_turbulence", 1.0f);
+                float pTurb = GetCVarFloat("wm_part_turbulence", 0.8f);
                 if (ImGui::SliderFloat(Loc("Турбулентность / Вихри", "Turbulence / Swirl"), &pTurb, 0.0f, 3.0f, "%.2fx"))
                     SetCVarFloat("wm_part_turbulence", pTurb);
 
@@ -2608,11 +2744,11 @@ static void DrawTab_World(float scale)
                 if (ImGui::SliderFloat(Loc("Ветер X (Запад <-> Восток)", "Wind X (West <-> East)"), &windX, -80.0f, 80.0f, "%.1f u/s"))
                     SetCVarFloat("wm_part_wind_x", windX);
 
-                float windY = GetCVarFloat("wm_part_wind_y", 10.0f);
+                float windY = GetCVarFloat("wm_part_wind_y", 8.0f);
                 if (ImGui::SliderFloat(Loc("Ветер Y (Юг <-> Север)", "Wind Y (South <-> North)"), &windY, -80.0f, 80.0f, "%.1f u/s"))
                     SetCVarFloat("wm_part_wind_y", windY);
 
-                float windZ = GetCVarFloat("wm_part_wind_z", -20.0f);
+                float windZ = GetCVarFloat("wm_part_wind_z", -5.0f);
                 if (ImGui::SliderFloat(Loc("Ветер Z (Падение <-> Подъем)", "Wind Z (Fall <-> Rise)"), &windZ, -80.0f, 80.0f, "%.1f u/s"))
                     SetCVarFloat("wm_part_wind_z", windZ);
 
@@ -2649,9 +2785,9 @@ static void DrawTab_World(float scale)
 
                 float col[4] = {
                     GetCVarFloat("wm_part_color_r", 1.0f),
-                    GetCVarFloat("wm_part_color_g", 0.9f),
-                    GetCVarFloat("wm_part_color_b", 0.7f),
-                    GetCVarFloat("wm_part_color_a", 0.6f)
+                    GetCVarFloat("wm_part_color_g", 0.85f),
+                    GetCVarFloat("wm_part_color_b", 0.45f),
+                    GetCVarFloat("wm_part_color_a", 0.80f)
                 };
                 if (ImGui::ColorEdit4(Loc("Цвет и прозрачность (RGBA)", "Color & Opacity (RGBA)"), col))
                 {
@@ -2661,7 +2797,7 @@ static void DrawTab_World(float scale)
                     SetCVarFloat("wm_part_color_a", col[3]);
                 }
 
-                float glow = GetCVarFloat("wm_part_glow", 1.2f);
+                float glow = GetCVarFloat("wm_part_glow", 1.3f);
                 if (ImGui::SliderFloat(Loc("Яркость свечения (Glow)", "Glow Intensity Boost"), &glow, 0.2f, 3.0f, "%.2fx"))
                     SetCVarFloat("wm_part_glow", glow);
 
@@ -2715,6 +2851,306 @@ static void DrawTab_World(float scale)
                 {
                     ExecCmd("wm_part_preset 1");
                     MasterMenu_MarkDirty(true);
+                }
+            }
+            EndCard();
+        }
+        ImGui::EndChild();
+    }
+    else if (s_iSubTabWorld == 6) // Вода & Лужи (Water & Puddles)
+    {
+        float colW = (availW - 14.0f * scale) * 0.5f;
+
+        ImGui::BeginChild("WaterCol1", ImVec2(colW, availH), false, ImGuiWindowFlags_NoScrollbar);
+        {
+            BeginCard(Loc("Реалистичная 3D-вода (Realistic Water)", "Realistic 3D Water"), 0, 0.0f);
+            {
+                bool bWater = GetCVarBool("wm_water", true);
+                if (ImGui::Checkbox(Loc("Реалистичная вода (3D волны / SSR)", "Realistic Water (3D Waves / SSR)"), &bWater))
+                    SetCVarBool("wm_water", bWater);
+
+                float waveScale = GetCVarFloat("wm_water_wave_scale", 1.0f);
+                if (ImGui::SliderFloat(Loc("Высота и сила волн", "Wave Height & Scale"), &waveScale, 0.0f, 2.5f, "%.2fx"))
+                    SetCVarFloat("wm_water_wave_scale", waveScale);
+
+                float clarity = GetCVarFloat("wm_water_clarity", 1.0f);
+                if (ImGui::SliderFloat(Loc("Прозрачность и глубина", "Clarity & Depth Absorption"), &clarity, 0.2f, 3.0f, "%.2f"))
+                    SetCVarFloat("wm_water_clarity", clarity);
+
+                float refract = GetCVarFloat("wm_water_refract", 1.0f);
+                if (ImGui::SliderFloat(Loc("Сила преломления", "Refraction Strength"), &refract, 0.0f, 2.0f, "%.2fx"))
+                    SetCVarFloat("wm_water_refract", refract);
+
+                float foam = GetCVarFloat("wm_water_foam", 1.0f);
+                if (ImGui::SliderFloat(Loc("Береговая пена и круги", "Shore Foam & Ripples"), &foam, 0.0f, 2.0f, "%.2fx"))
+                    SetCVarFloat("wm_water_foam", foam);
+            }
+            EndCard();
+        }
+        ImGui::EndChild();
+
+        ImGui::SameLine();
+
+        ImGui::BeginChild("WaterCol2", ImVec2(colW, availH), false, ImGuiWindowFlags_NoScrollbar);
+        {
+            BeginCard(Loc("Мокрый пол и лужи (Wet Floor & Puddles SSR)", "Wet Floor & Puddles (SSR)"), 0, 0.0f);
+            {
+                bool bPuddles = GetCVarBool("wm_puddles", false);
+                if (ImGui::Checkbox(Loc("Мокрый пол и лужи (SSR)", "Wet Floor & Puddles (SSR)"), &bPuddles))
+                    SetCVarBool("wm_puddles", bPuddles);
+
+                float pudCov = GetCVarFloat("wm_puddle_coverage", 0.45f);
+                if (ImGui::SliderFloat(Loc("Количество луж", "Puddle Coverage"), &pudCov, 0.05f, 0.95f, "%.2f"))
+                    SetCVarFloat("wm_puddle_coverage", pudCov);
+
+                float pudRefl = GetCVarFloat("wm_puddle_reflect", 0.75f);
+                if (ImGui::SliderFloat(Loc("Отражения в лужах", "Puddle Reflection"), &pudRefl, 0.0f, 1.5f, "%.2fx"))
+                    SetCVarFloat("wm_puddle_reflect", pudRefl);
+
+                float pudRain = GetCVarFloat("wm_puddle_rain", 0.60f);
+                if (ImGui::SliderFloat(Loc("Рябь от капель дождя", "Raindrop Ripples"), &pudRain, 0.0f, 1.5f, "%.2fx"))
+                    SetCVarFloat("wm_puddle_rain", pudRain);
+            }
+            EndCard();
+        }
+        ImGui::EndChild();
+    }
+    else if (s_iSubTabWorld == 7) // Тени & Bloom (Shadows & Bloom)
+    {
+        float colW = (availW - 14.0f * scale) * 0.5f;
+
+        ImGui::BeginChild("PostFXCol1", ImVec2(colW, availH), false, ImGuiWindowFlags_NoScrollbar);
+        {
+            BeginCard(Loc("Контактные тени (GTAO Contact Shadows)", "GTAO Contact Shadows"), 0, 0.0f);
+            {
+                bool bGtao = GetCVarBool("wm_gtao", true);
+                if (ImGui::Checkbox(Loc("GTAO / Контактные тени", "GTAO / Contact Shadows"), &bGtao))
+                    SetCVarBool("wm_gtao", bGtao);
+
+                float gtaoInt = GetCVarFloat("wm_gtao_intensity", 0.75f);
+                if (ImGui::SliderFloat(Loc("Сила контактных теней", "Shadow Intensity"), &gtaoInt, 0.0f, 1.5f, "%.2f"))
+                    SetCVarFloat("wm_gtao_intensity", gtaoInt);
+
+                float gtaoRad = GetCVarFloat("wm_gtao_radius", 28.0f);
+                if (ImGui::SliderFloat(Loc("Радиус теней (юниты)", "Shadow Radius (units)"), &gtaoRad, 8.0f, 64.0f, "%.0f u"))
+                    SetCVarFloat("wm_gtao_radius", gtaoRad);
+            }
+            EndCard();
+        }
+        ImGui::EndChild();
+
+        ImGui::SameLine();
+
+        ImGui::BeginChild("PostFXCol2", ImVec2(colW, availH), false, ImGuiWindowFlags_NoScrollbar);
+        {
+            BeginCard(Loc("HDR Свечение (Dual Kawase HDR Bloom)", "Dual Kawase HDR Bloom"), 0, 0.0f);
+            {
+                bool bBloom = GetCVarBool("wm_bloom", true);
+                if (ImGui::Checkbox(Loc("HDR Bloom (Dual Kawase)", "HDR Bloom (Dual Kawase)"), &bBloom))
+                    SetCVarBool("wm_bloom", bBloom);
+
+                float bloomInt = GetCVarFloat("wm_bloom_intensity", 0.55f);
+                if (ImGui::SliderFloat(Loc("Яркость свечения (Bloom)", "Bloom Intensity"), &bloomInt, 0.0f, 2.0f, "%.2f"))
+                    SetCVarFloat("wm_bloom_intensity", bloomInt);
+
+                float bloomThr = GetCVarFloat("wm_bloom_threshold", 0.78f);
+                if (ImGui::SliderFloat(Loc("Порог яркости", "Luminance Threshold"), &bloomThr, 0.3f, 1.5f, "%.2f"))
+                    SetCVarFloat("wm_bloom_threshold", bloomThr);
+
+                float bloomSpr = GetCVarFloat("wm_bloom_spread", 1.0f);
+                if (ImGui::SliderFloat(Loc("Радиус рассеивания", "Bloom Spread"), &bloomSpr, 0.4f, 2.0f, "%.2fx"))
+                    SetCVarFloat("wm_bloom_spread", bloomSpr);
+            }
+            EndCard();
+        }
+        ImGui::EndChild();
+    }
+    else if (s_iSubTabWorld == 8) // Погода (GPU Weather & Ambient Audio)
+    {
+        int weatherMode = GetCVarInt("wm_weather_mode", 0);
+
+        BeginCard(Loc("Режим погоды и пресеты (в 1 клик)", "Weather Mode & 1-Click Presets"), 0, 0.0f);
+        {
+            const char* modeNames[5] = {
+                Loc("Выкл", "Off"),
+                Loc("Лёгкий дождь", "Light Rain"),
+                Loc("Ливень + Гроза", "Heavy Storm"),
+                Loc("Снегопад", "Snowfall"),
+                Loc("Метель", "Blizzard")
+            };
+
+            float btnW = (ImGui::GetContentRegionAvail().x - 4.0f * 8.0f * scale) / 5.0f;
+            for (int m = 0; m < 5; m++)
+            {
+                if (m > 0) ImGui::SameLine(0.0f, 8.0f * scale);
+                bool isSel = (weatherMode == m);
+                if (isSel)
+                {
+                    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.0f, 0.55f, 0.85f, 0.95f));
+                    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.05f, 0.65f, 0.95f, 1.0f));
+                    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+                }
+                if (ImGui::Button(modeNames[m], ImVec2(btnW, 30.0f * scale)))
+                {
+                    SetCVarInt("wm_weather_mode", m);
+                    if (m == 1)
+                    {
+                        SetCVarFloat("wm_weather_intensity", 0.70f);
+                        SetCVarFloat("wm_weather_wind", 0.35f);
+                        SetCVarFloat("wm_weather_size", 0.90f);
+                        SetCVarBool("wm_weather_lens_drops", true);
+                        SetCVarFloat("wm_weather_lens_strength", 0.55f);
+                        SetCVarBool("wm_weather_lightning", false);
+                    }
+                    else if (m == 2)
+                    {
+                        SetCVarFloat("wm_weather_intensity", 1.45f);
+                        SetCVarFloat("wm_weather_wind", 1.25f);
+                        SetCVarFloat("wm_weather_size", 1.15f);
+                        SetCVarBool("wm_weather_lens_drops", true);
+                        SetCVarFloat("wm_weather_lens_strength", 0.95f);
+                        SetCVarBool("wm_weather_lightning", true);
+                        SetCVarFloat("wm_weather_lightning_freq", 1.25f);
+                    }
+                    else if (m == 3)
+                    {
+                        SetCVarFloat("wm_weather_intensity", 0.95f);
+                        SetCVarFloat("wm_weather_wind", 0.45f);
+                        SetCVarFloat("wm_weather_size", 1.05f);
+                        SetCVarBool("wm_weather_snow_cover", true);
+                        SetCVarFloat("wm_weather_snow_amount", 0.70f);
+                    }
+                    else if (m == 4)
+                    {
+                        SetCVarFloat("wm_weather_intensity", 1.65f);
+                        SetCVarFloat("wm_weather_wind", 1.65f);
+                        SetCVarFloat("wm_weather_size", 1.15f);
+                        SetCVarBool("wm_weather_snow_cover", true);
+                        SetCVarFloat("wm_weather_snow_amount", 0.92f);
+                    }
+                }
+                if (isSel)
+                    ImGui::PopStyleColor(3);
+            }
+        }
+        EndCard();
+
+        ImGui::Spacing();
+
+        float colW = (availW - 14.0f * scale) * 0.5f;
+        float remH = ImGui::GetContentRegionAvail().y;
+
+        ImGui::BeginChild("WeatherCol1", ImVec2(colW, remH), false, ImGuiWindowFlags_NoScrollbar);
+        {
+            BeginCard(Loc("Осадки, ветер и физика крыш", "Precipitation, Wind & Roof Occlusion"), 0, 0.0f);
+            {
+                float wIntens = GetCVarFloat("wm_weather_intensity", 1.0f);
+                if (ImGui::SliderFloat(Loc("Интенсивность осадков", "Precipitation Intensity"), &wIntens, 0.1f, 2.0f, "%.2fx"))
+                    SetCVarFloat("wm_weather_intensity", wIntens);
+
+                float wWind = GetCVarFloat("wm_weather_wind", 0.65f);
+                if (ImGui::SliderFloat(Loc("Сила ветра", "Wind Strength"), &wWind, 0.0f, 2.0f, "%.2fx"))
+                    SetCVarFloat("wm_weather_wind", wWind);
+
+                float wWindDir = GetCVarFloat("wm_weather_wind_dir", 35.0f);
+                if (ImGui::SliderFloat(Loc("Направление ветра", "Wind Direction"), &wWindDir, 0.0f, 360.0f, "%.0f deg"))
+                    SetCVarFloat("wm_weather_wind_dir", wWindDir);
+
+                float wSize = GetCVarFloat("wm_weather_size", 1.0f);
+                if (ImGui::SliderFloat(Loc("Размер капель / снежинок", "Drop / Flake Scale"), &wSize, 0.5f, 2.0f, "%.2fx"))
+                    SetCVarFloat("wm_weather_size", wSize);
+
+                float wAtm = GetCVarFloat("wm_weather_atmosphere", 1.0f);
+                if (ImGui::SliderFloat(Loc("Атмосферность и затемнение", "Storm / Winter Atmosphere"), &wAtm, 0.0f, 1.5f, "%.2fx"))
+                    SetCVarFloat("wm_weather_atmosphere", wAtm);
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip(Loc("Грозовое затемнение, влажный блеск стен, зимний холод и погодная дымка.",
+                                          "Controls overcast storm darkness, wet sheen, winter mood, and weather haze."));
+
+                bool bRoofClip = GetCVarBool("wm_weather_roof_clip", true);
+                if (ImGui::Checkbox(Loc("Проверка крыш (сухо в помещениях)", "Roof Height Map (Dry Indoors)"), &bRoofClip))
+                    SetCVarBool("wm_weather_roof_clip", bRoofClip);
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip(Loc("Отсекает дождь, снег и снежный покров под крышами и в тоннелях.",
+                                          "Clips rain, snow, and snow accumulation under roofs and inside tunnels."));
+            }
+            EndCard();
+
+            ImGui::Spacing();
+
+            BeginCard(Loc("Атмосферный звук (Ambient Audio)", "Ambient Weather Audio"), 0, 0.0f);
+            {
+                bool bSound = GetCVarBool("wm_weather_sound", true);
+                if (ImGui::Checkbox(Loc("Включить эмбиент-звук погоды", "Enable Weather Ambient Sound"), &bSound))
+                    SetCVarBool("wm_weather_sound", bSound);
+
+                float wVol = GetCVarFloat("wm_weather_sound_vol", 0.35f) * 100.0f;
+                if (ImGui::SliderFloat(Loc("Громкость погоды", "Weather Volume"), &wVol, 0.0f, 100.0f, "%.0f%%"))
+                    SetCVarFloat("wm_weather_sound_vol", wVol * 0.01f);
+
+                bool bMuffle = GetCVarBool("wm_weather_sound_muffle", true);
+                if (ImGui::Checkbox(Loc("Приглушение звука под крышей", "Muffle Sound Indoors"), &bMuffle))
+                    SetCVarBool("wm_weather_sound_muffle", bMuffle);
+            }
+            EndCard();
+        }
+        ImGui::EndChild();
+
+        ImGui::SameLine();
+
+        ImGui::BeginChild("WeatherCol2", ImVec2(colW, remH), false, ImGuiWindowFlags_NoScrollbar);
+        {
+            BeginCard(Loc("Эффекты окружения (Дождь & Гроза)", "Rain & Storm Atmosphere"), 0, 0.0f);
+            {
+                bool bLens = GetCVarBool("wm_weather_lens_drops", true);
+                if (ImGui::Checkbox(Loc("Капли по краям экрана (чистый центр)", "Screen-Edge Lens Drops (Clear Center)"), &bLens))
+                    SetCVarBool("wm_weather_lens_drops", bLens);
+
+                float lensStr = GetCVarFloat("wm_weather_lens_strength", 0.75f);
+                if (ImGui::SliderFloat(Loc("Сила капель на экране", "Lens Drops Strength"), &lensStr, 0.1f, 1.5f, "%.2fx"))
+                    SetCVarFloat("wm_weather_lens_strength", lensStr);
+
+                bool bLight = GetCVarBool("wm_weather_lightning", true);
+                if (ImGui::Checkbox(Loc("Молнии и раскаты грома", "Lightning & Thunder"), &bLight))
+                    SetCVarBool("wm_weather_lightning", bLight);
+
+                float lFreq = GetCVarFloat("wm_weather_lightning_freq", 1.0f);
+                if (ImGui::SliderFloat(Loc("Частота молний", "Lightning Frequency"), &lFreq, 0.2f, 2.5f, "%.2fx"))
+                    SetCVarFloat("wm_weather_lightning_freq", lFreq);
+            }
+            EndCard();
+
+            ImGui::Spacing();
+
+            BeginCard(Loc("Зима и снежный покров", "Winter & Dynamic Snow Cover"), 0, 0.0f);
+            {
+                bool bSnowCov = GetCVarBool("wm_weather_snow_cover", true);
+                if (ImGui::Checkbox(Loc("Снежный покров на любой карте", "Dynamic Snow Cover on Any Map"), &bSnowCov))
+                    SetCVarBool("wm_weather_snow_cover", bSnowCov);
+
+                float snowAmt = GetCVarFloat("wm_weather_snow_amount", 0.75f);
+                if (ImGui::SliderFloat(Loc("Плотность снега на карте", "Snow Cover Density"), &snowAmt, 0.1f, 1.0f, "%.2f"))
+                    SetCVarFloat("wm_weather_snow_amount", snowAmt);
+
+                ImGui::Spacing();
+                if (ImGui::Button(Loc("Сбросить настройки погоды", "Reset Weather Defaults"), ImVec2(-1, 28.0f * scale)))
+                {
+                    SetCVarInt("wm_weather_mode", 0);
+                    SetCVarFloat("wm_weather_intensity", 1.0f);
+                    SetCVarFloat("wm_weather_wind", 0.65f);
+                    SetCVarFloat("wm_weather_wind_dir", 35.0f);
+                    SetCVarFloat("wm_weather_size", 1.0f);
+                    SetCVarBool("wm_weather_roof_clip", true);
+                    SetCVarBool("wm_weather_lens_drops", true);
+                    SetCVarFloat("wm_weather_lens_strength", 0.75f);
+                    SetCVarBool("wm_weather_lightning", true);
+                    SetCVarFloat("wm_weather_lightning_freq", 1.0f);
+                    SetCVarBool("wm_weather_snow_cover", true);
+                    SetCVarFloat("wm_weather_snow_amount", 0.75f);
+                    SetCVarFloat("wm_weather_atmosphere", 1.0f);
+                    SetCVarBool("wm_weather_sound", true);
+                    SetCVarFloat("wm_weather_sound_vol", 0.35f);
+                    SetCVarBool("wm_weather_sound_muffle", true);
                 }
             }
             EndCard();
@@ -2989,9 +3425,12 @@ struct MasterMapItem {
 
 static std::vector<MasterMapItem> s_RotationMaps;
 static std::vector<MasterMapItem> s_InstalledMaps;
+static std::vector<MasterMapItem> s_RetakeMaps;
+static std::vector<MasterMapItem> s_EscalationMaps;
 static bool s_MapsScanned = false;
 static std::string s_szMapFeedback = "";
 static double s_flMapFeedbackTime = 0.0;
+static int s_iMapLaunchMode = 0; // 0=DM, 1=Retake, 2=Escalation
 
 static bool CaseInsensitiveContains(const std::string& haystack, const std::string& needle)
 {
@@ -3109,10 +3548,78 @@ static void MasterMenu_ScanInstalledMaps(void)
     });
 }
 
+static void MasterMenu_ScanModeMaps(void)
+{
+    s_RetakeMaps.clear();
+    s_EscalationMaps.clear();
+
+    auto HasInstalledBSP = [&](const std::string& name, bool& outInRot) -> bool {
+        outInRot = false;
+        for (const auto& inst : s_InstalledMaps)
+        {
+            if (stricmp(inst.name.c_str(), name.c_str()) == 0)
+            {
+                outInRot = inst.inRotation;
+                return true;
+            }
+        }
+        return false;
+    };
+
+    auto ScanCfgFolder = [&](const char* pattern, std::vector<MasterMapItem>& outVec) {
+        WIN32_FIND_DATAA fd;
+        HANDLE hFind = FindFirstFileA(pattern, &fd);
+        if (hFind != INVALID_HANDLE_VALUE)
+        {
+            do
+            {
+                if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
+                {
+                    std::string fn = fd.cFileName;
+                    size_t dot = fn.rfind('.');
+                    if (dot != std::string::npos)
+                    {
+                        std::string mapname = fn.substr(0, dot);
+                        bool inRot = false;
+                        if (HasInstalledBSP(mapname, inRot))
+                        {
+                            MasterMapItem item;
+                            item.name = mapname;
+                            item.inRotation = inRot;
+                            outVec.push_back(item);
+                        }
+                    }
+                }
+            } while (FindNextFileA(hFind, &fd));
+            FindClose(hFind);
+        }
+        std::sort(outVec.begin(), outVec.end(), [](const MasterMapItem& a, const MasterMapItem& b) {
+            return a.name < b.name;
+        });
+    };
+
+    ScanCfgFolder("cstrike/addons/amxmodx/configs/retake/*.cfg", s_RetakeMaps);
+
+    // Escalation dedicated arena(s)
+    for (const auto& inst : s_InstalledMaps)
+    {
+        if (stricmp(inst.name.c_str(), "gauntlet_arena") == 0 ||
+            strnicmp(inst.name.c_str(), "gauntlet_", 9) == 0)
+        {
+            MasterMapItem item;
+            item.name = inst.name;
+            item.inRotation = inst.inRotation;
+            s_EscalationMaps.push_back(item);
+        }
+    }
+}
+
 static void MasterMenu_RefreshMaps(void)
 {
+    ClearMapTextureCache();
     MasterMenu_LoadRotationMaps();
     MasterMenu_ScanInstalledMaps();
+    MasterMenu_ScanModeMaps();
     s_MapsScanned = true;
 }
 
@@ -3222,36 +3729,71 @@ static void DrawTab_Maps(float scale)
 
     if (s_iSubTabMaps == 0) // Ротация карт с динамическим поиском и добавлением
     {
-        // Single search bar with live filtering & adding from PC
+        // Search bar + compact Launch Mode selector + Refresh
         ImGui::BeginGroup();
         {
-            ImGui::SetNextItemWidth(340.0f * scale);
-            ImGui::InputTextWithHint("##mapfilter", Loc("Поиск карты или ввод названия с ПК...", "Search map or enter PC name..."), s_szMapFilter, sizeof(s_szMapFilter));
+            ImGui::SetNextItemWidth(205.0f * scale);
+            ImGui::InputTextWithHint("##mapfilter", Loc("Поиск карты...", "Search map..."), s_szMapFilter, sizeof(s_szMapFilter));
 
-            ImGui::SameLine();
             if (s_szMapFilter[0] != '\0')
             {
-                if (ImGui::Button(Loc("Очистить", "Clear"), ImVec2(90.0f * scale, 28.0f * scale)))
+                ImGui::SameLine(0, 4.0f * scale);
+                if (ImGui::Button("X##clearmap", ImVec2(26.0f * scale, 28.0f * scale)))
                 {
                     s_szMapFilter[0] = '\0';
                 }
-                ImGui::SameLine();
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("%s", Loc("Очистить поиск", "Clear search"));
             }
 
-            if (ImGui::Button(Loc("Обновить список карт", "Refresh Map List"), ImVec2(180.0f * scale, 28.0f * scale)))
+            ImGui::SameLine(0, 10.0f * scale);
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextColored(MasterTheme_IsDark() ? ImVec4(0.85f, 0.90f, 0.96f, 1.0f) : ImVec4(0.18f, 0.20f, 0.24f, 1.0f),
+                               "%s", Loc("Режим:", "Mode:"));
+
+            const char* launchModes[] = { "DM", "Retake", "Escalation" };
+            for (int m = 0; m < 3; m++)
+            {
+                ImGui::SameLine(0, 4.0f * scale);
+                bool isSel = (s_iMapLaunchMode == m);
+                if (isSel)
+                {
+                    ImGui::PushStyleColor(ImGuiCol_Button, MasterTheme_IsDark() ? ImVec4(0.0f, 0.55f, 0.85f, 0.95f) : ImVec4(0.85f, 0.58f, 0.14f, 0.95f));
+                    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, MasterTheme_IsDark() ? ImVec4(0.10f, 0.65f, 0.95f, 1.0f) : ImVec4(0.92f, 0.65f, 0.20f, 1.0f));
+                    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+                }
+                if (ImGui::Button(launchModes[m], ImVec2(0, 28.0f * scale)))
+                {
+                    s_iMapLaunchMode = m;
+                }
+                if (isSel)
+                {
+                    ImGui::PopStyleColor(3);
+                }
+            }
+
+            ImGui::SameLine(0, 10.0f * scale);
+            if (ImGui::Button(Loc("Обновить", "Refresh"), ImVec2(92.0f * scale, 28.0f * scale)))
             {
                 MasterMenu_RefreshMaps();
                 ExecCmd("mapmenu_refresh");
             }
 
-            ImGui::SameLine();
-            ImGui::TextColored(MasterTheme_IsDark() ? ImVec4(0.0f, 0.85f, 1.0f, 1.0f) : ImVec4(0.85f, 0.55f, 0.05f, 1.0f),
-                Loc("В ротации: %d карт", "In rotation: %d maps"), (int)s_RotationMaps.size());
+            // Build mode-aware map list for count badge & card grid
+            const std::vector<MasterMapItem>* pActiveModeMaps = &s_RotationMaps;
+            if (s_iMapLaunchMode == 1)
+                pActiveModeMaps = &s_RetakeMaps;
+            else if (s_iMapLaunchMode == 2)
+                pActiveModeMaps = &s_EscalationMaps;
+
+            ImGui::SameLine(0, 8.0f * scale);
+            ImGui::TextColored(MasterTheme_IsDark() ? ImVec4(0.0f, 0.85f, 1.0f, 1.0f) : ImVec4(0.68f, 0.44f, 0.05f, 1.0f),
+                Loc("Карт: %d", "Maps: %d"), (int)pActiveModeMaps->size());
 
             if (!s_szMapFeedback.empty() && (ImGui::GetTime() - s_flMapFeedbackTime < 3.5))
             {
                 ImGui::SameLine();
-                ImGui::TextColored(ImVec4(0.3f, 1.0f, 0.4f, 1.0f), "  [OK] %s", s_szMapFeedback.c_str());
+                ImGui::TextColored(ImVec4(0.3f, 1.0f, 0.4f, 1.0f), " [OK] %s", s_szMapFeedback.c_str());
             }
         }
         ImGui::EndGroup();
@@ -3272,6 +3814,19 @@ static void DrawTab_Maps(float scale)
             float titleH = 58.0f * scale;
             float cardH = thumbH + titleH;
 
+            auto LaunchMapInSelectedMode = [&](const char* mapName)
+            {
+                SetCVarInt("amx_gamemode", s_iMapLaunchMode);
+                char modeCmd[64];
+                snprintf(modeCmd, sizeof(modeCmd), "amx_set_gamemode %d", s_iMapLaunchMode);
+                ExecCmd(modeCmd);
+
+                char mapCmd[128];
+                snprintf(mapCmd, sizeof(mapCmd), "amx_csdm_change_map \"%s\"", mapName);
+                ExecCmd(mapCmd);
+                MasterMenu_Close();
+            };
+
             auto DrawMapCard = [&](const char* mapName, bool inRotation, int uniqueId)
             {
                 ImGui::PushID(uniqueId);
@@ -3289,10 +3844,7 @@ static void DrawTab_Maps(float scale)
 
                 if (thumbClicked)
                 {
-                    char cmd[128];
-                    snprintf(cmd, sizeof(cmd), "amx_csdm_change_map \"%s\"", mapName);
-                    ExecCmd(cmd);
-                    MasterMenu_Close();
+                    LaunchMapInSelectedMode(mapName);
                 }
 
                 ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -3457,10 +4009,7 @@ static void DrawTab_Maps(float scale)
                     }
                     if (ImGui::MenuItem(Loc("> Запустить карту сейчас", "> Launch map now")))
                     {
-                        char cmd[128];
-                        snprintf(cmd, sizeof(cmd), "amx_csdm_change_map \"%s\"", mapName);
-                        ExecCmd(cmd);
-                        MasterMenu_Close();
+                        LaunchMapInSelectedMode(mapName);
                     }
                     ImGui::EndPopup();
                 }
@@ -3473,18 +4022,18 @@ static void DrawTab_Maps(float scale)
                 ImGui::PopID();
             };
 
-            // CASE 1: Empty search filter -> Show active rotation maps (15 canonical maps)
+            // CASE 1: Empty search filter -> Show maps matching selected launch mode
             if (s_szMapFilter[0] == '\0')
             {
-                std::vector<std::string> activeList;
-                activeList.reserve(s_RotationMaps.size());
-                for (const auto& m : s_RotationMaps)
-                    activeList.push_back(m.name);
+                const std::vector<MasterMapItem>& activeList =
+                    (s_iMapLaunchMode == 1) ? s_RetakeMaps :
+                    (s_iMapLaunchMode == 2) ? s_EscalationMaps :
+                    s_RotationMaps;
 
                 int col = 0;
                 for (size_t i = 0; i < activeList.size(); i++)
                 {
-                    DrawMapCard(activeList[i].c_str(), true, (int)i);
+                    DrawMapCard(activeList[i].name.c_str(), activeList[i].inRotation, (int)i);
 
                     col++;
                     if (col < COLS)
@@ -3578,12 +4127,239 @@ static void DrawTab_Maps(float scale)
         }
         ImGui::EndChild();
     }
-    else if (s_iSubTabMaps == 1) // Управление CSDM и ботами
+    else if (s_iSubTabMaps == 1) // Управление матчем и CSDM
     {
         float colW = (availW - 14.0f * scale) * 0.5f;
 
-        ImGui::BeginChild("MatchCol1", ImVec2(colW, availH), false, 0);
+        auto LaunchModeMap = [&](int mode, const char* mapName)
         {
+            SetCVarInt("amx_gamemode", mode);
+            s_iMapLaunchMode = mode;
+            char cmd[128];
+            snprintf(cmd, sizeof(cmd), "amx_set_gamemode %d", mode);
+            ExecCmd(cmd);
+            snprintf(cmd, sizeof(cmd), "amx_csdm_change_map \"%s\"", mapName);
+            ExecCmd(cmd);
+            MasterMenu_Close();
+        };
+
+        ImGui::BeginChild("MatchCol1", ImVec2(colW, availH), false, ImGuiWindowFlags_NoScrollbar);
+        {
+            // 1. Game Mode Switcher + contextual controls
+            BeginCard(Loc("Режим игры", "Game Mode"), 0, 0.0f);
+            {
+                int curMode = GetCVarInt("amx_gamemode", 0);
+                if (curMode < 0 || curMode > 2) curMode = 0;
+
+                const char* modeNames[3] = {
+                    "Deathmatch##gm",
+                    "Solo Fast Retake##gm",
+                    Loc("Эскалация##gm", "Escalation##gm")
+                };
+
+                float modeBtnW = (colW - 38.0f * scale) / 3.0f;
+                for (int m = 0; m < 3; m++)
+                {
+                    bool isSel = (curMode == m);
+                    if (isSel)
+                    {
+                        ImGui::PushStyleColor(ImGuiCol_Button, MasterTheme_IsDark() ? ImVec4(0.0f, 0.55f, 0.85f, 0.95f) : ImVec4(0.85f, 0.58f, 0.14f, 0.95f));
+                        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, MasterTheme_IsDark() ? ImVec4(0.10f, 0.65f, 0.95f, 1.0f) : ImVec4(0.92f, 0.65f, 0.20f, 1.0f));
+                        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+                    }
+
+                    if (ImGui::Button(modeNames[m], ImVec2(modeBtnW, 30.0f * scale)))
+                    {
+                        SetCVarInt("amx_gamemode", m);
+                        s_iMapLaunchMode = m;
+                        char cmd[64];
+                        snprintf(cmd, sizeof(cmd), "amx_set_gamemode %d", m);
+                        ExecCmd(cmd);
+                        curMode = m;
+                    }
+
+                    if (isSel)
+                    {
+                        ImGui::PopStyleColor(3);
+                    }
+
+                    if (m < 2) ImGui::SameLine();
+                }
+
+                if (curMode == 1) // Solo Fast Retake
+                {
+                    ImGui::Spacing();
+                    ImGui::Separator();
+                    ImGui::Spacing();
+
+                    bool bRetakeAbil = GetCVarBool("retake_abilities", false);
+                    int rBots = GetCVarInt("retake_bots", 4);
+                    if (rBots < 3) rBots = 3;
+                    if (rBots > 5) rBots = 5;
+                    int rC4 = GetCVarInt("retake_c4_time", 25);
+                    if (rC4 < 15) rC4 = 15;
+                    if (rC4 > 40) rC4 = 40;
+
+                    if (ImGui::Checkbox(Loc("Способности в Retake", "Abilities in Retake"), &bRetakeAbil))
+                    {
+                        SetCVarBool("retake_abilities", bRetakeAbil);
+                        char cmd[64];
+                        snprintf(cmd, sizeof(cmd), "retake_set_config %d %d %d", bRetakeAbil ? 1 : 0, rBots, rC4);
+                        ExecCmd(cmd);
+                    }
+
+                    if (ImGui::SliderInt(Loc("Боты защиты", "Defender Bots"), &rBots, 3, 5, "%d"))
+                    {
+                        SetCVarInt("retake_bots", rBots);
+                        char cmd[64];
+                        snprintf(cmd, sizeof(cmd), "retake_set_config %d %d %d", bRetakeAbil ? 1 : 0, rBots, rC4);
+                        ExecCmd(cmd);
+                    }
+
+                    if (ImGui::SliderInt(Loc("Таймер C4", "C4 Timer"), &rC4, 15, 40, Loc("%d сек", "%d s")))
+                    {
+                        SetCVarInt("retake_c4_time", rC4);
+                        char cmd[64];
+                        snprintf(cmd, sizeof(cmd), "retake_set_config %d %d %d", bRetakeAbil ? 1 : 0, rBots, rC4);
+                        ExecCmd(cmd);
+                    }
+                }
+                else if (curMode == 2) // Escalation
+                {
+                    ImGui::Spacing();
+                    ImGui::Separator();
+                    ImGui::Spacing();
+
+                    float eBtnW = (colW - 38.0f * scale) / 3.0f;
+                    const char* escaMaps[3] = { "gauntlet_arena", "gauntlet_aqueduct", "gauntlet_foundry" };
+                    const char* escaLabels[3] = { "Arena##esca_m", "Aqueduct##esca_m", "Foundry##esca_m" };
+                    for (int i = 0; i < 3; i++)
+                    {
+                        if (ImGui::Button(escaLabels[i], ImVec2(eBtnW, 30.0f * scale)))
+                        {
+                            LaunchModeMap(2, escaMaps[i]);
+                        }
+                        if (i < 2) ImGui::SameLine();
+                    }
+                }
+
+                ImGui::Spacing();
+                ImGui::Separator();
+                ImGui::Spacing();
+
+                bool bRoundResetAbil = GetCVarBool("amx_abilities_round_reset", true);
+                if (ImGui::Checkbox(Loc("Сброс способностей каждый раунд", "Reset abilities every new round"), &bRoundResetAbil))
+                {
+                    SetCVarBool("amx_abilities_round_reset", bRoundResetAbil);
+                    char cmd[64];
+                    snprintf(cmd, sizeof(cmd), "amx_set_abilities_round_reset %d", bRoundResetAbil ? 1 : 0);
+                    ExecCmd(cmd);
+                }
+            }
+            EndCard();
+
+            ImGui::Spacing();
+
+            // 2. 5 independent DM Upgrades
+            BeginCard(Loc("Улучшения Deathmatch", "Deathmatch Upgrades"), 0, 0.0f);
+            {
+                // 1) Kill-Pulse WH
+                bool bKp = GetCVarBool("dm_killpulse", false);
+                float kpDur = GetCVarFloat("dm_killpulse_dur", 2.5f);
+                if (kpDur < 2.0f) kpDur = 2.0f;
+                if (kpDur > 3.0f) kpDur = 3.0f;
+
+                if (ImGui::Checkbox(Loc("Kill-Pulse WH (скан при фраге)", "Kill-Pulse WH (Scan on Kill)"), &bKp))
+                {
+                    SetCVarBool("dm_killpulse", bKp);
+                    char cmd[64];
+                    snprintf(cmd, sizeof(cmd), "dm_set_killpulse %d %.2f", bKp ? 1 : 0, kpDur);
+                    ExecCmd(cmd);
+                }
+
+                if (!bKp) ImGui::BeginDisabled();
+                if (ImGui::SliderFloat(Loc("Длительность Kill-Pulse", "Kill-Pulse Duration"), &kpDur, 2.0f, 3.0f, Loc("%.1f сек", "%.1f s")))
+                {
+                    SetCVarFloat("dm_killpulse_dur", kpDur);
+                    char cmd[64];
+                    snprintf(cmd, sizeof(cmd), "dm_set_killpulse %d %.2f", bKp ? 1 : 0, kpDur);
+                    ExecCmd(cmd);
+                }
+                if (!bKp) ImGui::EndDisabled();
+
+                // 2) Last Stand (<30 HP)
+                bool bLs = GetCVarBool("wm_last_stand", false);
+                float lsStr = GetCVarFloat("wm_last_stand_strength", 0.62f);
+                if (lsStr < 0.2f) lsStr = 0.2f;
+                if (lsStr > 0.95f) lsStr = 0.95f;
+
+                if (ImGui::Checkbox(Loc("Last Stand (<30 HP виньетка)", "Last Stand (<30 HP Vignette)"), &bLs))
+                {
+                    SetCVarBool("wm_last_stand", bLs);
+                    if (GetCVarFloat("wm_last_stand_hp", 30.0f) < 30.0f)
+                        SetCVarFloat("wm_last_stand_hp", 30.0f);
+                }
+
+                if (!bLs) ImGui::BeginDisabled();
+                if (ImGui::SliderFloat(Loc("Интенсивность Last Stand", "Last Stand Strength"), &lsStr, 0.20f, 0.95f, "%.2f"))
+                {
+                    SetCVarFloat("wm_last_stand_strength", lsStr);
+                }
+                if (!bLs) ImGui::EndDisabled();
+
+                // 3) Bounty Target
+                bool bBounty = GetCVarBool("dm_bounty", false);
+                int wpnMode = GetCVarInt("dm_bounty_weapon_mode", 1);
+                if (wpnMode < 0 || wpnMode > 2) wpnMode = 1;
+
+                if (ImGui::Checkbox(Loc("Охота за целью (Bounty)", "Bounty Target Hunt"), &bBounty))
+                {
+                    SetCVarBool("dm_bounty", bBounty);
+                    char cmd[64];
+                    snprintf(cmd, sizeof(cmd), "dm_set_bounty %d %d", bBounty ? 1 : 0, wpnMode);
+                    ExecCmd(cmd);
+                }
+
+                if (!bBounty) ImGui::BeginDisabled();
+                const char* bountyWpnModes[] = {
+                    Loc("Сохранять", "Keep"),
+                    Loc("Случайное", "Random"),
+                    Loc("По кругу", "Cycle")
+                };
+                if (ImGui::Combo(Loc("Оружие за Bounty", "Bounty Weapon"), &wpnMode, bountyWpnModes, 3))
+                {
+                    SetCVarInt("dm_bounty_weapon_mode", wpnMode);
+                    char cmd[64];
+                    snprintf(cmd, sizeof(cmd), "dm_set_bounty %d %d", bBounty ? 1 : 0, wpnMode);
+                    ExecCmd(cmd);
+                }
+                if (!bBounty) ImGui::EndDisabled();
+
+                // 4) Smart Spawn Density
+                bool bSmartSpawn = GetCVarBool("csdm_smart_spawn", true);
+                if (ImGui::Checkbox(Loc("Умный спавн ботов (500–1400u)", "Smart Bot Spawn (500-1400u)"), &bSmartSpawn))
+                {
+                    SetCVarBool("csdm_smart_spawn", bSmartSpawn);
+                    char cmd[64];
+                    snprintf(cmd, sizeof(cmd), "csdm_set_smart_spawn %d", bSmartSpawn ? 1 : 0);
+                    ExecCmd(cmd);
+                }
+
+                // 5) Headshot Refill
+                bool bHsRefill = GetCVarBool("dm_hs_refill", false);
+                if (ImGui::Checkbox(Loc("Хэдшот: полная обойма + 25 HP", "Headshot: Full Clip + 25 HP"), &bHsRefill))
+                {
+                    SetCVarBool("dm_hs_refill", bHsRefill);
+                    char cmd[64];
+                    snprintf(cmd, sizeof(cmd), "dm_set_hs_refill %d", bHsRefill ? 1 : 0);
+                    ExecCmd(cmd);
+                }
+            }
+            EndCard();
+
+            ImGui::Spacing();
+
+            // 3. Existing CSDM Bot Management
             BeginCard(Loc("Управление CSDM Ботами", "CSDM Bot Management"), 0, 0.0f);
             {
                 if (ImGui::Button(Loc("[+] Добавить бота", "[+] Add Bot"), ImVec2(160.0f * scale, 32.0f * scale)))
@@ -3640,11 +4416,6 @@ static void DrawTab_Maps(float scale)
                 }
 
                 ImGui::PopStyleColor(4);
-
-                ImGui::Spacing();
-                ImGui::TextColored(ImVec4(0.70f, 0.70f, 0.70f, 1.0f), "%s",
-                    Loc("Мгновенно убивает вашего персонажа для быстрого респавна на карте.",
-                        "Instantly eliminates your character for rapid respawn on the map."));
             }
             EndCard();
         }
@@ -3716,6 +4487,43 @@ static void DrawTab_Maps(float scale)
                         ImGui::PopStyleColor(3);
                     }
 
+                    if (i < 2) ImGui::SameLine();
+                }
+            }
+            EndCard();
+
+            ImGui::Spacing();
+
+            BeginCard(Loc("Быстрый запуск режима", "Quick Mode Launch"), 0, 0.0f);
+            {
+                float qBtnW = (colW - 36.0f * scale) / 3.0f;
+                const char* quickMaps[3] = { "de_dust2", "de_mirage", "de_inferno" };
+                const char* quickLabels[3] = { "Dust2", "Mirage", "Inferno" };
+
+                ImGui::Text("%s", "Solo Fast Retake:");
+                for (int i = 0; i < 3; i++)
+                {
+                    char btnLbl[64];
+                    snprintf(btnLbl, sizeof(btnLbl), "%s##q_rtk", quickLabels[i]);
+                    if (ImGui::Button(btnLbl, ImVec2(qBtnW, 28.0f * scale)))
+                    {
+                        LaunchModeMap(1, quickMaps[i]);
+                    }
+                    if (i < 2) ImGui::SameLine();
+                }
+
+                ImGui::Spacing();
+                ImGui::Text("%s", Loc("Эскалация:", "Escalation:"));
+                const char* escaQuickMaps[3] = { "gauntlet_arena", "gauntlet_aqueduct", "gauntlet_foundry" };
+                const char* escaQuickLabels[3] = { "Arena", "Aqueduct", "Foundry" };
+                for (int i = 0; i < 3; i++)
+                {
+                    char btnLbl[64];
+                    snprintf(btnLbl, sizeof(btnLbl), "%s##q_esca", escaQuickLabels[i]);
+                    if (ImGui::Button(btnLbl, ImVec2(qBtnW, 28.0f * scale)))
+                    {
+                        LaunchModeMap(2, escaQuickMaps[i]);
+                    }
                     if (i < 2) ImGui::SameLine();
                 }
             }

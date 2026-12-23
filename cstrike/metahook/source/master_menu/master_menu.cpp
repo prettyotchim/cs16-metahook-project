@@ -248,6 +248,9 @@ static const CVarConfigDef s_CVarConfigTable[] = {
     // [World]
     { "World", "enable", "wm_enable", "1" },
     { "World", "winter_dust", "wm_winter_dust", "1" },
+    { "World", "last_stand", "wm_last_stand", "0" },
+    { "World", "last_stand_hp", "wm_last_stand_hp", "30" },
+    { "World", "last_stand_strength", "wm_last_stand_strength", "0.62" },
     { "World", "grading", "wm_grading", "1" },
     { "World", "sky_exclude_grading", "wm_sky_exclude_grading", "1" },
     { "World", "saturation", "wm_saturation", "1.25" },
@@ -292,7 +295,51 @@ static const CVarConfigDef s_CVarConfigTable[] = {
     { "World", "fog_height_start", "wm_fog_height_start", "-200.0" },
     { "World", "fog_height_end", "wm_fog_height_end", "400.0" },
     { "World", "render_scale", "wm_render_scale", "0" },
+    { "World", "auto_3k_scale", "wm_3k_autoscale", "2" },
     { "World", "fast_sharpen", "wm_fast_sharpen", "1" },
+
+    // [World - Viewmodel, Chrome Targets & Skin Lighting]
+    { "World", "viewmodel_exclude", "wm_viewmodel_exclude", "1" },
+    { "World", "chrome_viewmodel", "wm_chrome_viewmodel", "0" },
+    { "World", "chrome_players", "wm_chrome_players", "0" },
+    { "World", "chrome_weapons", "wm_chrome_weapons", "1" },
+    { "World", "chrome_props", "wm_chrome_props", "1" },
+    { "World", "chrome_brushes", "wm_chrome_brushes", "1" },
+    { "World", "chrome_world", "wm_chrome_world", "1" },
+    { "World", "skin_light", "wm_skin_light", "1" },
+    { "World", "skin_light_players", "wm_skin_light_players", "0" },
+    { "World", "skin_rim_intensity", "wm_skin_rim_intensity", "0.65" },
+    { "World", "skin_spec_intensity", "wm_skin_spec_intensity", "0.70" },
+
+    // [World - Procedural Sky & Volumetric God Rays]
+    { "World", "proc_sky", "wm_proc_sky", "1" },
+    { "World", "sky_cloud_cov", "wm_sky_cloud_cov", "0.48" },
+    { "World", "sky_cloud_speed", "wm_sky_cloud_speed", "1.0" },
+    { "World", "sky_sun_elev", "wm_sky_sun_elev", "32.0" },
+    { "World", "sky_sun_azim", "wm_sky_sun_azim", "42.0" },
+    { "World", "godrays", "wm_godrays", "1" },
+    { "World", "godrays_intensity", "wm_godrays_intensity", "0.45" },
+    { "World", "godrays_decay", "wm_godrays_decay", "0.95" },
+
+    // [World - Realistic Water & Wet Puddles SSR]
+    { "World", "water", "wm_water", "1" },
+    { "World", "water_wave_scale", "wm_water_wave_scale", "1.0" },
+    { "World", "water_clarity", "wm_water_clarity", "1.0" },
+    { "World", "water_refract", "wm_water_refract", "1.0" },
+    { "World", "water_foam", "wm_water_foam", "1.0" },
+    { "World", "puddles", "wm_puddles", "0" },
+    { "World", "puddle_coverage", "wm_puddle_coverage", "0.45" },
+    { "World", "puddle_reflect", "wm_puddle_reflect", "0.75" },
+    { "World", "puddle_rain", "wm_puddle_rain", "0.60" },
+
+    // [World - GTAO Contact Shadows & Dual Kawase Bloom]
+    { "World", "gtao", "wm_gtao", "1" },
+    { "World", "gtao_intensity", "wm_gtao_intensity", "0.75" },
+    { "World", "gtao_radius", "wm_gtao_radius", "28.0" },
+    { "World", "bloom", "wm_bloom", "1" },
+    { "World", "bloom_intensity", "wm_bloom_intensity", "0.55" },
+    { "World", "bloom_threshold", "wm_bloom_threshold", "0.78" },
+    { "World", "bloom_spread", "wm_bloom_spread", "1.0" },
 
     // [Particles]
     { "Particles", "enable", "wm_part_enable", "0" },
@@ -311,6 +358,24 @@ static const CVarConfigDef s_CVarConfigTable[] = {
     { "Particles", "color_a", "wm_part_color_a", "0.80" },
     { "Particles", "glow", "wm_part_glow", "1.3" },
     { "Particles", "custom_path", "wm_part_custom_path", "" },
+
+    // [Weather - GPU Atmospheric Rain, Storm, Snowfall, Blizzard & Ambient Audio]
+    { "Weather", "weather_mode", "wm_weather_mode", "0" },
+    { "Weather", "weather_intensity", "wm_weather_intensity", "1.0" },
+    { "Weather", "weather_wind", "wm_weather_wind", "0.65" },
+    { "Weather", "weather_wind_dir", "wm_weather_wind_dir", "35.0" },
+    { "Weather", "weather_size", "wm_weather_size", "1.0" },
+    { "Weather", "weather_roof_clip", "wm_weather_roof_clip", "1" },
+    { "Weather", "weather_lens_drops", "wm_weather_lens_drops", "1" },
+    { "Weather", "weather_lens_strength", "wm_weather_lens_strength", "0.75" },
+    { "Weather", "weather_lightning", "wm_weather_lightning", "1" },
+    { "Weather", "weather_lightning_freq", "wm_weather_lightning_freq", "1.0" },
+    { "Weather", "weather_snow_cover", "wm_weather_snow_cover", "1" },
+    { "Weather", "weather_snow_amount", "wm_weather_snow_amount", "0.75" },
+    { "Weather", "weather_atmosphere", "wm_weather_atmosphere", "1.0" },
+    { "Weather", "weather_sound", "wm_weather_sound", "1" },
+    { "Weather", "weather_sound_vol", "wm_weather_sound_vol", "0.35" },
+    { "Weather", "weather_sound_muffle", "wm_weather_sound_muffle", "1" },
 
     // [MotionBlur]
     { "MotionBlur", "enable", "ch_mb_enable", "1" },
@@ -373,6 +438,16 @@ static const CVarConfigDef s_CVarConfigTable[] = {
     { "CSDM", "secondary_idx", "csdm_secondary_idx", "0" },
     { "CSDM", "gungame", "csdm_gungame", "0" },
     { "CSDM", "visual_spawns", "csdm_visual_spawns", "1" },
+    { "CSDM", "smart_spawn", "csdm_smart_spawn", "1" },
+    { "CSDM", "dm_killpulse", "dm_killpulse", "0" },
+    { "CSDM", "dm_killpulse_dur", "dm_killpulse_dur", "2.5" },
+    { "CSDM", "dm_bounty", "dm_bounty", "0" },
+    { "CSDM", "dm_bounty_weapon_mode", "dm_bounty_weapon_mode", "1" },
+    { "CSDM", "dm_hs_refill", "dm_hs_refill", "0" },
+    { "CSDM", "retake_abilities", "retake_abilities", "0" },
+    { "CSDM", "retake_bots", "retake_bots", "4" },
+    { "CSDM", "retake_c4_time", "retake_c4_time", "25" },
+    { "CSDM", "abilities_round_reset", "amx_abilities_round_reset", "1" },
 
     // [Security]
     { "Security", "block_vac", "mm_block_vac", "1" },
@@ -800,8 +875,71 @@ void MasterMenu_InspectThink(void)
     }
 }
 
+static bool s_bPendingServerSync = false;
+
+static void MasterMenu_SyncServerSettings(void)
+{
+    if (!s_bPendingServerSync)
+        return;
+
+    if (!gEngfuncs.GetLocalPlayer || !gEngfuncs.pfnClientCmd)
+        return;
+
+    cl_entity_t* pLocal = gEngfuncs.GetLocalPlayer();
+    if (!pLocal || pLocal->index < 1 || pLocal->index > 32)
+        return;
+
+    s_bPendingServerSync = false;
+
+    auto GetCVF = [](const char* name, float defVal) -> float {
+        if (gEngfuncs.pfnGetCvarPointer)
+        {
+            cvar_t* cv = gEngfuncs.pfnGetCvarPointer(name);
+            if (cv) return cv->value;
+        }
+        return defVal;
+    };
+
+    int kp = (GetCVF("dm_killpulse", 0.0f) > 0.0f) ? 1 : 0;
+    float kpDur = GetCVF("dm_killpulse_dur", 2.5f);
+    if (kpDur < 2.0f) kpDur = 2.0f;
+    if (kpDur > 3.0f) kpDur = 3.0f;
+
+    int bounty = (GetCVF("dm_bounty", 0.0f) > 0.0f) ? 1 : 0;
+    int bountyWpn = (int)(GetCVF("dm_bounty_weapon_mode", 1.0f) + 0.5f);
+    if (bountyWpn < 0) bountyWpn = 0;
+    if (bountyWpn > 2) bountyWpn = 2;
+
+    int smartSpawn = (GetCVF("csdm_smart_spawn", 1.0f) > 0.0f) ? 1 : 0;
+    int hsRefill = (GetCVF("dm_hs_refill", 0.0f) > 0.0f) ? 1 : 0;
+
+    int retakeAbil = (GetCVF("retake_abilities", 0.0f) > 0.0f) ? 1 : 0;
+    int retakeBots = (int)(GetCVF("retake_bots", 4.0f) + 0.5f);
+    if (retakeBots < 3) retakeBots = 3;
+    if (retakeBots > 5) retakeBots = 5;
+    int retakeC4 = (int)(GetCVF("retake_c4_time", 25.0f) + 0.5f);
+    if (retakeC4 < 15) retakeC4 = 15;
+    if (retakeC4 > 40) retakeC4 = 40;
+    int roundResetAbil = (GetCVF("amx_abilities_round_reset", 1.0f) > 0.0f) ? 1 : 0;
+
+    char cmd[128];
+    snprintf(cmd, sizeof(cmd), "dm_set_killpulse %d %.2f\n", kp, kpDur);
+    gEngfuncs.pfnClientCmd(cmd);
+    snprintf(cmd, sizeof(cmd), "dm_set_bounty %d %d\n", bounty, bountyWpn);
+    gEngfuncs.pfnClientCmd(cmd);
+    snprintf(cmd, sizeof(cmd), "csdm_set_smart_spawn %d\n", smartSpawn);
+    gEngfuncs.pfnClientCmd(cmd);
+    snprintf(cmd, sizeof(cmd), "dm_set_hs_refill %d\n", hsRefill);
+    gEngfuncs.pfnClientCmd(cmd);
+    snprintf(cmd, sizeof(cmd), "retake_set_config %d %d %d\n", retakeAbil, retakeBots, retakeC4);
+    gEngfuncs.pfnClientCmd(cmd);
+    snprintf(cmd, sizeof(cmd), "amx_set_abilities_round_reset %d\n", roundResetAbil);
+    gEngfuncs.pfnClientCmd(cmd);
+}
+
 void MasterMenu_ResetInspect(void)
 {
+    s_bPendingServerSync = true;
     s_flInspectEndTime = 0.0f;
     s_iInspectSequence = -1;
     s_iOldViewSequence = -1;
@@ -1069,7 +1207,14 @@ static void Cmd_WMReset(void)
     if (gEngfuncs.Cvar_SetValue)
     {
         gEngfuncs.Cvar_SetValue("wm_enable", 1.0f);
+        gEngfuncs.Cvar_SetValue("wm_winter_dust", 1.0f);
+        gEngfuncs.Cvar_SetValue("wm_last_stand", 0.0f);
+        gEngfuncs.Cvar_SetValue("wm_last_stand_hp", 30.0f);
+        gEngfuncs.Cvar_SetValue("wm_last_stand_strength", 0.62f);
+        gEngfuncs.Cvar_SetValue("wm_viewmodel_exclude", 1.0f);
+
         gEngfuncs.Cvar_SetValue("wm_grading", 1.0f);
+        gEngfuncs.Cvar_SetValue("wm_sky_exclude_grading", 1.0f);
         gEngfuncs.Cvar_SetValue("wm_saturation", 1.25f);
         gEngfuncs.Cvar_SetValue("wm_contrast", 1.15f);
         gEngfuncs.Cvar_SetValue("wm_brightness", 1.05f);
@@ -1081,9 +1226,29 @@ static void Cmd_WMReset(void)
         gEngfuncs.Cvar_SetValue("wm_sunset_warmth", 0.75f);
         gEngfuncs.Cvar_SetValue("wm_asphalt", 0.0f);
         gEngfuncs.Cvar_SetValue("wm_asphalt_darkness", 0.50f);
+
         gEngfuncs.Cvar_SetValue("wm_neon_grid", 0.0f);
+        gEngfuncs.Cvar_SetValue("wm_neon_grid_spacing", 64.0f);
+        gEngfuncs.Cvar_SetValue("wm_neon_grid_width", 1.2f);
+        gEngfuncs.Cvar_SetValue("wm_neon_intensity", 1.2f);
+        gEngfuncs.Cvar_SetValue("wm_neon_exclude_sky", 1.0f);
+
         gEngfuncs.Cvar_SetValue("wm_chrome", 0.0f);
-        gEngfuncs.Cvar_SetValue("wm_sky_exclude_grading", 1.0f);
+        gEngfuncs.Cvar_SetValue("wm_chrome_style", 0.0f);
+        gEngfuncs.Cvar_SetValue("wm_chrome_reflectivity", 0.75f);
+        gEngfuncs.Cvar_SetValue("wm_chrome_fresnel", 2.5f);
+        gEngfuncs.Cvar_SetValue("wm_chrome_viewmodel", 0.0f);
+        gEngfuncs.Cvar_SetValue("wm_chrome_players", 0.0f);
+        gEngfuncs.Cvar_SetValue("wm_chrome_weapons", 1.0f);
+        gEngfuncs.Cvar_SetValue("wm_chrome_props", 1.0f);
+        gEngfuncs.Cvar_SetValue("wm_chrome_brushes", 1.0f);
+        gEngfuncs.Cvar_SetValue("wm_chrome_world", 1.0f);
+
+        gEngfuncs.Cvar_SetValue("wm_skin_light", 1.0f);
+        gEngfuncs.Cvar_SetValue("wm_skin_light_players", 0.0f);
+        gEngfuncs.Cvar_SetValue("wm_skin_rim_intensity", 0.65f);
+        gEngfuncs.Cvar_SetValue("wm_skin_spec_intensity", 0.70f);
+
         gEngfuncs.Cvar_SetValue("wm_custom_sky_enable", 0.0f);
         if (gEngfuncs.Cvar_Set)
             gEngfuncs.Cvar_Set("wm_custom_sky_path", "");
@@ -1092,6 +1257,37 @@ static void Cmd_WMReset(void)
         gEngfuncs.Cvar_SetValue("wm_custom_sky_rotation_speed", 0.0f);
         gEngfuncs.Cvar_SetValue("wm_custom_sky_horizon", 0.0f);
         gEngfuncs.Cvar_SetValue("wm_custom_sky_anim_speed", 1.0f);
+
+        gEngfuncs.Cvar_SetValue("wm_proc_sky", 1.0f);
+        gEngfuncs.Cvar_SetValue("wm_sky_cloud_cov", 0.48f);
+        gEngfuncs.Cvar_SetValue("wm_sky_cloud_speed", 1.0f);
+        gEngfuncs.Cvar_SetValue("wm_sky_sun_elev", 32.0f);
+        gEngfuncs.Cvar_SetValue("wm_sky_sun_azim", 42.0f);
+
+        gEngfuncs.Cvar_SetValue("wm_godrays", 1.0f);
+        gEngfuncs.Cvar_SetValue("wm_godrays_intensity", 0.45f);
+        gEngfuncs.Cvar_SetValue("wm_godrays_decay", 0.95f);
+
+        gEngfuncs.Cvar_SetValue("wm_water", 1.0f);
+        gEngfuncs.Cvar_SetValue("wm_water_wave_scale", 1.0f);
+        gEngfuncs.Cvar_SetValue("wm_water_clarity", 1.0f);
+        gEngfuncs.Cvar_SetValue("wm_water_refract", 1.0f);
+        gEngfuncs.Cvar_SetValue("wm_water_foam", 1.0f);
+
+        gEngfuncs.Cvar_SetValue("wm_puddles", 0.0f);
+        gEngfuncs.Cvar_SetValue("wm_puddle_coverage", 0.45f);
+        gEngfuncs.Cvar_SetValue("wm_puddle_reflect", 0.75f);
+        gEngfuncs.Cvar_SetValue("wm_puddle_rain", 0.60f);
+
+        gEngfuncs.Cvar_SetValue("wm_gtao", 1.0f);
+        gEngfuncs.Cvar_SetValue("wm_gtao_intensity", 0.75f);
+        gEngfuncs.Cvar_SetValue("wm_gtao_radius", 28.0f);
+
+        gEngfuncs.Cvar_SetValue("wm_bloom", 1.0f);
+        gEngfuncs.Cvar_SetValue("wm_bloom_intensity", 0.55f);
+        gEngfuncs.Cvar_SetValue("wm_bloom_threshold", 0.78f);
+        gEngfuncs.Cvar_SetValue("wm_bloom_spread", 1.0f);
+
         gEngfuncs.Cvar_SetValue("wm_fog", 0.0f);
         gEngfuncs.Cvar_SetValue("wm_fog_preset", 0.0f);
         gEngfuncs.Cvar_SetValue("wm_fog_density", 0.60f);
@@ -1106,6 +1302,27 @@ static void Cmd_WMReset(void)
         gEngfuncs.Cvar_SetValue("wm_fog_height_enable", 0.0f);
         gEngfuncs.Cvar_SetValue("wm_fog_height_start", -200.0f);
         gEngfuncs.Cvar_SetValue("wm_fog_height_end", 400.0f);
+
+        gEngfuncs.Cvar_SetValue("wm_render_scale", 0.0f);
+        gEngfuncs.Cvar_SetValue("wm_3k_autoscale", 2.0f);
+        gEngfuncs.Cvar_SetValue("wm_fast_sharpen", 1.0f);
+
+        gEngfuncs.Cvar_SetValue("wm_weather_mode", 0.0f);
+        gEngfuncs.Cvar_SetValue("wm_weather_intensity", 1.0f);
+        gEngfuncs.Cvar_SetValue("wm_weather_wind", 0.65f);
+        gEngfuncs.Cvar_SetValue("wm_weather_wind_dir", 35.0f);
+        gEngfuncs.Cvar_SetValue("wm_weather_size", 1.0f);
+        gEngfuncs.Cvar_SetValue("wm_weather_roof_clip", 1.0f);
+        gEngfuncs.Cvar_SetValue("wm_weather_lens_drops", 1.0f);
+        gEngfuncs.Cvar_SetValue("wm_weather_lens_strength", 0.75f);
+        gEngfuncs.Cvar_SetValue("wm_weather_lightning", 1.0f);
+        gEngfuncs.Cvar_SetValue("wm_weather_lightning_freq", 1.0f);
+        gEngfuncs.Cvar_SetValue("wm_weather_snow_cover", 1.0f);
+        gEngfuncs.Cvar_SetValue("wm_weather_snow_amount", 0.75f);
+        gEngfuncs.Cvar_SetValue("wm_weather_atmosphere", 1.0f);
+        gEngfuncs.Cvar_SetValue("wm_weather_sound", 1.0f);
+        gEngfuncs.Cvar_SetValue("wm_weather_sound_vol", 0.35f);
+        gEngfuncs.Cvar_SetValue("wm_weather_sound_muffle", 1.0f);
 
         gEngfuncs.Cvar_SetValue("wm_part_enable", 0.0f);
         gEngfuncs.Cvar_SetValue("wm_part_preset", 1.0f);
@@ -1480,6 +1697,7 @@ static void Hooked_Connect(void)
 
 void MasterMenu_InitVACShield(void)
 {
+    s_bPendingServerSync = true;
     if (!s_bWSAInitialized)
     {
         WSADATA wsa;
@@ -1556,6 +1774,8 @@ void MasterMenu_ShutdownVACShield(void)
 
 void MasterMenu_CheckInGameVAC(void)
 {
+    MasterMenu_SyncServerSettings();
+
     cvar_t *cvBlock = gEngfuncs.pfnGetCvarPointer ? gEngfuncs.pfnGetCvarPointer("mm_block_vac") : NULL;
     bool bBlockVAC = cvBlock ? (cvBlock->value != 0.0f) : g_MasterSettings.block_vac;
     if (!bBlockVAC)
@@ -1639,17 +1859,25 @@ static void MasterMenu_RegisterCVar(const char *name, const char *defaultValue, 
     }
 }
 
+static void MasterMenu_RegisterAllCVars(void)
+{
+    // Register all persisted CVars from all tabs with FCVAR_ARCHIVE
+    for (int i = 0; i < s_NumCVarConfigs; i++)
+    {
+        MasterMenu_RegisterCVar(s_CVarConfigTable[i].cvarName, s_CVarConfigTable[i].defValue, FCVAR_ARCHIVE);
+    }
+
+    // Authoritative active game mode: cold start always defaults to 0 (DM), never persisted or auto-pushed
+    MasterMenu_RegisterCVar("amx_gamemode", "0", 0);
+}
+
 void MasterMenu_RegisterCommands(void)
 {
     static bool s_bRegistered = false;
     if (s_bRegistered)
         return;
 
-    // Register all CVars from all tabs with FCVAR_ARCHIVE
-    for (int i = 0; i < s_NumCVarConfigs; i++)
-    {
-        MasterMenu_RegisterCVar(s_CVarConfigTable[i].cvarName, s_CVarConfigTable[i].defValue, FCVAR_ARCHIVE);
-    }
+    MasterMenu_RegisterAllCVars();
 
     if (gEngfuncs.pfnAddCommand)
     {
@@ -1849,6 +2077,7 @@ static void SyncWorldModIni(void)
     fprintf(fp, "[General]\n");
     fprintf(fp, "master_enable=%s\n", GetCVarValueSafe("wm_enable", "1"));
     fprintf(fp, "winter_dust=%s\n", GetCVarValueSafe("wm_winter_dust", "1"));
+    fprintf(fp, "viewmodel_exclude=%s\n", GetCVarValueSafe("wm_viewmodel_exclude", "1"));
     fprintf(fp, "menu_key=0\n\n");
 
     fprintf(fp, "[Lighting]\n");
@@ -1872,14 +2101,32 @@ static void SyncWorldModIni(void)
     fprintf(fp, "neon_intensity=%s\n", GetCVarValueSafe("wm_neon_intensity", "1.20"));
     fprintf(fp, "neon_exclude_sky=%s\n", GetCVarValueSafe("wm_neon_exclude_sky", "1"));
     fprintf(fp, "props_chrome_enable=%s\n", GetCVarValueSafe("wm_chrome", "0"));
-    fprintf(fp, "chrome_apply_props=1\n");
-    fprintf(fp, "chrome_apply_viewmodel=0\n");
-    fprintf(fp, "chrome_apply_weapons=0\n");
-    fprintf(fp, "chrome_apply_players=0\n");
+    fprintf(fp, "chrome_apply_props=%s\n", GetCVarValueSafe("wm_chrome_props", "1"));
+    fprintf(fp, "chrome_apply_viewmodel=%s\n", GetCVarValueSafe("wm_chrome_viewmodel", "0"));
+    fprintf(fp, "chrome_apply_weapons=%s\n", GetCVarValueSafe("wm_chrome_weapons", "1"));
+    fprintf(fp, "chrome_apply_players=%s\n", GetCVarValueSafe("wm_chrome_players", "0"));
+    fprintf(fp, "chrome_apply_brushes=%s\n", GetCVarValueSafe("wm_chrome_brushes", "1"));
+    fprintf(fp, "chrome_apply_world=%s\n", GetCVarValueSafe("wm_chrome_world", "1"));
     fprintf(fp, "chrome_style=%s\n", GetCVarValueSafe("wm_chrome_style", "0"));
     fprintf(fp, "chrome_reflectivity=%s\n", GetCVarValueSafe("wm_chrome_reflectivity", "0.750"));
     fprintf(fp, "chrome_fresnel=%s\n", GetCVarValueSafe("wm_chrome_fresnel", "2.500"));
-    fprintf(fp, "chrome_tint=0.850,0.920,1.000\n\n");
+    int chromeStyle = atoi(GetCVarValueSafe("wm_chrome_style", "0"));
+    const char* chromeTint = "0.880,0.930,1.000";
+    switch (chromeStyle)
+    {
+    case 0: chromeTint = "0.880,0.930,1.000"; break;
+    case 1: chromeTint = "1.000,0.820,0.350"; break;
+    case 2: chromeTint = "0.950,0.520,0.280"; break;
+    case 3: chromeTint = "0.250,0.680,1.000"; break;
+    case 4: chromeTint = "0.920,0.920,0.960"; break;
+    case 5: chromeTint = "0.250,0.980,0.580"; break;
+    default: chromeTint = "0.880,0.930,1.000"; break;
+    }
+    fprintf(fp, "chrome_tint=%s\n", chromeTint);
+    fprintf(fp, "skin_light=%s\n", GetCVarValueSafe("wm_skin_light", "1"));
+    fprintf(fp, "skin_light_players=%s\n", GetCVarValueSafe("wm_skin_light_players", "0"));
+    fprintf(fp, "skin_rim_intensity=%s\n", GetCVarValueSafe("wm_skin_rim_intensity", "0.65"));
+    fprintf(fp, "skin_spec_intensity=%s\n\n", GetCVarValueSafe("wm_skin_spec_intensity", "0.70"));
 
     fprintf(fp, "[ColorGrading]\n");
     fprintf(fp, "grading_enable=%s\n", GetCVarValueSafe("wm_grading", "1"));
@@ -1894,6 +2141,7 @@ static void SyncWorldModIni(void)
     fprintf(fp, "[Performance]\n");
     fprintf(fp, "backend_mode=0\n");
     fprintf(fp, "render_scale=%s\n", GetCVarValueSafe("wm_render_scale", "0"));
+    fprintf(fp, "auto_3k_scale=%s\n", GetCVarValueSafe("wm_3k_autoscale", "2"));
     fprintf(fp, "fast_sharpen=%s\n\n", GetCVarValueSafe("wm_fast_sharpen", "1"));
 
     fprintf(fp, "[MotionBlur]\n");
@@ -1911,7 +2159,35 @@ static void SyncWorldModIni(void)
     fprintf(fp, "custom_sky_brightness=%s\n", GetCVarValueSafe("wm_custom_sky_brightness", "1.00"));
     fprintf(fp, "custom_sky_rotation_speed=%s\n", GetCVarValueSafe("wm_custom_sky_rotation_speed", "0.00"));
     fprintf(fp, "custom_sky_horizon=%s\n", GetCVarValueSafe("wm_custom_sky_horizon", "0.00"));
-    fprintf(fp, "custom_sky_anim_speed=%s\n\n", GetCVarValueSafe("wm_custom_sky_anim_speed", "1.00"));
+    fprintf(fp, "custom_sky_anim_speed=%s\n", GetCVarValueSafe("wm_custom_sky_anim_speed", "1.00"));
+    fprintf(fp, "proc_sky=%s\n", GetCVarValueSafe("wm_proc_sky", "1"));
+    fprintf(fp, "sky_cloud_cov=%s\n", GetCVarValueSafe("wm_sky_cloud_cov", "0.48"));
+    fprintf(fp, "sky_cloud_speed=%s\n", GetCVarValueSafe("wm_sky_cloud_speed", "1.00"));
+    fprintf(fp, "sky_sun_elev=%s\n", GetCVarValueSafe("wm_sky_sun_elev", "32.0"));
+    fprintf(fp, "sky_sun_azim=%s\n", GetCVarValueSafe("wm_sky_sun_azim", "42.0"));
+    fprintf(fp, "godrays=%s\n", GetCVarValueSafe("wm_godrays", "1"));
+    fprintf(fp, "godrays_intensity=%s\n", GetCVarValueSafe("wm_godrays_intensity", "0.45"));
+    fprintf(fp, "godrays_decay=%s\n\n", GetCVarValueSafe("wm_godrays_decay", "0.95"));
+
+    fprintf(fp, "[Water]\n");
+    fprintf(fp, "water=%s\n", GetCVarValueSafe("wm_water", "1"));
+    fprintf(fp, "water_wave_scale=%s\n", GetCVarValueSafe("wm_water_wave_scale", "1.0"));
+    fprintf(fp, "water_clarity=%s\n", GetCVarValueSafe("wm_water_clarity", "1.0"));
+    fprintf(fp, "water_refract=%s\n", GetCVarValueSafe("wm_water_refract", "1.0"));
+    fprintf(fp, "water_foam=%s\n", GetCVarValueSafe("wm_water_foam", "1.0"));
+    fprintf(fp, "puddles=%s\n", GetCVarValueSafe("wm_puddles", "0"));
+    fprintf(fp, "puddle_coverage=%s\n", GetCVarValueSafe("wm_puddle_coverage", "0.45"));
+    fprintf(fp, "puddle_reflect=%s\n", GetCVarValueSafe("wm_puddle_reflect", "0.75"));
+    fprintf(fp, "puddle_rain=%s\n\n", GetCVarValueSafe("wm_puddle_rain", "0.60"));
+
+    fprintf(fp, "[PostFX]\n");
+    fprintf(fp, "gtao=%s\n", GetCVarValueSafe("wm_gtao", "1"));
+    fprintf(fp, "gtao_intensity=%s\n", GetCVarValueSafe("wm_gtao_intensity", "0.75"));
+    fprintf(fp, "gtao_radius=%s\n", GetCVarValueSafe("wm_gtao_radius", "28.0"));
+    fprintf(fp, "bloom=%s\n", GetCVarValueSafe("wm_bloom", "1"));
+    fprintf(fp, "bloom_intensity=%s\n", GetCVarValueSafe("wm_bloom_intensity", "0.55"));
+    fprintf(fp, "bloom_threshold=%s\n", GetCVarValueSafe("wm_bloom_threshold", "0.78"));
+    fprintf(fp, "bloom_spread=%s\n\n", GetCVarValueSafe("wm_bloom_spread", "1.0"));
 
     fprintf(fp, "[Fog]\n");
     fprintf(fp, "fog_enable=%s\n", GetCVarValueSafe("wm_fog", "0"));
@@ -1948,7 +2224,25 @@ static void SyncWorldModIni(void)
             GetCVarValueSafe("wm_part_color_b", "0.450"),
             GetCVarValueSafe("wm_part_color_a", "0.800"));
     fprintf(fp, "particle_glow=%s\n", GetCVarValueSafe("wm_part_glow", "1.30"));
-    fprintf(fp, "particle_custom_path=%s\n", GetCVarValueSafe("wm_part_custom_path", ""));
+    fprintf(fp, "particle_custom_path=%s\n\n", GetCVarValueSafe("wm_part_custom_path", ""));
+
+    fprintf(fp, "[Weather]\n");
+    fprintf(fp, "weather_mode=%s\n", GetCVarValueSafe("wm_weather_mode", "0"));
+    fprintf(fp, "weather_intensity=%s\n", GetCVarValueSafe("wm_weather_intensity", "1.00"));
+    fprintf(fp, "weather_wind=%s\n", GetCVarValueSafe("wm_weather_wind", "0.65"));
+    fprintf(fp, "weather_wind_dir=%s\n", GetCVarValueSafe("wm_weather_wind_dir", "35.0"));
+    fprintf(fp, "weather_size=%s\n", GetCVarValueSafe("wm_weather_size", "1.00"));
+    fprintf(fp, "weather_roof_clip=%s\n", GetCVarValueSafe("wm_weather_roof_clip", "1"));
+    fprintf(fp, "weather_lens_drops=%s\n", GetCVarValueSafe("wm_weather_lens_drops", "1"));
+    fprintf(fp, "weather_lens_strength=%s\n", GetCVarValueSafe("wm_weather_lens_strength", "0.75"));
+    fprintf(fp, "weather_lightning=%s\n", GetCVarValueSafe("wm_weather_lightning", "1"));
+    fprintf(fp, "weather_lightning_freq=%s\n", GetCVarValueSafe("wm_weather_lightning_freq", "1.00"));
+    fprintf(fp, "weather_snow_cover=%s\n", GetCVarValueSafe("wm_weather_snow_cover", "1"));
+    fprintf(fp, "weather_snow_amount=%s\n", GetCVarValueSafe("wm_weather_snow_amount", "0.75"));
+    fprintf(fp, "weather_atmosphere=%s\n", GetCVarValueSafe("wm_weather_atmosphere", "1.00"));
+    fprintf(fp, "weather_sound=%s\n", GetCVarValueSafe("wm_weather_sound", "1"));
+    fprintf(fp, "weather_sound_vol=%s\n", GetCVarValueSafe("wm_weather_sound_vol", "0.35"));
+    fprintf(fp, "weather_sound_muffle=%s\n", GetCVarValueSafe("wm_weather_sound_muffle", "1"));
 
     fclose(fp);
 }
@@ -2471,6 +2765,7 @@ void MasterMenu_LoadConfig(void)
     MasterMenu_ApplyInspectKey();
     MasterMenu_ApplyCustomFOV();
     MasterMenu_ApplyBhop();
+    s_bPendingServerSync = true;
 }
 
 void MasterMenu_Init(void)
