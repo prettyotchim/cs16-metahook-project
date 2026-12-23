@@ -1,5 +1,6 @@
 #include "player_preview.h"
 #include "master_theme.h"
+#include "master_widgets.h"
 #include "master_menu.h"
 #include "plugins.h"
 
@@ -1331,16 +1332,27 @@ static void PollModelAsyncDialog(void)
 // -----------------------------------------------------------------------------
 void PlayerPreview_Render(float canvasW, float canvasH, float scale, HWND hGameWnd)
 {
+	(void)hGameWnd;
 	PollModelAsyncDialog();
-	ImFont* pBold = MasterTheme_GetFontBold();
-	if (pBold) ImGui::PushFont(pBold);
-	ImGui::TextColored(MasterTheme_IsDark() ? ImVec4(0.00f, 0.85f, 1.00f, 1.00f) : ImVec4(0.784f, 0.58f, 0.235f, 1.0f),
-	                   Loc("ИНТЕРАКТИВНЫЙ 3D PREVIEW", "INTERACTIVE 3D PREVIEW"));
-	if (pBold) ImGui::PopFont();
-	ImGui::Separator();
-	ImGui::Spacing();
 
-	ImVec2 canvas_size(canvasW, canvasH);
+	const TacPalette& pal = MasterTheme_GetPalette();
+	ImVec2 availInside = ImGui::GetContentRegionAvail();
+	float dynCanvasW = (availInside.x > 10.0f) ? availInside.x : canvasW;
+	float availHInside = (availInside.y > 10.0f) ? availInside.y : canvasH;
+
+	float controlsH =
+		7.0f * scale +
+		(24.0f + 7.0f) * scale +
+		(48.0f + 7.0f) * scale +
+		((g_iPreviewModelChoice == 11) ? (24.0f + 7.0f) * scale : 0.0f) +
+		(24.0f + 7.0f) * scale +
+		(42.0f + 7.0f) * scale +
+		24.0f * scale +
+		4.0f * scale;
+
+	float dynCanvasH = ImClamp(availHInside - controlsH, 130.0f * scale, 210.0f * scale);
+	ImVec2 canvas_size(dynCanvasW, dynCanvasH);
+
 	ImVec2 p0 = ImGui::GetCursorScreenPos();
 	ImVec2 p1 = ImVec2(p0.x + canvas_size.x, p0.y + canvas_size.y);
 	ImDrawList* draw_list = ImGui::GetWindowDrawList();
@@ -1357,19 +1369,19 @@ void PlayerPreview_Render(float canvasW, float canvasH, float scale, HWND hGameW
 	// Background drawing
 	if (g_iPreviewBgType == 0) // Dark Slate
 	{
-		draw_list->AddRectFilled(p0, p1, IM_COL32(18, 22, 29, 255), 6.0f);
+		draw_list->AddRectFilled(p0, p1, IM_COL32(10, 12, 15, 255));
 	}
 	else if (g_iPreviewBgType == 1) // Dust II Sandstone
 	{
-		draw_list->AddRectFilled(p0, p1, IM_COL32(185, 155, 110, 255), 6.0f);
+		draw_list->AddRectFilled(p0, p1, IM_COL32(185, 155, 110, 255));
 	}
 	else if (g_iPreviewBgType == 2) // Mirage Sky
 	{
-		draw_list->AddRectFilled(p0, p1, IM_COL32(95, 150, 215, 255), 6.0f);
+		draw_list->AddRectFilled(p0, p1, IM_COL32(95, 150, 215, 255));
 	}
 	else // Checkerboard grid
 	{
-		draw_list->AddRectFilled(p0, p1, IM_COL32(24, 28, 38, 255), 6.0f);
+		draw_list->AddRectFilled(p0, p1, IM_COL32(22, 26, 34, 255));
 		int step = 16;
 		for (int x = (int)p0.x; x < (int)p1.x; x += step)
 		{
@@ -1381,13 +1393,27 @@ void PlayerPreview_Render(float canvasW, float canvasH, float scale, HWND hGameW
 					float ry1 = (float)y;
 					float rx2 = (rx1 + step > p1.x) ? p1.x : rx1 + step;
 					float ry2 = (ry1 + step > p1.y) ? p1.y : ry1 + step;
-					draw_list->AddRectFilled(ImVec2(rx1, ry1), ImVec2(rx2, ry2), IM_COL32(36, 44, 58, 255));
+					draw_list->AddRectFilled(ImVec2(rx1, ry1), ImVec2(rx2, ry2), IM_COL32(34, 40, 52, 255));
 				}
 			}
 		}
 	}
 
-	draw_list->AddRect(p0, p1, IM_COL32(0, 180, 255, 140), 6.0f, 0, 1.2f);
+	// Crisp border & corner L-brackets from theme palette
+	draw_list->AddRect(p0, p1, ImGui::GetColorU32(pal.BorderInk), 0.0f, 0, 1.5f);
+	{
+		float brkLen = 12.0f * scale;
+		float brkTh = 2.0f * scale;
+		ImU32 accU32 = ImGui::GetColorU32(pal.Accent);
+		draw_list->AddLine(ImVec2(p0.x, p0.y), ImVec2(p0.x + brkLen, p0.y), accU32, brkTh);
+		draw_list->AddLine(ImVec2(p0.x, p0.y), ImVec2(p0.x, p0.y + brkLen), accU32, brkTh);
+		draw_list->AddLine(ImVec2(p1.x - brkLen, p0.y), ImVec2(p1.x, p0.y), accU32, brkTh);
+		draw_list->AddLine(ImVec2(p1.x, p0.y), ImVec2(p1.x, p0.y + brkLen), accU32, brkTh);
+		draw_list->AddLine(ImVec2(p0.x, p1.y), ImVec2(p0.x + brkLen, p1.y), accU32, brkTh);
+		draw_list->AddLine(ImVec2(p0.x, p1.y - brkLen), ImVec2(p0.x, p1.y), accU32, brkTh);
+		draw_list->AddLine(ImVec2(p1.x - brkLen, p1.y), ImVec2(p1.x, p1.y), accU32, brkTh);
+		draw_list->AddLine(ImVec2(p1.x, p1.y - brkLen), ImVec2(p1.x, p1.y), accU32, brkTh);
+	}
 
 	// Turntable and mouse interaction
 	ImGui::SetCursorScreenPos(p0);
@@ -1427,10 +1453,14 @@ void PlayerPreview_Render(float canvasW, float canvasH, float scale, HWND hGameW
 
 	if (!PreviewGetCVarBool("spec_xray", true))
 	{
-		ImU32 disCol = IM_COL32(255, 60, 60, 160);
-		draw_list->AddLine(ImVec2(center.x - 20.0f, center.y - 20.0f), ImVec2(center.x + 20.0f, center.y + 20.0f), disCol, 2.0f);
-		draw_list->AddLine(ImVec2(center.x - 20.0f, center.y + 20.0f), ImVec2(center.x + 20.0f, center.y - 20.0f), disCol, 2.0f);
-		draw_list->AddText(ImVec2(center.x - 45.0f, center.y + 30.0f), disCol, Loc("X-RAY ВЫКЛЮЧЕН", "X-RAY DISABLED"));
+		ImU32 disCol = ImGui::GetColorU32(pal.Danger);
+		draw_list->AddLine(ImVec2(center.x - 20.0f * scale, center.y - 20.0f * scale),
+		                   ImVec2(center.x + 20.0f * scale, center.y + 20.0f * scale), disCol, 2.0f);
+		draw_list->AddLine(ImVec2(center.x - 20.0f * scale, center.y + 20.0f * scale),
+		                   ImVec2(center.x + 20.0f * scale, center.y - 20.0f * scale), disCol, 2.0f);
+		const char* disTxt = Loc("X-RAY ВЫКЛЮЧЕН", "X-RAY DISABLED");
+		ImVec2 disSz = ImGui::CalcTextSize(disTxt);
+		draw_list->AddText(ImVec2(center.x - disSz.x * 0.5f, center.y + 28.0f * scale), disCol, disTxt);
 		draw_list->PopClipRect();
 	}
 	else
@@ -1501,7 +1531,7 @@ void PlayerPreview_Render(float canvasW, float canvasH, float scale, HWND hGameW
 		cam.center = center;
 		cam.clipMin = visibleMin;
 		cam.clipMax = visibleMax;
-		cam.focal = (canvasH * 0.5f) / tanf(42.0f * 0.5f * (3.14159265f / 180.0f));
+		cam.focal = (dynCanvasH * 0.5f) / tanf(42.0f * 0.5f * (3.14159265f / 180.0f));
 
 		cam.camPos[0] = g_flPreviewCamDist;
 		cam.camPos[1] = 0.0f;
@@ -1609,8 +1639,8 @@ void PlayerPreview_Render(float canvasW, float canvasH, float scale, HWND hGameW
 			}
 		}
 
-		float boxW = (outMaxX > outMinX) ? (outMaxX - outMinX) : (canvasH * 0.28f);
-		float boxH = (outMaxY > outMinY) ? (outMaxY - outMinY) : (canvasH * 0.58f);
+		float boxW = (outMaxX > outMinX) ? (outMaxX - outMinX) : (dynCanvasH * 0.28f);
+		float boxH = (outMaxY > outMinY) ? (outMaxY - outMinY) : (dynCanvasH * 0.58f);
 		float boxX = outMinX;
 		float boxY = outMinY;
 
@@ -1998,7 +2028,10 @@ void PlayerPreview_Render(float canvasW, float canvasH, float scale, HWND hGameW
 			float rayStartX = p0.x + canvas_size.x * 0.5f;
 			float rayStartY = p0.y + canvas_size.y;
 			float rThick = 2.4f;
-			int rR = 255, rG = 75, rB = 145; // Human pink
+			bool bPinkRays = PreviewGetCVarBool("spec_xray_rays_human_pink", false);
+			int rR = bPinkRays ? 255 : r;
+			int rG = bPinkRays ? 75 : g;
+			int rB = bPinkRays ? 145 : b;
 			draw_list->AddLine(ImVec2(rayStartX, rayStartY), ImVec2(feetAnchorX, feetAnchorY), IM_COL32(0, 0, 0, (a * 140) / 255), rThick + 1.0f);
 			draw_list->AddLine(ImVec2(rayStartX, rayStartY), ImVec2(feetAnchorX, feetAnchorY), IM_COL32(rR, rG, rB, (a * 210) / 255), rThick);
 		}
@@ -2030,6 +2063,7 @@ void PlayerPreview_Render(float canvasW, float canvasH, float scale, HWND hGameW
 		{
 			const char* sampleName = (g_iPreviewTeam == 1) ? "s1mple" : "b1t";
 			const char* sampleHp = (g_iPreviewTeam == 1) ? " 20" : " 100";
+			int badgeStyle = PreviewGetCVarInt("spec_xray_badge_style", 0);
 
 			ImVec2 nameSz = ImGui::CalcTextSize(sampleName);
 			bool showHpNum = PreviewGetCVarBool("spec_xray_health_num", true);
@@ -2042,9 +2076,13 @@ void PlayerPreview_Render(float canvasW, float canvasH, float scale, HWND hGameW
 			float badgeX = (boxX + boxW * 0.5f) - badgeW * 0.5f;
 			float badgeY = boxY - badgeH - 3.5f * scale;
 
-			draw_list->AddRectFilled(ImVec2(badgeX, badgeY), ImVec2(badgeX + badgeW, badgeY + badgeH), IM_COL32(12, 16, 24, (a * 190) / 255), 4.0f);
-			draw_list->AddRectFilled(ImVec2(badgeX, badgeY), ImVec2(badgeX + 2.5f * scale, badgeY + badgeH), IM_COL32(r, g, b, a), 4.0f, ImDrawFlags_RoundCornersLeft);
-			draw_list->AddRect(ImVec2(badgeX, badgeY), ImVec2(badgeX + badgeW, badgeY + badgeH), IM_COL32(50, 65, 85, (a * 140) / 255), 4.0f, 0, 1.0f);
+			if (badgeStyle != 1) // 0=CS2 Modern, 2=Dark (1=Minimal has no card backing)
+			{
+				ImU32 bgU32 = (badgeStyle == 2) ? IM_COL32(6, 8, 12, (a * 225) / 255) : IM_COL32(12, 16, 24, (a * 190) / 255);
+				draw_list->AddRectFilled(ImVec2(badgeX, badgeY), ImVec2(badgeX + badgeW, badgeY + badgeH), bgU32, 2.0f);
+				draw_list->AddRectFilled(ImVec2(badgeX, badgeY), ImVec2(badgeX + 2.5f * scale, badgeY + badgeH), IM_COL32(r, g, b, a));
+				draw_list->AddRect(ImVec2(badgeX, badgeY), ImVec2(badgeX + badgeW, badgeY + badgeH), IM_COL32(50, 65, 85, (a * 140) / 255), 2.0f, 0, 1.0f);
+			}
 
 			float textX = badgeX + padX + 2.0f * scale;
 			float textY = badgeY + padY;
@@ -2072,150 +2110,178 @@ void PlayerPreview_Render(float canvasW, float canvasH, float scale, HWND hGameW
 			float dX = boxX + boxW - dW;
 			float dY = boxY + boxH + 2.0f * scale;
 
-			draw_list->AddRectFilled(ImVec2(dX, dY), ImVec2(dX + dW, dY + dH), IM_COL32(12, 16, 24, (a * 185) / 255), 2.5f);
-			draw_list->AddRect(ImVec2(dX, dY), ImVec2(dX + dW, dY + dH), IM_COL32(55, 70, 90, (a * 130) / 255), 2.5f, 0, 1.0f);
+			draw_list->AddRectFilled(ImVec2(dX, dY), ImVec2(dX + dW, dY + dH), IM_COL32(12, 16, 24, (a * 185) / 255), 2.0f);
+			draw_list->AddRect(ImVec2(dX, dY), ImVec2(dX + dW, dY + dH), IM_COL32(55, 70, 90, (a * 130) / 255), 2.0f, 0, 1.0f);
 			draw_list->AddText(ImVec2(dX + padX + 1.0f, dY + padY + 1.0f), IM_COL32(0, 0, 0, (a * 180) / 255), sampleDist);
-			draw_list->AddText(ImVec2(dX + padX, dY + padY), IM_COL32(190, 220, 240, 255), sampleDist);
+			draw_list->AddText(ImVec2(dX + padX, dY + padY), IM_COL32(220, 228, 238, 255), sampleDist);
 		}
 
-		draw_list->AddText(ImVec2(p0.x + 8.0f * scale, p1.y - 18.0f * scale), IM_COL32(160, 190, 220, 180),
-		                   Loc("ЛКМ: вращать | Колесо: зум | ПКМ: сброс", "LMB: Rotate | Wheel: Zoom | RMB: Reset"));
+		{
+			float hintH = 18.0f * scale;
+			draw_list->AddRectFilled(ImVec2(p0.x + 1.0f, p1.y - hintH - 1.0f),
+			                         ImVec2(p1.x - 1.0f, p1.y - 1.0f),
+			                         IM_COL32(8, 10, 14, 185));
+			ImFont* regF = MasterTheme_GetFontRegular();
+			if (!regF) regF = ImGui::GetFont();
+			float fSz = ImMin(regF->FontSize, 12.5f * scale);
+			Tac_DrawTruncatedText(draw_list, regF, fSz,
+			                      ImVec2(p0.x + 8.0f * scale, p1.y - hintH + (hintH - fSz) * 0.5f - 1.0f),
+			                      ImMax(10.0f, canvas_size.x - 16.0f * scale),
+			                      IM_COL32(220, 226, 234, 220),
+			                      Loc("ЛКМ: вращать | Колесо: зум | ПКМ: сброс", "LMB: Rotate | Wheel: Zoom | RMB: Reset"));
+		}
 		draw_list->PopClipRect();
 	}
 
 	// -------------------------------------------------------------------------
 	// Interactive Controls Below Viewport Canvas
 	// -------------------------------------------------------------------------
-	ImGui::Spacing();
-	if (PreviewGetCVarBool("spec_xray_common_color", true))
+	ImGui::Dummy(ImVec2(1.0f, 4.0f * scale));
+
+	// 1. Team Segmented (T | CT)
 	{
-		ImGui::TextColored(ImVec4(0.00f, 0.85f, 1.00f, 1.00f), "%s", Loc("Цвет: общий для обеих команд", "Color: Common for both teams"));
-	}
-	else
-	{
-		ImGui::TextDisabled("%s", Loc("Тест команды:", "Preview Team:"));
-		ImGui::SameLine();
-		if (ImGui::RadioButton(Loc("Террорист (T)", "Terrorist (T)"), &g_iPreviewTeam, 1)) { MasterMenu_MarkDirty(true); }
-		ImGui::SameLine();
-		if (ImGui::RadioButton(Loc("Спецназ (CT)", "Counter-Terrorist (CT)"), &g_iPreviewTeam, 2)) { MasterMenu_MarkDirty(true); }
+		const char* teamItems[] = {
+			Loc("Террорист (T)", "T (Terrorist)"),
+			Loc("Спецназ (CT)", "CT (Counter)")
+		};
+		int teamIdx = (g_iPreviewTeam == 2) ? 1 : 0;
+		if (Tac_Segmented("##preview_team", &teamIdx, teamItems, 2, 24.0f))
+		{
+			g_iPreviewTeam = (teamIdx == 1) ? 2 : 1;
+			MasterMenu_MarkDirty(true);
+		}
 	}
 
-	ImGui::Spacing();
-	ImGui::TextDisabled("%s", Loc("3D Модель предпросмотра:", "Preview 3D Model:"));
-	const char* modelOptionNames[] = {
-		Loc("По умолчанию (по команде)", "Default (by team)"),
-		"T: Leet (leet.mdl)",
-		"T: Terror (terror.mdl)",
-		"T: Guerilla (guerilla.mdl)",
-		"T: Arctic (arctic.mdl)",
-		"CT: Urban (urban.mdl)",
-		"CT: GSG-9 (gsg9.mdl)",
-		"CT: GIGN (gign.mdl)",
-		"CT: SAS (sas.mdl)",
-		"VIP (vip.mdl)",
-		"Asuka (asuka.mdl)",
-		Loc("Кастомная модель (.mdl)...", "Custom model (.mdl)...")
-	};
-	int prevChoice = g_iPreviewModelChoice;
-	ImGui::SetNextItemWidth(canvasW);
-	if (ImGui::Combo("##PreviewModelCombo", &g_iPreviewModelChoice, modelOptionNames, 12))
+	// 2. Model Tac_Combo
 	{
-		if (g_iPreviewModelChoice == 11 && !g_szCustomModelPath[0])
+		const char* modelOptionNames[] = {
+			Loc("По умолчанию (по команде)", "Default (by team)"),
+			"T: Leet (leet.mdl)",
+			"T: Terror (terror.mdl)",
+			"T: Guerilla (guerilla.mdl)",
+			"T: Arctic (arctic.mdl)",
+			"CT: Urban (urban.mdl)",
+			"CT: GSG-9 (gsg9.mdl)",
+			"CT: GIGN (gign.mdl)",
+			"CT: SAS (sas.mdl)",
+			"VIP (vip.mdl)",
+			"Asuka (asuka.mdl)",
+			Loc("Кастомная модель (.mdl)...", "Custom model (.mdl)...")
+		};
+		if (Tac_Combo(Loc("3D Модель предпросмотра", "Preview 3D Model"), &g_iPreviewModelChoice, modelOptionNames, 12))
 		{
-			StartModelAsyncDialog();
+			if (g_iPreviewModelChoice == 11 && !g_szCustomModelPath[0])
+			{
+				StartModelAsyncDialog();
+			}
+			MasterMenu_MarkDirty(true);
 		}
-		MasterMenu_MarkDirty(true);
 	}
 
 	if (g_iPreviewModelChoice == 11)
 	{
-		ImGui::Spacing();
-		float browseBtnW = 100.0f * scale;
+		float rowAvailW = ImMax(1.0f, ImGui::GetContentRegionAvail().x);
+		float browseBtnW = 92.0f * scale;
+		float rowH = 24.0f * scale;
+		ImVec2 bPos = ImGui::GetCursorScreenPos();
 		if (g_ModelAsyncDialog.bActive)
 		{
-			ImGui::TextColored(ImVec4(0.4f, 1.0f, 0.4f, 1.0f), "%s", Loc("[Проводник открыт...]", "[Explorer opened...]"));
+			ImGui::TextColored(pal.Success, "%s", Loc("[Проводник открыт...]", "[Explorer opened...]"));
 		}
 		else
 		{
-			if (ImGui::Button(Loc("Обзор...", "Browse..."), ImVec2(browseBtnW, 22.0f * scale)))
+			if (Tac_Button(Loc("Обзор...", "Browse..."), ImVec2(browseBtnW, rowH), TAC_BTN_SECONDARY))
 			{
 				StartModelAsyncDialog();
 			}
 		}
-		ImGui::SameLine();
+
 		const char* pFileName = g_szCustomModelPath[0] ? strrchr(g_szCustomModelPath, '\\') : NULL;
 		if (!pFileName && g_szCustomModelPath[0]) pFileName = strrchr(g_szCustomModelPath, '/');
 		if (pFileName) pFileName++;
 		else pFileName = g_szCustomModelPath[0] ? g_szCustomModelPath : Loc("Файл не выбран", "No file selected");
 
-		ImGui::TextUnformatted(pFileName);
-		if (ImGui::IsItemHovered() && g_szCustomModelPath[0])
-			ImGui::SetTooltip("%s", g_szCustomModelPath);
+		ImFont* regF = MasterTheme_GetFontRegular();
+		if (!regF) regF = ImGui::GetFont();
+		float txtX = bPos.x + browseBtnW + 8.0f * scale;
+		float maxTxtW = ImMax(10.0f, rowAvailW - browseBtnW - 8.0f * scale);
+		float txtY = bPos.y + (rowH - regF->FontSize) * 0.5f;
+		ImDrawList* dl = ImGui::GetWindowDrawList();
+		Tac_DrawTruncatedText(dl, regF, regF->FontSize, ImVec2(txtX, txtY), maxTxtW, ImGui::GetColorU32(pal.InkSoft), pFileName);
+		if (g_szCustomModelPath[0] && ImGui::IsWindowHovered(ImGuiHoveredFlags_ForTooltip) &&
+		    ImGui::IsMouseHoveringRect(ImVec2(txtX, bPos.y), ImVec2(bPos.x + rowAvailW, bPos.y + rowH)))
+		{
+			ImGui::BeginTooltip();
+			ImGui::TextUnformatted(g_szCustomModelPath);
+			ImGui::EndTooltip();
+		}
 	}
 
-	ImGui::Spacing();
-	ImGui::TextDisabled("%s", Loc("Поза / Анимация:", "Pose / Animation:"));
-	const char* animNames[] = { Loc("Покой (Idle)", "Idle"), Loc("Ходьба (Walk)", "Walk"), Loc("Бег (Run)", "Run") };
-	float animBtnW = (canvasW - (6.0f * scale)) / 3.0f;
-	for (int aIdx = 0; aIdx < 3; aIdx++)
+	// 3. Pose Tac_Segmented
 	{
-		bool isCur = (g_iPreviewAnimMode == aIdx);
-		if (isCur)
+		const char* animNames[] = {
+			Loc("Покой (Idle)", "Idle"),
+			Loc("Ходьба (Walk)", "Walk"),
+			Loc("Бег (Run)", "Run")
+		};
+		if (Tac_Segmented("##preview_anim", &g_iPreviewAnimMode, animNames, 3, 24.0f))
 		{
-			ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.00f, 0.48f, 0.78f, 1.00f));
-			ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.00f, 0.85f, 1.00f, 1.00f));
-		}
-		if (ImGui::Button(animNames[aIdx], ImVec2(animBtnW, 22.0f * scale)))
-		{
-			g_iPreviewAnimMode = aIdx;
 			MasterMenu_MarkDirty(true);
 		}
-		if (isCur) ImGui::PopStyleColor(2);
-		if (aIdx < 2) ImGui::SameLine(0, 3.0f * scale);
 	}
 
-	ImGui::Spacing();
-	ImGui::TextDisabled("%s", Loc("Масштаб (Зум):", "Scale (Zoom):"));
-	ImGui::SetNextItemWidth(canvasW - (76.0f * scale));
-	if (ImGui::SliderFloat("##PreviewZoomSlider", &g_flPreviewCamDist, 190.0f, 70.0f,
-	                       Loc("Дистанция: %.0f", "Distance: %.0f")))
+	// 4. Zoom Tac_SliderFloat (reversed 190..70) + inline Reset (~72% / 28%)
 	{
-		MasterMenu_MarkDirty(false);
-	}
-	if (ImGui::IsItemDeactivatedAfterEdit())
-	{
-		MasterMenu_MarkDirty(true);
-	}
-	if (ImGui::IsItemHovered())
-		ImGui::SetTooltip("%s", Loc("Также можно крутить колёсиком мыши над окном предпросмотра",
-		                            "You can also scroll the mouse wheel over preview window"));
-	ImGui::SameLine(0, 4.0f * scale);
-	if (ImGui::Button(Loc("Сброс", "Reset"), ImVec2(72.0f * scale, 20.0f * scale)))
-	{
-		g_flPreviewCamDist = 125.0f;
-		g_flPreviewYaw = 145.0f;
-		MasterMenu_MarkDirty(true);
-	}
+		float rowAvailW = ImMax(1.0f, ImGui::GetContentRegionAvail().x);
+		float gap = 8.0f * scale;
+		float btnW = floorf(rowAvailW * 0.28f);
+		float sliderW = ImMax(40.0f * scale, rowAvailW - btnW - gap);
+		ImVec2 rowStart = ImGui::GetCursorScreenPos();
 
-	ImGui::Spacing();
-	ImGui::TextDisabled("%s", Loc("Фон превью:", "Preview Background:"));
-	const char* bgNames[] = { Loc("Тёмный", "Dark"), "Dust II", "Mirage", Loc("Сетка", "Grid") };
-	float bgBtnW = (canvasW - (9.0f * scale)) / 4.0f;
-	for (int bIdx = 0; bIdx < 4; bIdx++)
-	{
-		bool isCur = (g_iPreviewBgType == bIdx);
-		if (isCur)
+		ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+		ImGui::BeginChild("##prev_zoom_wrap", ImVec2(sliderW, 42.0f * scale), ImGuiChildFlags_None,
+		                  ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoBackground);
 		{
-			ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.00f, 0.48f, 0.78f, 1.00f));
-			ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.00f, 0.85f, 1.00f, 1.00f));
+			if (Tac_SliderFloat(Loc("Дистанция камеры", "Camera Zoom"), &g_flPreviewCamDist, 190.0f, 70.0f, "%.0f u"))
+			{
+				MasterMenu_MarkDirty(false);
+			}
+			if (ImGui::IsItemDeactivatedAfterEdit())
+			{
+				MasterMenu_MarkDirty(true);
+			}
+			if (ImGui::IsItemHovered())
+			{
+				ImGui::SetTooltip("%s", Loc("Также можно крутить колёсиком мыши над окном предпросмотра",
+				                            "You can also scroll the mouse wheel over preview window"));
+			}
 		}
-		if (ImGui::Button(bgNames[bIdx], ImVec2(bgBtnW, 22.0f * scale)))
+		ImGui::EndChild();
+		ImGui::PopStyleVar();
+
+		ImGui::SetCursorScreenPos(ImVec2(rowStart.x + sliderW + gap, rowStart.y + 14.0f * scale));
+		if (Tac_Button(Loc("Сброс", "Reset"), ImVec2(btnW, 28.0f * scale), TAC_BTN_SECONDARY))
 		{
-			g_iPreviewBgType = bIdx;
+			g_flPreviewCamDist = 125.0f;
+			g_flPreviewYaw = 145.0f;
 			MasterMenu_MarkDirty(true);
 		}
-		if (isCur) ImGui::PopStyleColor(2);
-		if (bIdx < 3) ImGui::SameLine(0, 3.0f * scale);
+		ImGui::SetCursorScreenPos(ImVec2(rowStart.x, rowStart.y + 42.0f * scale));
+		ImGui::Dummy(ImVec2(1.0f, 0.0f));
+	}
+
+	// 5. Preview Background Tac_Segmented
+	{
+		const char* bgNames[] = {
+			Loc("Тёмный", "Dark"),
+			"Dust II",
+			"Mirage",
+			Loc("Сетка", "Grid")
+		};
+		if (Tac_Segmented("##preview_bg", &g_iPreviewBgType, bgNames, 4, 24.0f))
+		{
+			MasterMenu_MarkDirty(true);
+		}
 	}
 }
 
