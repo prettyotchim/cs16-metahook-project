@@ -22,7 +22,7 @@
 !metahook.exe
 !SDL2.dll
 !SDL3.dll
-!steam_appid.txt
+!/steam_appid.txt
 !server_ip.example.txt
 
 # Safely staged CSLDR wrapper (installed to cstrike/cl_dlls/client.dll by install scripts
