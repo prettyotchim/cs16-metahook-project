@@ -1291,7 +1291,7 @@ void ValorantHUD_DirectorMessage(int iSize, void *pbuf)
 								es.slots[parsed].origin[2] = sz;
 								es.slots[parsed].frags = fr;
 								es.slots[parsed].deaths = dt;
-								es.slots[parsed].animId = (got >= 7 && anim >= 0) ? (anim % 5) : (parsed % 5);
+								es.slots[parsed].animId = (got >= 7 && anim >= 0) ? (anim % 6) : (parsed % 6);
 								parsed++;
 							}
 							const char* semi = strchr(pSlot, ';');

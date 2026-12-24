@@ -3591,13 +3591,25 @@ public StartEndScreen(const nextMap[], Float:duration, bool:isPreview) {
     // 1. Pick Top 5 players by DM rating (frags DESC, deaths ASC)
     g_iEndScreenCount = RankTopPlayers(g_iEndScreenSlots);
 
-    // Assign 5 distinct shuffled animations (0..4)
-    new animPool[ENDSCREEN_MAX_SLOTS] = { 0, 1, 2, 3, 4 };
-    for (new i = ENDSCREEN_MAX_SLOTS - 1; i > 0; i--) {
+    // Assign 5 distinct shuffled animations (0..5: walk-in salute, backflip, look-around shrug, jumping jacks, shadowbox, royal bow)
+    new animPool[6] = { 0, 1, 2, 3, 4, 5 };
+    for (new i = 5; i > 0; i--) {
         new j = random_num(0, i);
         new tmp = animPool[i];
         animPool[i] = animPool[j];
         animPool[j] = tmp;
+    }
+    // Guarantee #1 MVP gets a standout dynamic emote (backflip or walk-in salute)
+    if (animPool[0] != 1 && animPool[0] != 0) {
+        new swapIdx = -1;
+        for (new i = 1; i < 6; i++) {
+            if (animPool[i] == 1) { swapIdx = i; break; }
+        }
+        if (swapIdx >= 0) {
+            new tmp = animPool[0];
+            animPool[0] = animPool[swapIdx];
+            animPool[swapIdx] = tmp;
+        }
     }
     for (new s = 0; s < ENDSCREEN_MAX_SLOTS; s++) {
         g_iEndScreenAnim[s] = animPool[s];
@@ -3696,20 +3708,28 @@ public StopEndScreenPreview() {
     new maxp = get_maxplayers();
     for (new i = 1; i <= maxp; i++) {
         if (!is_user_connected(i)) continue;
-        set_pev(i, pev_flags, pev(i, pev_flags) & ~FL_FROZEN);
-        set_pev(i, pev_effects, g_iEndScreenSavedEffects[i]);
-        set_pev(i, pev_solid, g_iEndScreenSavedSolid[i]);
-        set_pev(i, pev_movetype, g_iEndScreenSavedMovetype[i]);
-        set_pev(i, pev_takedamage, is_user_alive(i) ? DAMAGE_AIM : DAMAGE_NO);
-        set_pev(i, pev_gravity, 1.0);
-        set_pev(i, pev_framerate, 1.0);
+        set_pev(i, pev_flags, (pev(i, pev_flags) & ~FL_FROZEN) & ~FL_DUCKING);
         set_pev(i, pev_velocity, Float:{0.0, 0.0, 0.0});
+        set_pev(i, pev_framerate, 1.0);
+        set_pev(i, pev_gravity, 1.0);
+
         if (is_user_alive(i)) {
+            // Never restore saved SOLID_NOT/MOVETYPE_DEAD from a player who happened to be dead at preview start!
+            set_pev(i, pev_solid, SOLID_SLIDEBOX);
+            set_pev(i, pev_movetype, MOVETYPE_WALK);
+            set_pev(i, pev_effects, 0);
+            set_pev(i, pev_takedamage, DAMAGE_AIM);
+            set_pev(i, pev_maxspeed, 250.0);
             set_pdata_float(i, 83, 0.0, EXTRA_OFFSET); // Restore m_flNextAttack
             set_pev(i, pev_origin, g_fEndScreenOrigPos[i]);
             set_pev(i, pev_angles, g_fEndScreenOrigAng[i]);
             set_pev(i, pev_v_angle, g_fEndScreenOrigAng[i]);
             set_pev(i, pev_fixangle, 1);
+        } else {
+            set_pev(i, pev_solid, SOLID_NOT);
+            set_pev(i, pev_movetype, g_iEndScreenSavedMovetype[i]);
+            set_pev(i, pev_effects, g_iEndScreenSavedEffects[i]);
+            set_pev(i, pev_takedamage, DAMAGE_NO);
         }
     }
 }

@@ -240,6 +240,7 @@ void ValorantEndScreen_CalcRefdef(struct ref_params_s *pparams);
 bool ValorantEndScreen_GetLocalLookAngles(float out[3]);
 int  ValorantEndScreen_FindSlotByPlayerId(int playerId);
 void ValorantEndScreen_GetSlotFacingYaw(int slotIdx, float &outYaw);
+void ValorantEndScreen_GetSlotFeetWorld(int slotIdx, float outFeet[3]);
 void ValorantEndScreen_ApplyBoneEmote(int slotIdx, void *pHdrVoid, float (*boneMat)[3][4]);
 
 bool ValorantHUD_IsPlayerBot(int playerIndex);

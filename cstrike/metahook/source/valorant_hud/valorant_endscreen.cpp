@@ -7,9 +7,12 @@
 #include <math.h>
 #include <string.h>
 
-static const float kDeg2Rad = 3.14159265358979323846f / 180.0f;
+static const float kPi = 3.14159265358979323846f;
+static const float kDeg2Rad = kPi / 180.0f;
 
-// Core Bip01 bone lookup table (matches all 11 player MDLs by name regardless of count/order!)
+// Live root horizontal offset per slot so cards track walking players seamlessly!
+static float s_SlotRootOffset[ENDSCREEN_MAX_SLOTS][3] = { { 0 } };
+
 enum CoreBoneIdx
 {
 	B_PELVIS = 0,
@@ -60,6 +63,17 @@ static const char *s_CoreBoneNames[B_COUNT] = {
 	"Bip01 R Foot"
 };
 
+static inline float ClampF(float v, float lo, float hi)
+{
+	return (v < lo) ? lo : ((v > hi) ? hi : v);
+}
+
+static inline float SmoothStep(float x)
+{
+	x = ClampF(x, 0.0f, 1.0f);
+	return x * x * (3.0f - 2.0f * x);
+}
+
 static inline void BuildAxisAngle3x3(const float axis[3], float angleRad, float R[3][3])
 {
 	float x = axis[0], y = axis[1], z = axis[2];
@@ -96,7 +110,7 @@ static void RotateBoneSubtreeWorld(
 	const float axisWorld[3],
 	float angleDeg)
 {
-	if (rootIdx < 0 || rootIdx >= numBones || fabsf(angleDeg) < 0.01f)
+	if (rootIdx < 0 || rootIdx >= numBones || fabsf(angleDeg) < 0.05f)
 		return;
 
 	float pivot[3] = {
@@ -116,7 +130,6 @@ static void RotateBoneSubtreeWorld(
 		float m[3][4];
 		memcpy(m, boneMat[i], sizeof(m));
 
-		// Rotate 3x3 orientation basis columns
 		for (int c = 0; c < 3; c++)
 		{
 			float vx = m[0][c], vy = m[1][c], vz = m[2][c];
@@ -125,7 +138,41 @@ static void RotateBoneSubtreeWorld(
 			boneMat[i][2][c] = R[2][0] * vx + R[2][1] * vy + R[2][2] * vz;
 		}
 
-		// Rotate bone world origin around joint pivot
+		float px = m[0][3] - pivot[0];
+		float py = m[1][3] - pivot[1];
+		float pz = m[2][3] - pivot[2];
+		boneMat[i][0][3] = pivot[0] + R[0][0] * px + R[0][1] * py + R[0][2] * pz;
+		boneMat[i][1][3] = pivot[1] + R[1][0] * px + R[1][1] * py + R[1][2] * pz;
+		boneMat[i][2][3] = pivot[2] + R[2][0] * px + R[2][1] * py + R[2][2] * pz;
+	}
+}
+
+static void RotateAllAroundPoint(
+	int numBones,
+	float (*boneMat)[3][4],
+	const float pivot[3],
+	const float axisWorld[3],
+	float angleDeg)
+{
+	if (fabsf(angleDeg) < 0.05f)
+		return;
+
+	float R[3][3];
+	BuildAxisAngle3x3(axisWorld, angleDeg * kDeg2Rad, R);
+
+	for (int i = 0; i < numBones; i++)
+	{
+		float m[3][4];
+		memcpy(m, boneMat[i], sizeof(m));
+
+		for (int c = 0; c < 3; c++)
+		{
+			float vx = m[0][c], vy = m[1][c], vz = m[2][c];
+			boneMat[i][0][c] = R[0][0] * vx + R[0][1] * vy + R[0][2] * vz;
+			boneMat[i][1][c] = R[1][0] * vx + R[1][1] * vy + R[1][2] * vz;
+			boneMat[i][2][c] = R[2][0] * vx + R[2][1] * vy + R[2][2] * vz;
+		}
+
 		float px = m[0][3] - pivot[0];
 		float py = m[1][3] - pivot[1];
 		float pz = m[2][3] - pivot[2];
@@ -147,6 +194,12 @@ static void TranslateAllBones(int numBones, float (*boneMat)[3][4], float dx, fl
 	}
 }
 
+// Verified character-space rotation signs (yaw=0 -> fwd=+X, left=+Y, up=+Z):
+//   +fwdDeg : LEFT arm swings OUT, RIGHT arm swings IN, spine/head tilt RIGHT
+//   -fwdDeg : RIGHT arm swings OUT, LEFT arm swings IN, spine/head tilt LEFT
+//   +leftDeg: spine/head bow FORWARD, arm/thigh swing BACK, knee/elbow? (elbow bend forward is -leftDeg!)
+//   -leftDeg: spine/head lean BACK, arm/thigh swing FORWARD, forearm bends FORWARD (natural elbow hinge!)
+//   +upDeg  : twist toward character's LEFT
 static inline void RotBone(
 	const mstudiobone_t *bones,
 	int numBones,
@@ -160,19 +213,65 @@ static inline void RotBone(
 	float upDeg)
 {
 	if (idx < 0) return;
-	// Verified right-hand rule signs (yaw = 0 -> fwd=+X, left=+Y, up=+Z):
-	//   +fwdDeg : LEFT arm raises OUT, RIGHT arm moves IN, torso/head tilt RIGHT
-	//   -fwdDeg : RIGHT arm raises OUT, LEFT arm moves IN, torso/head tilt LEFT
-	//   +leftDeg: torso/head bow FORWARD, arm/thigh swing BACK, knee bends BACK
-	//   -leftDeg: torso/head lean BACK, arm/thigh swing FORWARD
-	//   +upDeg  : twist toward character's LEFT
 	if (fabsf(fwdDeg)  > 0.05f) RotateBoneSubtreeWorld(bones, numBones, boneMat, idx, fwd,  fwdDeg);
 	if (fabsf(leftDeg) > 0.05f) RotateBoneSubtreeWorld(bones, numBones, boneMat, idx, left, leftDeg);
 	if (fabsf(upDeg)   > 0.05f) RotateBoneSubtreeWorld(bones, numBones, boneMat, idx, up,   upDeg);
 }
 
-// Helper for crisp smooth knee-bounce squat (keeps feet near floor by dropping pelvis + bending thighs/calves)
-static void ApplyKneeBounce(
+// Helper: rotate a limb STRICTLY bottom-up (forearm hinge FIRST while hanging neutral, THEN upper arm!)
+// This completely eliminates twisted/hyperextended elbows on all CS 1.6 models!
+static void PoseArmNatural(
+	const mstudiobone_t *bones,
+	int numBones,
+	float (*boneMat)[3][4],
+	int upperIdx,
+	int foreIdx,
+	const float fwd[3],
+	const float left[3],
+	const float up[3],
+	float elbowBendDeg,  // >= 0: natural forward elbow bend!
+	float shoulderOutDeg, // signed: +left for L arm out, -fwd for R arm out (pass positive to raise OUT!)
+	float shoulderFwdDeg, // positive = swing arm FORWARD in front of body!
+	bool isLeft)
+{
+	// 1. Bend elbow FIRST while arm is in neutral vertical orientation (strictly natural flexion!)
+	float bend = ClampF(elbowBendDeg, 0.0f, 115.0f);
+	if (bend > 0.1f)
+		RotBone(bones, numBones, boneMat, foreIdx, fwd, left, up, 0.0f, -bend, 0.0f);
+
+	// 2. Now swing the shoulder carrying the naturally bent forearm!
+	float outAxis = isLeft ? shoulderOutDeg : -shoulderOutDeg;
+	RotBone(bones, numBones, boneMat, upperIdx, fwd, left, up, outAxis, -shoulderFwdDeg, 0.0f);
+}
+
+// Helper: natural bottom-up leg pose (ankle -> knee -> thigh!)
+static void PoseLegNatural(
+	const mstudiobone_t *bones,
+	int numBones,
+	float (*boneMat)[3][4],
+	int thighIdx,
+	int calfIdx,
+	int footIdx,
+	const float fwd[3],
+	const float left[3],
+	const float up[3],
+	float kneeBendDeg,    // >= 0: natural backward knee bend!
+	float hipFwdDeg,      // positive = swing leg FORWARD!
+	float hipOutDeg,      // positive = spread leg OUTWARD!
+	bool isLeft)
+{
+	float knee = ClampF(kneeBendDeg, 0.0f, 120.0f);
+	if (knee > 0.1f)
+	{
+		RotBone(bones, numBones, boneMat, footIdx, fwd, left, up, 0.0f, -knee * 0.45f, 0.0f);
+		RotBone(bones, numBones, boneMat, calfIdx, fwd, left, up, 0.0f,  knee, 0.0f);
+	}
+	float outAxis = isLeft ? hipOutDeg : -hipOutDeg;
+	RotBone(bones, numBones, boneMat, thighIdx, fwd, left, up, outAxis, -hipFwdDeg, 0.0f);
+}
+
+// Natural knee bounce squat (bottom-up!)
+static void ApplyKneeSquat(
 	const mstudiobone_t *bones,
 	int numBones,
 	float (*boneMat)[3][4],
@@ -182,15 +281,61 @@ static void ApplyKneeBounce(
 	const float up[3],
 	float amount01)
 {
+	amount01 = ClampF(amount01, 0.0f, 1.0f);
 	if (amount01 <= 0.01f) return;
-	float drop = 5.5f * amount01;
-	TranslateAllBones(numBones, boneMat, 0.0f, 0.0f, -drop);
-	RotBone(bones, numBones, boneMat, map[B_L_THIGH], fwd, left, up, 0.0f, -24.0f * amount01, 0.0f);
-	RotBone(bones, numBones, boneMat, map[B_L_CALF],  fwd, left, up, 0.0f,  46.0f * amount01, 0.0f);
-	RotBone(bones, numBones, boneMat, map[B_L_FOOT],  fwd, left, up, 0.0f, -22.0f * amount01, 0.0f);
-	RotBone(bones, numBones, boneMat, map[B_R_THIGH], fwd, left, up, 0.0f, -24.0f * amount01, 0.0f);
-	RotBone(bones, numBones, boneMat, map[B_R_CALF],  fwd, left, up, 0.0f,  46.0f * amount01, 0.0f);
-	RotBone(bones, numBones, boneMat, map[B_R_FOOT],  fwd, left, up, 0.0f, -22.0f * amount01, 0.0f);
+	PoseLegNatural(bones, numBones, boneMat, map[B_L_THIGH], map[B_L_CALF], map[B_L_FOOT], fwd, left, up,
+		52.0f * amount01, 28.0f * amount01, 4.0f * amount01, true);
+	PoseLegNatural(bones, numBones, boneMat, map[B_R_THIGH], map[B_R_CALF], map[B_R_FOOT], fwd, left, up,
+		52.0f * amount01, 28.0f * amount01, 4.0f * amount01, false);
+	TranslateAllBones(numBones, boneMat, 0.0f, 0.0f, -6.5f * amount01);
+}
+
+// Smooth crisp walking stride helper (legs + counter-swinging bent arms + vertical bob!)
+static void ApplyWalkCycle(
+	const mstudiobone_t *bones,
+	int numBones,
+	float (*boneMat)[3][4],
+	const int map[B_COUNT],
+	const float fwd[3],
+	const float left[3],
+	const float up[3],
+	float phaseRad,
+	float blend01)
+{
+	blend01 = ClampF(blend01, 0.0f, 1.0f);
+	if (blend01 <= 0.01f) return;
+
+	float s = sinf(phaseRad);
+	float bob = fabsf(cosf(phaseRad)) * 2.2f * blend01;
+
+	float lHip =  26.0f * s * blend01;
+	float rHip = -26.0f * s * blend01;
+	float lKnee = (s < 0.0f ? (-s * 34.0f) : 6.0f) * blend01;
+	float rKnee = (s > 0.0f ? ( s * 34.0f) : 6.0f) * blend01;
+
+	PoseLegNatural(bones, numBones, boneMat, map[B_L_THIGH], map[B_L_CALF], map[B_L_FOOT], fwd, left, up, lKnee, lHip, 0.0f, true);
+	PoseLegNatural(bones, numBones, boneMat, map[B_R_THIGH], map[B_R_CALF], map[B_R_FOOT], fwd, left, up, rKnee, rHip, 0.0f, false);
+
+	// Natural opposite arm swing with relaxed slight elbow bend
+	PoseArmNatural(bones, numBones, boneMat, map[B_L_UPPER], map[B_L_FORE], fwd, left, up, 18.0f * blend01, 6.0f * blend01, -24.0f * s * blend01, true);
+	PoseArmNatural(bones, numBones, boneMat, map[B_R_UPPER], map[B_R_FORE], fwd, left, up, 18.0f * blend01, 6.0f * blend01,  24.0f * s * blend01, false);
+
+	// Gentle torso twist & vertical step bounce
+	RotBone(bones, numBones, boneMat, map[B_SPINE1], fwd, left, up, 0.0f, 4.0f * blend01, -s * 6.0f * blend01);
+	TranslateAllBones(numBones, boneMat, 0.0f, 0.0f, bob);
+}
+
+void ValorantEndScreen_GetSlotFeetWorld(int slotIdx, float outFeet[3])
+{
+	if (slotIdx < 0 || slotIdx >= g_HUDState.endScreen.count)
+	{
+		outFeet[0] = outFeet[1] = outFeet[2] = 0.0f;
+		return;
+	}
+	const ValorantEndScreenSlot &slot = g_HUDState.endScreen.slots[slotIdx];
+	outFeet[0] = slot.origin[0] + s_SlotRootOffset[slotIdx][0];
+	outFeet[1] = slot.origin[1] + s_SlotRootOffset[slotIdx][1];
+	outFeet[2] = slot.origin[2] + 2.0f; // Keep card anchor smoothly on floor level
 }
 
 void ValorantEndScreen_ApplyBoneEmote(int slotIdx, void *pHdrVoid, float (*boneMat)[3][4])
@@ -207,7 +352,7 @@ void ValorantEndScreen_ApplyBoneEmote(int slotIdx, void *pHdrVoid, float (*boneM
 
 	const mstudiobone_t *bones = (const mstudiobone_t *)((const unsigned char *)hdr + hdr->boneindex);
 
-	// Resolve Bip01 core indices by name (works on ANY skin with 22..55+ bones!)
+	// Resolve Bip01 core indices by name (works on ALL player MDLs: 22..55+ bones!)
 	int map[B_COUNT];
 	for (int k = 0; k < B_COUNT; k++) map[k] = -1;
 	for (int i = 0; i < numBones; i++)
@@ -233,151 +378,223 @@ void ValorantEndScreen_ApplyBoneEmote(int slotIdx, void *pHdrVoid, float (*boneM
 
 	float elapsed = gEngfuncs.GetClientTime() - g_HUDState.endScreen.startTime;
 	if (elapsed < 0.0f) elapsed = 0.0f;
+	float t = elapsed + (float)slotIdx * 0.25f;
 
-	// Small phase offset per slot so nobody looks synchronized like a robot
-	float t = elapsed + (float)slotIdx * 0.43f;
+	float rootOff[3] = { 0.0f, 0.0f, 0.0f };
 	int anim = g_HUDState.endScreen.slots[slotIdx].animId;
 	if (anim < 0) anim = 0;
-	anim %= 5;
+	anim %= 6;
 
 	switch (anim)
 	{
 	case 0:
 	{
-		// EMOTE 0: "БОЛЬШОЙ ПРИВЕТ!" — enthusiastic overhead wave + cheerful bounce!
-		float wave = sinf(t * 7.2f);
-		float bounce = 0.5f + 0.5f * sinf(t * 5.0f);
-		ApplyKneeBounce(bones, numBones, boneMat, map, fwd, left, up, bounce * 0.35f);
+		// EMOTE 0: "ВЫХОД + САЛЮТ / ПРИВЕТ" — walks smoothly forward from behind, stops, looks & waves!
+		float walkT = SmoothStep(elapsed / 2.6f);
+		float walkDist = -42.0f * (1.0f - walkT); // Starts 42u behind, lands right on mark!
+		float walkBlend = 1.0f - SmoothStep((elapsed - 2.1f) / 0.6f);
+		float poseBlend = SmoothStep((elapsed - 2.3f) / 0.5f);
 
-		// Playful happy side lean & head tilt
-		RotBone(bones, numBones, boneMat, map[B_SPINE1], fwd, left, up, -6.0f + sinf(t * 2.5f) * 3.0f, -4.0f, sinf(t * 2.0f) * 6.0f);
-		RotBone(bones, numBones, boneMat, map[B_HEAD],   fwd, left, up,  8.0f + wave * 3.5f, -5.0f, 8.0f);
+		ApplyWalkCycle(bones, numBones, boneMat, map, fwd, left, up, elapsed * 6.8f, walkBlend);
 
-		// Right arm raised high waving vigorously!
-		RotBone(bones, numBones, boneMat, map[B_R_CLAV],  fwd, left, up,  -15.0f, 0.0f, 0.0f);
-		RotBone(bones, numBones, boneMat, map[B_R_UPPER], fwd, left, up, -125.0f + wave * 12.0f, -20.0f, 0.0f);
-		RotBone(bones, numBones, boneMat, map[B_R_FORE],  fwd, left, up,  -20.0f + wave * 30.0f, -15.0f, 0.0f);
+		if (poseBlend > 0.01f)
+		{
+			float wave = sinf(t * 5.8f);
+			// Natural cheerful wave: elbow bent ~48° forward, arm raised high & swaying!
+			PoseArmNatural(bones, numBones, boneMat, map[B_R_UPPER], map[B_R_FORE], fwd, left, up,
+				45.0f * poseBlend, (118.0f + wave * 18.0f) * poseBlend, 18.0f * poseBlend, false);
+			// Left hand resting casually near hip
+			PoseArmNatural(bones, numBones, boneMat, map[B_L_UPPER], map[B_L_FORE], fwd, left, up,
+				38.0f * poseBlend, 16.0f * poseBlend, 6.0f * poseBlend, true);
+			RotBone(bones, numBones, boneMat, map[B_HEAD], fwd, left, up, -6.0f * poseBlend, -4.0f * poseBlend, wave * 6.0f * poseBlend);
+		}
 
-		// Left arm relaxed out on hip/side
-		RotBone(bones, numBones, boneMat, map[B_L_UPPER], fwd, left, up,  22.0f + sinf(t * 2.5f) * 6.0f, 6.0f, 0.0f);
-		RotBone(bones, numBones, boneMat, map[B_L_FORE],  fwd, left, up, -12.0f, -28.0f, 0.0f);
+		rootOff[0] = fwd[0] * walkDist;
+		rootOff[1] = fwd[1] * walkDist;
 		break;
 	}
 	case 1:
 	{
-		// EMOTE 1: "ПОБЕДНЫЙ ФЛЕКС!" — double-arm V victory celebration with rhythmic fist pumps!
-		float pump = sinf(t * 6.0f);
-		float bounce = 0.5f + 0.5f * cosf(t * 6.0f);
-		ApplyKneeBounce(bones, numBones, boneMat, map, fwd, left, up, bounce * 0.55f);
+		// EMOTE 1: "САЛЬТО НАЗАД!" — crouch wind-up -> 360° mid-air backflip -> hero landing -> V cheer!
+		float cyc = fmodf(elapsed, 4.6f);
+		if (cyc < 0.7f)
+		{
+			// Walk slightly in & hype bounce
+			float bob = 0.5f + 0.5f * sinf(cyc * 9.0f);
+			ApplyKneeSquat(bones, numBones, boneMat, map, fwd, left, up, bob * 0.25f);
+			PoseArmNatural(bones, numBones, boneMat, map[B_L_UPPER], map[B_L_FORE], fwd, left, up, 35.0f, 18.0f, 12.0f, true);
+			PoseArmNatural(bones, numBones, boneMat, map[B_R_UPPER], map[B_R_FORE], fwd, left, up, 35.0f, 18.0f, 12.0f, false);
+		}
+		else if (cyc < 1.2f)
+		{
+			// Wind-up deep crouch
+			float p = SmoothStep((cyc - 0.7f) / 0.5f);
+			ApplyKneeSquat(bones, numBones, boneMat, map, fwd, left, up, 0.85f * p);
+			RotBone(bones, numBones, boneMat, map[B_SPINE1], fwd, left, up, 0.0f, 18.0f * p, 0.0f);
+			PoseArmNatural(bones, numBones, boneMat, map[B_L_UPPER], map[B_L_FORE], fwd, left, up, 28.0f * p, 12.0f * p, -32.0f * p, true);
+			PoseArmNatural(bones, numBones, boneMat, map[B_R_UPPER], map[B_R_FORE], fwd, left, up, 28.0f * p, 12.0f * p, -32.0f * p, false);
+		}
+		else if (cyc < 2.25f)
+		{
+			// AIRBORNE 360° BACKFLIP!
+			float p = (cyc - 1.2f) / 1.05f;
+			float height = 46.0f * 4.0f * p * (1.0f - p); // Crisp parabolic jump arc
+			float flipDeg = -360.0f * SmoothStep(p);       // Negative leftDeg = lean/rotate BACKWARD!
+			float tuck = sinf(p * kPi);                    // Tuck knees cleanly mid-air!
 
-		// Proud chest arched slightly back
-		RotBone(bones, numBones, boneMat, map[B_SPINE1], fwd, left, up, sinf(t * 3.0f) * 4.0f, -10.0f - pump * 4.0f, 0.0f);
-		RotBone(bones, numBones, boneMat, map[B_HEAD],   fwd, left, up, sinf(t * 3.0f) * 6.0f,  -8.0f + pump * 5.0f, 0.0f);
+			PoseLegNatural(bones, numBones, boneMat, map[B_L_THIGH], map[B_L_CALF], map[B_L_FOOT], fwd, left, up, 88.0f * tuck, 58.0f * tuck, 4.0f, true);
+			PoseLegNatural(bones, numBones, boneMat, map[B_R_THIGH], map[B_R_CALF], map[B_R_FOOT], fwd, left, up, 88.0f * tuck, 58.0f * tuck, 4.0f, false);
+			PoseArmNatural(bones, numBones, boneMat, map[B_L_UPPER], map[B_L_FORE], fwd, left, up, 65.0f * tuck, 22.0f, 52.0f * tuck, true);
+			PoseArmNatural(bones, numBones, boneMat, map[B_R_UPPER], map[B_R_FORE], fwd, left, up, 65.0f * tuck, 22.0f, 52.0f * tuck, false);
 
-		// Both arms flung wide & high in V pose pumping to the beat!
-		float lift = 122.0f + pump * 20.0f;
-		RotBone(bones, numBones, boneMat, map[B_L_CLAV],  fwd, left, up,  16.0f, 0.0f, 0.0f);
-		RotBone(bones, numBones, boneMat, map[B_L_UPPER], fwd, left, up,  lift, -18.0f, 0.0f);
-		RotBone(bones, numBones, boneMat, map[B_L_FORE],  fwd, left, up, -22.0f - pump * 16.0f, -24.0f, 0.0f);
-
-		RotBone(bones, numBones, boneMat, map[B_R_CLAV],  fwd, left, up, -16.0f, 0.0f, 0.0f);
-		RotBone(bones, numBones, boneMat, map[B_R_UPPER], fwd, left, up, -lift, -18.0f, 0.0f);
-		RotBone(bones, numBones, boneMat, map[B_R_FORE],  fwd, left, up,  22.0f + pump * 16.0f, -24.0f, 0.0f);
+			float pelvisPivot[3] = {
+				boneMat[map[B_PELVIS]][0][3],
+				boneMat[map[B_PELVIS]][1][3],
+				boneMat[map[B_PELVIS]][2][3]
+			};
+			RotateAllAroundPoint(numBones, boneMat, pelvisPivot, left, flipDeg);
+			TranslateAllBones(numBones, boneMat, 0.0f, 0.0f, height);
+			rootOff[2] = height;
+		}
+		else if (cyc < 2.75f)
+		{
+			// Soft athletic landing absorb!
+			float p = 1.0f - SmoothStep((cyc - 2.25f) / 0.5f);
+			ApplyKneeSquat(bones, numBones, boneMat, map, fwd, left, up, 0.65f * p);
+			PoseArmNatural(bones, numBones, boneMat, map[B_L_UPPER], map[B_L_FORE], fwd, left, up, 35.0f, 32.0f, 18.0f, true);
+			PoseArmNatural(bones, numBones, boneMat, map[B_R_UPPER], map[B_R_FORE], fwd, left, up, 35.0f, 32.0f, 18.0f, false);
+		}
+		else
+		{
+			// Proud V victory pose after sticking the landing!
+			float p = SmoothStep((cyc - 2.75f) / 0.4f);
+			float pump = sinf(cyc * 7.0f) * 8.0f;
+			PoseArmNatural(bones, numBones, boneMat, map[B_L_UPPER], map[B_L_FORE], fwd, left, up, 22.0f * p, (124.0f + pump) * p, 12.0f * p, true);
+			PoseArmNatural(bones, numBones, boneMat, map[B_R_UPPER], map[B_R_FORE], fwd, left, up, 22.0f * p, (124.0f + pump) * p, 12.0f * p, false);
+			RotBone(bones, numBones, boneMat, map[B_SPINE1], fwd, left, up, 0.0f, -8.0f * p, 0.0f);
+		}
 		break;
 	}
 	case 2:
 	{
-		// EMOTE 2: "ФЛОСС-ДЭНС!" — funky hip-sway dance swinging both arms across body!
-		float beat = sinf(t * 6.2f);
-		float hipBounce = fabsf(sinf(t * 6.2f));
-		float sway = beat * 5.2f;
-		TranslateAllBones(numBones, boneMat, left[0] * sway, left[1] * sway, 0.0f);
-		ApplyKneeBounce(bones, numBones, boneMat, map, fwd, left, up, (1.0f - hipBounce) * 0.42f);
+		// EMOTE 2: "ПОДКРАЛСЯ + ОГЛЯДЫВАЕТСЯ + ПОЖАЛ ПЛЕЧАМИ"
+		float walkT = SmoothStep(elapsed / 2.2f);
+		float walkDist = -36.0f * (1.0f - walkT);
+		float sideDist =  14.0f * (1.0f - walkT);
+		float walkBlend = 1.0f - SmoothStep((elapsed - 1.8f) / 0.5f);
+		float lookBlend = SmoothStep((elapsed - 2.0f) / 0.5f);
 
-		// Counter-sway torso so hips really pop!
-		RotBone(bones, numBones, boneMat, map[B_PELVIS], fwd, left, up, -beat * 12.0f, 0.0f, beat * 12.0f);
-		RotBone(bones, numBones, boneMat, map[B_SPINE1], fwd, left, up,  beat * 14.0f, 4.0f, -beat * 14.0f);
-		RotBone(bones, numBones, boneMat, map[B_HEAD],   fwd, left, up, -beat * 9.0f,  0.0f,  beat * 10.0f);
+		ApplyWalkCycle(bones, numBones, boneMat, map, fwd, left, up, elapsed * 6.4f, walkBlend);
 
-		// Alternate arms sweeping in front & behind hips in opposite sync
-		float armSwing = beat * 54.0f;
-		float frontBack = (sinf(t * 3.1f) > 0.0f) ? 1.0f : -1.0f;
-		RotBone(bones, numBones, boneMat, map[B_L_UPPER], fwd, left, up, 28.0f + armSwing, -frontBack * 32.0f * beat, 0.0f);
-		RotBone(bones, numBones, boneMat, map[B_L_FORE],  fwd, left, up, 10.0f, -18.0f, 0.0f);
+		if (lookBlend > 0.01f)
+		{
+			float scan = sinf((elapsed - 2.0f) * 1.9f);
+			float shrug = 0.5f + 0.5f * sinf((elapsed - 2.0f) * 3.8f);
+			// Natural open-palmed shrug ("where is everyone?")
+			PoseArmNatural(bones, numBones, boneMat, map[B_L_UPPER], map[B_L_FORE], fwd, left, up,
+				(52.0f + 12.0f * shrug) * lookBlend, (28.0f + 14.0f * shrug) * lookBlend, 10.0f * lookBlend, true);
+			PoseArmNatural(bones, numBones, boneMat, map[B_R_UPPER], map[B_R_FORE], fwd, left, up,
+				(52.0f + 12.0f * shrug) * lookBlend, (28.0f + 14.0f * shrug) * lookBlend, 10.0f * lookBlend, false);
+			RotBone(bones, numBones, boneMat, map[B_L_CLAV], fwd, left, up,  14.0f * shrug * lookBlend, 0.0f, 0.0f);
+			RotBone(bones, numBones, boneMat, map[B_R_CLAV], fwd, left, up, -14.0f * shrug * lookBlend, 0.0f, 0.0f);
+			RotBone(bones, numBones, boneMat, map[B_SPINE1], fwd, left, up, 0.0f, 0.0f, scan * 22.0f * lookBlend);
+			RotBone(bones, numBones, boneMat, map[B_HEAD],   fwd, left, up, scan * 8.0f * lookBlend, 0.0f, scan * 24.0f * lookBlend);
+		}
 
-		RotBone(bones, numBones, boneMat, map[B_R_UPPER], fwd, left, up, -28.0f + armSwing, frontBack * 32.0f * beat, 0.0f);
-		RotBone(bones, numBones, boneMat, map[B_R_FORE],  fwd, left, up, -10.0f, -18.0f, 0.0f);
+		rootOff[0] = fwd[0] * walkDist + left[0] * sideDist;
+		rootOff[1] = fwd[1] * walkDist + left[1] * sideDist;
 		break;
 	}
 	case 3:
 	{
-		// EMOTE 3: "ДИСКО / В НЕБО!" — Saturday Night Fever diagonal sky-point groove!
-		float s = sinf(t * 3.6f);
-		float u = 0.5f + 0.5f * s; // 0 = low across left hip, 1 = pointing high up-right!
-		float hipBounce = 0.5f + 0.5f * sinf(t * 7.2f);
-		float hipShift = (u - 0.5f) * 6.0f;
-		TranslateAllBones(numBones, boneMat, left[0] * hipShift, left[1] * hipShift, 0.0f);
-		ApplyKneeBounce(bones, numBones, boneMat, map, fwd, left, up, hipBounce * 0.45f);
+		// EMOTE 3: "JUMPING JACKS!" — crisp athletic jumps with clean sweeping arcs!
+		float cyc = t * 5.2f;
+		float u = 0.5f + 0.5f * sinf(cyc); // 0 = closed, 1 = wide star!
+		float hop = u * 9.5f;
 
-		// Groovy torso tilt & head following the pointing hand
-		RotBone(bones, numBones, boneMat, map[B_SPINE1], fwd, left, up, -10.0f * (u - 0.4f), -8.0f * u, -18.0f * (u - 0.5f));
-		RotBone(bones, numBones, boneMat, map[B_HEAD],   fwd, left, up, -10.0f * u, -10.0f * u, -16.0f * (u - 0.5f));
+		PoseLegNatural(bones, numBones, boneMat, map[B_L_THIGH], map[B_L_CALF], map[B_L_FOOT], fwd, left, up, 10.0f * u, 0.0f, 20.0f * u, true);
+		PoseLegNatural(bones, numBones, boneMat, map[B_R_THIGH], map[B_R_CALF], map[B_R_FOOT], fwd, left, up, 10.0f * u, 0.0f, 20.0f * u, false);
 
-		// Right arm shoots from across left hip high up-right into the sky!
-		float rOut = 22.0f - 165.0f * u;    // +22 (across body) -> -143 (high right!)
-		float rFwd = -48.0f + 22.0f * u;    // sweeps forward dramatically
-		RotBone(bones, numBones, boneMat, map[B_R_UPPER], fwd, left, up, rOut, rFwd, 0.0f);
-		RotBone(bones, numBones, boneMat, map[B_R_FORE],  fwd, left, up, 0.0f, -15.0f * (1.0f - u), 0.0f);
+		// Clean natural bent elbows arcing overhead!
+		PoseArmNatural(bones, numBones, boneMat, map[B_L_UPPER], map[B_L_FORE], fwd, left, up, 20.0f * u, 16.0f + 128.0f * u, 8.0f, true);
+		PoseArmNatural(bones, numBones, boneMat, map[B_R_UPPER], map[B_R_FORE], fwd, left, up, 20.0f * u, 16.0f + 128.0f * u, 8.0f, false);
 
-		// Left arm stylish counter-balance low out to the side
-		RotBone(bones, numBones, boneMat, map[B_L_UPPER], fwd, left, up, 35.0f + 22.0f * (1.0f - u), 14.0f * u, 0.0f);
-		RotBone(bones, numBones, boneMat, map[B_L_FORE],  fwd, left, up, 12.0f, -26.0f, 0.0f);
+		RotBone(bones, numBones, boneMat, map[B_HEAD], fwd, left, up, 0.0f, -5.0f * u, 0.0f);
+		TranslateAllBones(numBones, boneMat, 0.0f, 0.0f, hop);
+		rootOff[2] = hop;
+		break;
+	}
+	case 4:
+	{
+		// EMOTE 4: "БОКСЁР!" — walks in, drops into guard, throws crisp left-right jabs!
+		float walkT = SmoothStep(elapsed / 1.8f);
+		float walkDist = -28.0f * (1.0f - walkT);
+		float walkBlend = 1.0f - SmoothStep((elapsed - 1.5f) / 0.4f);
+		float fightBlend = SmoothStep((elapsed - 1.6f) / 0.4f);
+
+		ApplyWalkCycle(bones, numBones, boneMat, map, fwd, left, up, elapsed * 7.2f, walkBlend);
+
+		if (fightBlend > 0.01f)
+		{
+			float p = sinf((elapsed - 1.6f) * 8.5f);
+			float lPunch = ClampF( p, 0.0f, 1.0f);
+			float rPunch = ClampF(-p, 0.0f, 1.0f);
+			float bounce = 0.5f + 0.5f * cosf((elapsed - 1.6f) * 8.5f);
+
+			ApplyKneeSquat(bones, numBones, boneMat, map, fwd, left, up, (0.28f + 0.14f * bounce) * fightBlend);
+
+			// Clean boxing guard (bent elbows!) extending straight forward on each jab!
+			PoseArmNatural(bones, numBones, boneMat, map[B_L_UPPER], map[B_L_FORE], fwd, left, up,
+				(86.0f - 70.0f * lPunch) * fightBlend, 14.0f * fightBlend, (34.0f + 54.0f * lPunch) * fightBlend, true);
+			PoseArmNatural(bones, numBones, boneMat, map[B_R_UPPER], map[B_R_FORE], fwd, left, up,
+				(86.0f - 70.0f * rPunch) * fightBlend, 14.0f * fightBlend, (34.0f + 54.0f * rPunch) * fightBlend, false);
+
+			RotBone(bones, numBones, boneMat, map[B_SPINE1], fwd, left, up, 0.0f, 10.0f * fightBlend, (rPunch - lPunch) * 20.0f * fightBlend);
+			RotBone(bones, numBones, boneMat, map[B_HEAD],   fwd, left, up, 0.0f, -6.0f * fightBlend, -(rPunch - lPunch) * 14.0f * fightBlend);
+		}
+
+		rootOff[0] = fwd[0] * walkDist;
+		rootOff[1] = fwd[1] * walkDist;
 		break;
 	}
 	default:
 	{
-		// EMOTE 4: "КОРОЛЕВСКИЙ ПОКЛОН!" — dramatic bow toward camera then confident double cheer!
-		float cycle = fmodf(t, 4.4f);
-		float bow = 0.0f;
-		float cheer = 0.0f;
-		if (cycle < 1.8f)
+		// EMOTE 5: "ПОКЛОН + ПОБЕДНЫЙ ЖЕСТ!" — steps forward, dramatic royal bow, pops up smiling!
+		float cyc = fmodf(elapsed, 4.8f);
+		float stepT = SmoothStep(elapsed / 1.4f);
+		float stepDist = -22.0f * (1.0f - stepT);
+		float walkBlend = 1.0f - SmoothStep((elapsed - 1.1f) / 0.4f);
+		ApplyWalkCycle(bones, numBones, boneMat, map, fwd, left, up, elapsed * 6.0f, walkBlend);
+
+		if (cyc > 1.4f && cyc < 3.1f)
 		{
-			float p = cycle / 1.8f;
-			bow = sinf(p * 3.14159265f);
-			bow = bow * bow;
+			float p = sinf(((cyc - 1.4f) / 1.7f) * kPi);
+			float bow = p * p;
+			ApplyKneeSquat(bones, numBones, boneMat, map, fwd, left, up, 0.16f * bow);
+			// Right arm cleanly folded across chest, left arm swept gracefully out
+			PoseArmNatural(bones, numBones, boneMat, map[B_R_UPPER], map[B_R_FORE], fwd, left, up, 78.0f * bow, -12.0f * bow, 40.0f * bow, false);
+			PoseArmNatural(bones, numBones, boneMat, map[B_L_UPPER], map[B_L_FORE], fwd, left, up, 22.0f * bow,  38.0f * bow, -12.0f * bow, true);
+			RotBone(bones, numBones, boneMat, map[B_SPINE],  fwd, left, up, 0.0f, 20.0f * bow, 0.0f);
+			RotBone(bones, numBones, boneMat, map[B_SPINE2], fwd, left, up, 0.0f, 20.0f * bow, 0.0f);
+			RotBone(bones, numBones, boneMat, map[B_HEAD],   fwd, left, up, 0.0f, 12.0f * bow, 0.0f);
 		}
-		else if (cycle > 2.2f && cycle < 4.0f)
+		else if (cyc >= 3.1f)
 		{
-			float p = (cycle - 2.2f) / 1.8f;
-			cheer = sinf(p * 3.14159265f);
+			float p = sinf(((cyc - 3.1f) / 1.7f) * kPi);
+			PoseArmNatural(bones, numBones, boneMat, map[B_L_UPPER], map[B_L_FORE], fwd, left, up, 24.0f * p, (20.0f + 98.0f * p), 10.0f * p, true);
+			PoseArmNatural(bones, numBones, boneMat, map[B_R_UPPER], map[B_R_FORE], fwd, left, up, 24.0f * p, (20.0f + 98.0f * p), 10.0f * p, false);
+			RotBone(bones, numBones, boneMat, map[B_HEAD], fwd, left, up, 0.0f, sinf(t * 6.0f) * 6.0f * p, 0.0f);
 		}
 
-		// Bow phase: graceful forward torso bow + arm sweep across chest
-		if (bow > 0.01f)
-		{
-			ApplyKneeBounce(bones, numBones, boneMat, map, fwd, left, up, bow * 0.22f);
-			RotBone(bones, numBones, boneMat, map[B_SPINE],  fwd, left, up, 0.0f, 22.0f * bow, 0.0f);
-			RotBone(bones, numBones, boneMat, map[B_SPINE2], fwd, left, up, 0.0f, 22.0f * bow, 0.0f);
-			RotBone(bones, numBones, boneMat, map[B_HEAD],   fwd, left, up, 0.0f, 16.0f * bow, 0.0f);
-			// Right arm sweeps across chest
-			RotBone(bones, numBones, boneMat, map[B_R_UPPER], fwd, left, up,  36.0f * bow, -48.0f * bow, 0.0f);
-			RotBone(bones, numBones, boneMat, map[B_R_FORE],  fwd, left, up,  22.0f * bow, -62.0f * bow, 0.0f);
-			// Left arm gracefully back out
-			RotBone(bones, numBones, boneMat, map[B_L_UPPER], fwd, left, up,  45.0f * bow,  38.0f * bow, 0.0f);
-			RotBone(bones, numBones, boneMat, map[B_L_FORE],  fwd, left, up,   0.0f, -15.0f * bow, 0.0f);
-		}
-		else
-		{
-			// Cheer phase: pops up throwing both arms happily outward + confident nod
-			ApplyKneeBounce(bones, numBones, boneMat, map, fwd, left, up, cheer * 0.35f);
-			RotBone(bones, numBones, boneMat, map[B_SPINE1], fwd, left, up, 0.0f, -9.0f * cheer, 0.0f);
-			RotBone(bones, numBones, boneMat, map[B_HEAD],   fwd, left, up, 0.0f,  sinf(t * 7.0f) * 8.0f * cheer, 0.0f);
-			RotBone(bones, numBones, boneMat, map[B_L_UPPER], fwd, left, up,  120.0f * cheer + 12.0f, -18.0f * cheer, 0.0f);
-			RotBone(bones, numBones, boneMat, map[B_L_FORE],  fwd, left, up,  -15.0f * cheer, -22.0f * cheer, 0.0f);
-			RotBone(bones, numBones, boneMat, map[B_R_UPPER], fwd, left, up, -120.0f * cheer - 12.0f, -18.0f * cheer, 0.0f);
-			RotBone(bones, numBones, boneMat, map[B_R_FORE],  fwd, left, up,   15.0f * cheer, -22.0f * cheer, 0.0f);
-		}
+		rootOff[0] = fwd[0] * stepDist;
+		rootOff[1] = fwd[1] * stepDist;
 		break;
 	}
 	}
+
+	// Apply live root displacement & publish for smooth card tracking!
+	TranslateAllBones(numBones, boneMat, rootOff[0], rootOff[1], 0.0f);
+	s_SlotRootOffset[slotIdx][0] = rootOff[0];
+	s_SlotRootOffset[slotIdx][1] = rootOff[1];
+	s_SlotRootOffset[slotIdx][2] = rootOff[2];
 }

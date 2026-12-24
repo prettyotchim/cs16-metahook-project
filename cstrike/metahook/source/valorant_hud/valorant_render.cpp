@@ -2692,18 +2692,8 @@ static void DrawCS2EndScreen(ImDrawList* drawList, float screenW, float screenH,
 	{
 		const ValorantEndScreenSlot& slot = es.slots[i];
 		float feetWorld[3] = { slot.origin[0], slot.origin[1], slot.origin[2] + 2.0f };
-		// Track smooth live horizontal movement (e.g. walk animation) while keeping feet Z planted on floor
-		cl_entity_t* pEnt = gEngfuncs.GetEntityByIndex(slot.playerId);
-		if (pEnt && pEnt->curstate.number > 0)
-		{
-			float dxf = pEnt->origin[0] - slot.origin[0];
-			float dyf = pEnt->origin[1] - slot.origin[1];
-			if (dxf * dxf + dyf * dyf < 160.0f * 160.0f)
-			{
-				feetWorld[0] = pEnt->origin[0];
-				feetWorld[1] = pEnt->origin[1];
-			}
-		}
+		// Track smooth live walk-in root offset from client-side bone animator!
+		ValorantEndScreen_GetSlotFeetWorld(i, feetWorld);
 
 		float ndc[3] = { 0 };
 		bool ok = false;
