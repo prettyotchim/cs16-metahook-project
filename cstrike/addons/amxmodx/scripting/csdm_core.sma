@@ -347,6 +347,7 @@ public plugin_init() {
     register_clcmd("say /spawn", "Cmd_Play");
     register_clcmd("say /endscreen", "Cmd_EndScreenPreview");
     register_clcmd("say_team /endscreen", "Cmd_EndScreenPreview");
+    register_clcmd("endscreen", "Cmd_EndScreenPreview");
     register_clcmd("amx_endscreen", "Cmd_EndScreenPreview");
 
     // Удаление целей карты для бесконечного раунда
@@ -3622,7 +3623,7 @@ public Cmd_EndScreenPreview(id) {
     return PLUGIN_HANDLED;
 }
 
-stock SafeChangeLevel(const mapName[], bool:showEndScreen = false) {
+stock SafeChangeLevel(const mapName[], bool:showEndScreen = true) {
     if (g_bMapChanging) return;
     g_bMapChanging = true;
     
