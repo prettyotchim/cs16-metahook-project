@@ -2646,12 +2646,12 @@ static void DrawCS2EndScreen(ImDrawList* drawList, float screenW, float screenH,
 			ImVec2(centerX + lineW * 0.5f, lineY + 2.0f * scale),
 			IM_COL32(245, 197, 24, 230), 1.0f * scale);
 
-		// Subtitle + countdown
+		// Subtitle + countdown (use ASCII '-' and '|' so fonts never render '?')
 		char subBuf[128];
 		if (isPreview)
-			snprintf(subBuf, sizeof(subBuf), "Предпросмотр (/endscreen — выход)  •  %.0f сек", ceilf(timeLeft));
+			snprintf(subBuf, sizeof(subBuf), "Предпросмотр (/endscreen - выход)  |  %.0f сек", ceilf(timeLeft));
 		else
-			snprintf(subBuf, sizeof(subBuf), "Следующая карта: %s  •  %.0f сек", es.nextMap, ceilf(timeLeft));
+			snprintf(subBuf, sizeof(subBuf), "Следующая карта: %s  |  %.0f сек", es.nextMap, ceilf(timeLeft));
 
 		if (fSub)
 		{
@@ -2678,7 +2678,8 @@ static void DrawCS2EndScreen(ImDrawList* drawList, float screenW, float screenH,
 	{
 		int rank; // 0..4
 		int playerId;
-		float sx, sy;
+		float sx, sy;     // Raw feet screen position
+		float cx, cy;     // Final resolved card top-left
 		float distSq;
 		int frags;
 		int deaths;
@@ -2691,6 +2692,19 @@ static void DrawCS2EndScreen(ImDrawList* drawList, float screenW, float screenH,
 	{
 		const ValorantEndScreenSlot& slot = es.slots[i];
 		float feetWorld[3] = { slot.origin[0], slot.origin[1], slot.origin[2] + 2.0f };
+		// Track smooth live horizontal movement (e.g. walk animation) while keeping feet Z planted on floor
+		cl_entity_t* pEnt = gEngfuncs.GetEntityByIndex(slot.playerId);
+		if (pEnt && pEnt->curstate.number > 0)
+		{
+			float dxf = pEnt->origin[0] - slot.origin[0];
+			float dyf = pEnt->origin[1] - slot.origin[1];
+			if (dxf * dxf + dyf * dyf < 160.0f * 160.0f)
+			{
+				feetWorld[0] = pEnt->origin[0];
+				feetWorld[1] = pEnt->origin[1];
+			}
+		}
+
 		float ndc[3] = { 0 };
 		bool ok = false;
 		if (gEngfuncs.pTriAPI && gEngfuncs.pTriAPI->WorldToScreen)
@@ -2708,12 +2722,80 @@ static void DrawCS2EndScreen(ImDrawList* drawList, float screenW, float screenH,
 		c.deaths = slot.deaths;
 		c.sx = (1.0f + ndc[0]) * 0.5f * screenW;
 		c.sy = (1.0f - ndc[1]) * 0.5f * screenH;
+		c.cx = 0.0f;
+		c.cy = 0.0f;
 		float dx = feetWorld[0] - es.camOrigin[0];
 		float dy = feetWorld[1] - es.camOrigin[1];
 		float dz = feetWorld[2] - es.camOrigin[2];
 		c.distSq = dx * dx + dy * dy + dz * dz;
 		c.valid = ok;
 		cards[cardCount++] = c;
+	}
+
+	// CS2 card dimensions (compact, clean, non-cluttered)
+	float cardW = 148.0f * scale;
+	float cardH = 52.0f * scale;
+	float pad = 7.0f * scale;
+	float avSize = cardH - pad * 2.0f;
+	float margin = 14.0f * scale;
+	float minGap = 10.0f * scale;
+
+	// Initial placement right below each player's feet (slight stagger by depth looks super clean)
+	for (int i = 0; i < cardCount; i++)
+	{
+		cards[i].cx = cards[i].sx - cardW * 0.5f;
+		cards[i].cy = cards[i].sy + 14.0f * scale;
+	}
+
+	// Sort left-to-right to resolve any horizontal card overlap cleanly
+	int order[ENDSCREEN_MAX_SLOTS];
+	int validCount = 0;
+	for (int i = 0; i < cardCount; i++)
+	{
+		if (cards[i].valid)
+			order[validCount++] = i;
+	}
+	for (int a = 0; a < validCount - 1; a++)
+	{
+		for (int b = a + 1; b < validCount; b++)
+		{
+			if (cards[order[b]].cx < cards[order[a]].cx)
+			{
+				int tmp = order[a];
+				order[a] = order[b];
+				order[b] = tmp;
+			}
+		}
+	}
+
+	// Multi-pass horizontal relaxation so cards NEVER overlap each other
+	for (int iter = 0; iter < 6; iter++)
+	{
+		for (int k = 0; k < validCount - 1; k++)
+		{
+			ProjectedCard& L = cards[order[k]];
+			ProjectedCard& R = cards[order[k + 1]];
+			float overlap = (L.cx + cardW + minGap) - R.cx;
+			if (overlap > 0.0f)
+			{
+				L.cx -= overlap * 0.5f;
+				R.cx += overlap * 0.5f;
+			}
+		}
+		// Keep within screen edges
+		for (int k = 0; k < validCount; k++)
+		{
+			ProjectedCard& C = cards[order[k]];
+			if (C.cx < margin) C.cx = margin;
+			if (C.cx + cardW > screenW - margin) C.cx = screenW - margin - cardW;
+		}
+	}
+
+	// Clamp Y nicely into visible bottom region
+	for (int i = 0; i < cardCount; i++)
+	{
+		if (cards[i].cy + cardH > screenH - margin) cards[i].cy = screenH - margin - cardH;
+		if (cards[i].cy < 90.0f * scale) cards[i].cy = 90.0f * scale;
 	}
 
 	// Sort back-to-front so closer MVP card renders cleanly on top
@@ -2730,27 +2812,13 @@ static void DrawCS2EndScreen(ImDrawList* drawList, float screenW, float screenH,
 		}
 	}
 
-	// Draw CS2-style player cards anchored right under each player's feet
-	float cardW = 166.0f * scale;
-	float cardH = 58.0f * scale;
-	float pad = 8.0f * scale;
-	float avSize = cardH - pad * 2.0f;
-
 	for (int i = 0; i < cardCount; i++)
 	{
 		const ProjectedCard& c = cards[i];
 		if (!c.valid) continue;
 
-		// Gentle vertical anchor right below feet
-		float cx = c.sx - cardW * 0.5f;
-		float cy = c.sy + 14.0f * scale;
-
-		// Keep cards inside screen margins
-		float margin = 14.0f * scale;
-		if (cx < margin) cx = margin;
-		if (cx + cardW > screenW - margin) cx = screenW - margin - cardW;
-		if (cy + cardH > screenH - margin) cy = screenH - margin - cardH;
-		if (cy < 90.0f * scale) cy = 90.0f * scale;
+		float cx = c.cx;
+		float cy = c.cy;
 
 		bool isMvp = (c.rank == 0);
 		bool isLocal = (c.playerId == localIdx);
@@ -2775,11 +2843,11 @@ static void DrawCS2EndScreen(ImDrawList* drawList, float screenW, float screenH,
 		ImU32 borderCol = isMvp ? IM_COL32(245, 197, 24, 175) :
 			(isLocal ? IM_COL32(255, 215, 0, 180) : IM_COL32(255, 255, 255, 42));
 
-		// Subtle anchor tick pointing to the player's feet
+		// Subtle anchor tick pointing from the player's feet to the card top center
 		drawList->AddLine(
 			ImVec2(c.sx, c.sy + 2.0f * scale),
-			ImVec2(c.sx, cy),
-			isMvp ? IM_COL32(245, 197, 24, 140) : IM_COL32(255, 255, 255, 70),
+			ImVec2(cx + cardW * 0.5f, cy),
+			isMvp ? IM_COL32(245, 197, 24, 150) : IM_COL32(255, 255, 255, 80),
 			1.5f * scale);
 		drawList->AddCircleFilled(ImVec2(c.sx, c.sy + 2.0f * scale), 2.5f * scale, accentCol);
 

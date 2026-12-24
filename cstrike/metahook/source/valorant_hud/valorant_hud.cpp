@@ -973,16 +973,64 @@ void ValorantEndScreen_CalcRefdef(struct ref_params_s *pparams)
 	if (!pparams || !g_HUDState.endScreen.active)
 		return;
 
-	pparams->vieworg[0] = g_HUDState.endScreen.camOrigin[0];
-	pparams->vieworg[1] = g_HUDState.endScreen.camOrigin[1];
-	pparams->vieworg[2] = g_HUDState.endScreen.camOrigin[2];
+	const ValorantEndScreenState& es = g_HUDState.endScreen;
+	float curTime = gEngfuncs.GetClientTime();
+	float elapsed = curTime - es.startTime;
+	if (elapsed < 0.0f) elapsed = 0.0f;
+	float dur = (es.duration > 0.1f) ? es.duration : 10.0f;
+	float t = elapsed / dur;
+	if (t > 1.0f) t = 1.0f;
 
-	pparams->viewangles[0] = g_HUDState.endScreen.camAngles[0];
-	pparams->viewangles[1] = g_HUDState.endScreen.camAngles[1];
+	// Build orthonormal camera basis from base look direction
+	float fx = es.camLook[0] - es.camOrigin[0];
+	float fy = es.camLook[1] - es.camOrigin[1];
+	float fz = es.camLook[2] - es.camOrigin[2];
+	float flen = sqrtf(fx * fx + fy * fy + fz * fz);
+	if (flen > 0.001f) { fx /= flen; fy /= flen; fz /= flen; }
+	else { fx = 1.0f; fy = 0.0f; fz = 0.0f; }
+
+	// Right = normalize(cross(fwd, worldUp))
+	float rx = fy;
+	float ry = -fx;
+	float rlen = sqrtf(rx * rx + ry * ry);
+	if (rlen > 0.001f) { rx /= rlen; ry /= rlen; }
+	else { rx = 0.0f; ry = -1.0f; }
+
+	// Smooth cinematic ease-out dolly back + gentle curved drift + subtle breathing
+	float ease = 1.0f - (1.0f - t) * (1.0f - t);
+	float dollyBack = 28.0f * ease;
+	float sideCurve = sinf(t * 2.5f) * 16.0f;
+	float vertRise  = 7.0f * ease + sinf(elapsed * 0.8f) * 1.4f;
+
+	float camPos[3] = {
+		es.camOrigin[0] - fx * dollyBack + rx * sideCurve,
+		es.camOrigin[1] - fy * dollyBack + ry * sideCurve,
+		es.camOrigin[2] - fz * dollyBack + vertRise
+	};
+
+	float lookPos[3] = {
+		es.camLook[0] + rx * (sinf(t * 2.5f) * 2.8f),
+		es.camLook[1] + ry * (sinf(t * 2.5f) * 2.8f),
+		es.camLook[2] + 2.0f * ease
+	};
+
+	float dx = lookPos[0] - camPos[0];
+	float dy = lookPos[1] - camPos[1];
+	float dz = lookPos[2] - camPos[2];
+	float dist2d = sqrtf(dx * dx + dy * dy);
+	float pitch = -atan2f(dz, dist2d) * (180.0f / 3.14159265f);
+	float yaw   =  atan2f(dy, dx) * (180.0f / 3.14159265f);
+
+	pparams->vieworg[0] = camPos[0];
+	pparams->vieworg[1] = camPos[1];
+	pparams->vieworg[2] = camPos[2];
+
+	pparams->viewangles[0] = pitch;
+	pparams->viewangles[1] = yaw;
 	pparams->viewangles[2] = 0.0f;
 
-	pparams->cl_viewangles[0] = g_HUDState.endScreen.camAngles[0];
-	pparams->cl_viewangles[1] = g_HUDState.endScreen.camAngles[1];
+	pparams->cl_viewangles[0] = pitch;
+	pparams->cl_viewangles[1] = yaw;
 	pparams->cl_viewangles[2] = 0.0f;
 
 	pparams->punchangle[0] = 0.0f;
