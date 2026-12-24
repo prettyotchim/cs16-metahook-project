@@ -263,6 +263,15 @@ void DrawTab_Crosshair(float scale)
                 if (Tac_Toggle(Loc("Счётчик урона", "Enable Damage Counter"), &bDmg))
                     SetCVarBool("ch_dmg_enable", bDmg);
 
+                bool bAnimeHit = GetCVarBool("ch_anime_hit", true);
+                if (Tac_Toggle(Loc("Кастомный спрайт попадания", "Custom Hit Sprite"), &bAnimeHit))
+                {
+                    SetCVarBool("ch_anime_hit", bAnimeHit);
+                    char cmd[64];
+                    snprintf(cmd, sizeof(cmd), "amx_anime_hit_enable %d", bAnimeHit ? 1 : 0);
+                    ExecCmd(cmd);
+                }
+
                 const char* fonts[] = {
                     "Bahnschrift (CS2 / Valorant)",
                     Loc("Trebuchet Bold (Плавный игровой)", "Trebuchet Bold (Smooth Gaming)"),

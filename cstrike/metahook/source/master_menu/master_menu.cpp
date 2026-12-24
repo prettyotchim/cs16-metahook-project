@@ -193,6 +193,7 @@ static const CVarConfigDef s_CVarConfigTable[] = {
     { "Damage", "outline", "ch_dmg_outline", "2" },
     { "Damage", "sound", "ch_dmg_sound", "1" },
     { "Damage", "dist", "ch_dmg_dist", "12" },
+    { "Damage", "anime_hit", "ch_anime_hit", "1" },
 
     // [Visuals]
     { "Visuals", "xray", "spec_xray", "1" },
@@ -1296,6 +1297,9 @@ static void MasterMenu_SyncServerSettings(void)
     snprintf(cmd, sizeof(cmd), "retake_set_config %d %d %d\n", retakeAbil, retakeBots, retakeC4);
     gEngfuncs.pfnClientCmd(cmd);
     snprintf(cmd, sizeof(cmd), "amx_set_abilities_round_reset %d\n", roundResetAbil);
+    gEngfuncs.pfnClientCmd(cmd);
+    int animeHit = (GetCVF("ch_anime_hit", 1.0f) > 0.0f) ? 1 : 0;
+    snprintf(cmd, sizeof(cmd), "amx_anime_hit_enable %d\n", animeHit);
     gEngfuncs.pfnClientCmd(cmd);
 
     MasterMenu_ApplyEquippedSkins();

@@ -359,6 +359,9 @@ static LRESULT CALLBACK MasterMenu_WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, 
         if (ImGui_ImplWin32_WndProcHandler(hWnd, uMsg, wParam, lParam))
             return 1;
 
+        if (uMsg == WM_KILLFOCUS || uMsg == WM_CAPTURECHANGED)
+            TabMaps_CancelDrag();
+
         if (uMsg >= WM_MOUSEFIRST && uMsg <= WM_MOUSELAST)
             return 0;
 
@@ -522,6 +525,30 @@ void MasterMenuGUI_Shutdown(void)
     }
 }
 
+static void ResetImGuiInputAndDragState(void)
+{
+    TabMaps_CancelDrag();
+    if (!g_bImGuiInitialized || !g_pMasterMenuContext)
+        return;
+
+    ImGui::SetCurrentContext(g_pMasterMenuContext);
+    if (g_hGameWnd)
+    {
+        if (::GetCapture() == g_hGameWnd)
+            ::ReleaseCapture();
+        // Ensure imgui_impl_win32 clears bd->MouseButtonsDown even if s_bMenuOpen is already false
+        ImGui_ImplWin32_WndProcHandler(g_hGameWnd, WM_CAPTURECHANGED, 0, 0);
+    }
+
+    ImGuiIO& io = ImGui::GetIO();
+    io.ClearEventsQueue();
+    io.ClearInputMouse();
+    io.ClearInputKeys();
+    ImGui::ClearActiveID();
+    ImGui::ClosePopupsOverWindow(NULL, false);
+    g_pMasterMenuContext->MovingWindow = NULL;
+}
+
 void MasterMenuGUI_OnOpen(void)
 {
     if (!g_bImGuiInitialized)
@@ -533,6 +560,7 @@ void MasterMenuGUI_OnOpen(void)
 
     if (g_pMasterMenuContext)
     {
+        ResetImGuiInputAndDragState();
         ImGui::SetCurrentContext(g_pMasterMenuContext);
         ImGuiIO& io = ImGui::GetIO();
         io.MouseDrawCursor = true;
@@ -544,11 +572,15 @@ void MasterMenuGUI_OnClose(void)
     ResetAllWaitingStates();
     if (g_bImGuiInitialized && g_pMasterMenuContext)
     {
+        ResetImGuiInputAndDragState();
         ImGui::SetCurrentContext(g_pMasterMenuContext);
         ImGuiIO& io = ImGui::GetIO();
         io.MouseDrawCursor = false;
         io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
-        io.ClearInputKeys();
+    }
+    else
+    {
+        TabMaps_CancelDrag();
     }
 }
 
@@ -966,6 +998,8 @@ void MasterMenuGUI_Render(float flTime)
                         if (ImGui::InvisibleButton(tabId, ImVec2(tabW, tabH)))
                         {
                             MasterMenu_PlayClickSFX();
+                            if (g_iActiveTab != i)
+                                TabMaps_CancelDrag();
                             g_iActiveTab = i;
                             g_MasterSettings.active_tab = i;
                             MasterMenu_MarkDirty(true);

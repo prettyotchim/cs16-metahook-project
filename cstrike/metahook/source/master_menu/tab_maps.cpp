@@ -50,6 +50,7 @@ static ImVec2 s_DragGrabOffset(0.0f, 0.0f);
 static std::unordered_map<std::string, ImVec2> s_CardAnimPos;
 static float s_LastCardW = 0.0f;
 static int   s_LastViewId = -1;
+static int   s_LastDrawFrame = -1;
 
 static void CancelMapDrag(void)
 {
@@ -59,6 +60,11 @@ static void CancelMapDrag(void)
     s_DragSourceIdx = -1;
     s_DragTargetIdx = -1;
     s_DragMapName.clear();
+}
+
+void TabMaps_CancelDrag(void)
+{
+    CancelMapDrag();
 }
 
 static bool CaseInsensitiveContains(const std::string& haystack, const std::string& needle)
@@ -520,6 +526,13 @@ static void MasterMenu_RemoveMapFromRotation(const std::string& mapName)
 // -----------------------------------------------------------------------------
 void DrawTab_Maps(float scale, int* pMapLaunchMode)
 {
+    int curFrame = ImGui::GetFrameCount();
+    if (s_LastDrawFrame < 0 || curFrame - s_LastDrawFrame > 1)
+    {
+        CancelMapDrag();
+    }
+    s_LastDrawFrame = curFrame;
+
     if (!s_MapsScanned)
     {
         MasterMenu_RefreshMaps();
@@ -787,10 +800,9 @@ void DrawTab_Maps(float scale, int* pMapLaunchMode)
             ImVec2 footerP0 = ImVec2(cardP0.x, cardP0.y + thumbH);
 
             // 1. Thumbnail hit target (click launches map; drag reorders when allowDrag=true)
-            ImGui::InvisibleButton("MapThumbBtn", ImVec2(cardW, thumbH));
+            bool thumbReleased = ImGui::InvisibleButton("MapThumbBtn", ImVec2(cardW, thumbH));
             bool thumbHovered = ImGui::IsItemHovered() && !s_DragActive;
             bool thumbPressed = ImGui::IsItemActivated();
-            bool thumbClicked = ImGui::IsItemClicked(ImGuiMouseButton_Left);
 
             // 2. Title bar hit target (drag reorders cleanly without accidental launch)
             ImGui::SetCursorScreenPos(footerP0);
@@ -800,19 +812,33 @@ void DrawTab_Maps(float scale, int* pMapLaunchMode)
 
             if (allowDrag)
             {
-                if ((thumbPressed || titlePressed) && !s_DragActive && ImGui::IsMouseDown(ImGuiMouseButton_Left))
+                if ((thumbPressed || titlePressed) && !s_DragActive)
                 {
-                    s_DragPending = true;
-                    s_DragFromThumb = thumbPressed;
-                    s_DragIsWinter = s_bWinterTab;
-                    s_DragSourceIdx = sourceIdx;
-                    s_DragTargetIdx = sourceIdx;
-                    s_DragMapName = mapName;
-                    s_DragStartMouse = ImGui::GetIO().MousePos;
-                    s_DragGrabOffset = ImVec2(s_DragStartMouse.x - cardP0.x, s_DragStartMouse.y - cardP0.y);
+                    if (ImGui::IsMouseDown(ImGuiMouseButton_Left))
+                    {
+                        s_DragPending = true;
+                        s_DragFromThumb = thumbPressed;
+                        s_DragIsWinter = s_bWinterTab;
+                        s_DragSourceIdx = sourceIdx;
+                        s_DragTargetIdx = sourceIdx;
+                        s_DragMapName = mapName;
+                        s_DragStartMouse = ImGui::GetIO().MousePos;
+                        s_DragGrabOffset = ImVec2(s_DragStartMouse.x - cardP0.x, s_DragStartMouse.y - cardP0.y);
+                    }
+                    else if (thumbPressed)
+                    {
+                        // Rapid down+up coalesced into a single frame: still launch cleanly
+                        MasterMenu_PlayClickSFX();
+                        LaunchMapInSelectedMode(mapName);
+                    }
+                }
+                else if (thumbReleased && !s_DragPending && !s_DragActive)
+                {
+                    MasterMenu_PlayClickSFX();
+                    LaunchMapInSelectedMode(mapName);
                 }
             }
-            else if (thumbClicked && !s_DragActive)
+            else if (thumbReleased && !s_DragActive)
             {
                 MasterMenu_PlayClickSFX();
                 LaunchMapInSelectedMode(mapName);
@@ -972,11 +998,14 @@ void DrawTab_Maps(float scale, int* pMapLaunchMode)
                     {
                         if (!s_DragActive)
                         {
-                            float dx = io.MousePos.x - s_DragStartMouse.x;
-                            float dy = io.MousePos.y - s_DragStartMouse.y;
-                            if (sqrtf(dx * dx + dy * dy) >= 7.0f * scale)
+                            if (ImGui::IsMousePosValid(&io.MousePos) && ImGui::IsMousePosValid(&s_DragStartMouse))
                             {
-                                s_DragActive = true;
+                                float dx = io.MousePos.x - s_DragStartMouse.x;
+                                float dy = io.MousePos.y - s_DragStartMouse.y;
+                                if (sqrtf(dx * dx + dy * dy) >= 10.0f * scale)
+                                {
+                                    s_DragActive = true;
+                                }
                             }
                         }
 
