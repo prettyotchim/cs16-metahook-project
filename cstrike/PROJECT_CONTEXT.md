@@ -1,209 +1,128 @@
-# MetaHookSv CS 1.6 — Project Context & Handoff Document
+# Counter-Strike 1.6 (MetaHookSv + ReHLDS + CSLDR) — Единый контекст проекта
 
-> **Purpose:** Complete, self-contained technical handoff document so any future session can immediately resume development, debugging, building, or verification with full architectural context.
-> **Last Updated:** 2026-12-22 (Hot Sector removed; Escalation perimeter cover spawns + first-bot facing + wave vitals restore; Retake/Last Stand Phase 2 fixes)
+> **Назначение:** единая актуальная точка правды по архитектуре, файловой системе, плагинам, шейдерам, сборке, запуску и Git/GitHub-процессу. Заменяет устаревшие `README_CLIENT.md`, `amxmodx/CONTEXT.md`, `amxmodx/METAHOOK_CONTEXT.md`, `amxmodx/README.md`, `metahook/PROJECT.md`, `metahook/SHADER_CONTEXT.md` и `spec_xray_skeleton_prompt.md`.
+> **Актуально на:** 2026-12-24 (`main`, публичный репозиторий `v1.0.0`).
 
 ---
 
-## 1. Git Baseline & Rollback Point
+## 1. Git и GitHub
 
-- **Repository Root:** `c:\Program Files (x86)\Steam\steamapps\common\Half-Life\cstrike`
-- **Baseline Commit:** `fade20d` (`Backup: snapshot current config and stats before DM upgrades & 3 modes`)
-- **Rollback Tag:** `backup-pre-modes-2026-12-22`
-- **Prior Recent Commits:**
-  - `46e377e` — `frametime v1.1.1: fix ImGui font atlas texture corruption on map change`
-  - `a0a0849` — `Perf: 1ms Win timer + smooth frametime v1.1, sync-free world_mod v2.2.1, Full3D peak diag v2.7.1`
-- **Emergency Rollback Commands:**
+- **Репозиторий (`PUBLIC`):** `https://github.com/prettyotchim/cs16-metahook-project` (ветка `main`, корень репозитория = `Half-Life\`).
+- **Релиз тяжёлых ассетов:** `https://github.com/prettyotchim/cs16-metahook-project/releases/tag/v1.0.0`
+  - Архив **`cs16-assets-v1.zip`** (`732` файла, `256.12 МБ`, SHA256 `9d64e42be0c61377ebe1579bcf0f61d93bd3c8aa3c0e31faa40c55b953e47abd`).
+  - Внутри: 30 карт из `cstrike/mapcycle.txt` + 3 арены Escalation (`gauntlet_arena`, `gauntlet_aqueduct`, `gauntlet_foundry`), замыкание их зависимостей по `tools/bsp_deps.py` (WAD, модели, спрайты, звуки, skyboxes, overviews), `cstrike/models/custom_skins/`, кастомные модели игроков (`asuka`, `asuka_white`, `sas`, `vatb`).
+- **Allowlist `.gitignore` (`*` по умолчанию):**
+  - В Git (~107 МБ, ~800 файлов): скрипты/лаунчеры, `metahook.exe`, `SDL2.dll`, `SDL3.dll`, `extras/csldr/client.dll`, `rehlds_server/` (только 11 файлов ядра без `.mdmp` и junction!), `server_docker/` (без `overlay/` и `data/*`), `tools/bsp_deps.py`, `cstrike/dlls/mp.dll`, `cstrike/fonts/*.ttf`, `cstrike/resource/TrackerScheme.res`, `cstrike/metahook/` (плагины, исходники, `FreeImage.dll`, `dlls/`, `gamedata/`, `configs/`, `emotes.bin`, PNG для 30 карт + 3 арен Escalation), `cstrike/addons/{metamod,amxmodx,yapb}` (бинарники, модули, конфиги, `.amxx`, `.sma`, `amxxpc.exe`/`amxxpc32.dll`, 30+3 `.graph`).
+  - Вне Git (локальные / игнорируемые): ванильные файлы Steam HL25 (`hl.exe`, `hw.dll`, `steam_api.dll`, `valve/`, `platform/`, `cstrike_hd/`, `resource/background/*.tga`), `cstrike/config.cfg`, `cstrike/addons/amxmodx/data/vault/*`, `cstrike/metahook/valorant/stats_alltime.json`, `cstrike/metahook/emotes_src/*.dae` (исходники анимаций; в игре используется только `emotes.bin`), `server_ip.txt`, логи, дампы, `*_local.dll`, `*.o`, `*.bmp`, `*.ztmp`, `.agent/`, `.agents/`.
+  - **ULTRAKILL полностью исключён из GitHub и отключён** в основных конфигах (`plugins.lst`, `metamod/plugins.ini`, `amxmodx/configs/plugins.ini`, `userconfig.cfg`, `csdm_user.cfg`).
+- **`.gitattributes`:** `*.sh` строго `LF`, `*.bat` / `*.vbs` строго `CRLF` (защищает Linux-скрипты и Windows UTF-8 `.bat` от поломок).
+
+---
+
+## 2. Критические инварианты (не нарушать!)
+
+1. **Только актуальная Steam CS 1.6 (GoldSrc HL25, 25th Anniversary, build ≥ 9884).** НЕ переключать на `steam_legacy`. Эталон: `hw.dll` (`3 598 176` B, SHA256 `9BA9A2DB5E07598FD59AFA35507A98C86162E4E15B3835177B78C11842CD2295`).
+2. **Не подписывать `.dll` самоподписанными сертификатами** — все плагины и клиентские библиотеки должны быть `NotSigned` (иначе Win11 Smart App Control / CodeIntegrity выдаёт `0xc0e90002` / `Win32Error = 4551`).
+3. **Не компилировать линкером прямо в `Program Files (x86)\...`** — только в локальный `*_local.dll`, затем удаление старого + атомарное копирование + `Unblock-File -LiteralPath`.
+4. **Не компилировать/не рекомендовать сторонние `.exe` лаунчеры на Windows** (Win11 SAC). На Windows используются доверенные `run_game.vbs` (`wscript.exe`) и `start_game.bat` (`cmd.exe`). `cs16_launcher.exe` хранится в репозитории исключительно как fallback для Linux Proton.
+5. **Не заменять `steam_api.dll` в корне `Half-Life\`.** ReHLDS-версия `steam_api.dll` изолирована в `rehlds_server\`.
+6. **CSLDR (`mikkokko/csldr`) лежит в `extras/csldr/client.dll`, НЕ в `cstrike/cl_dlls/client.dll`!** Он обязательно подгружает оригинальный Valve `client_orig.dll`, поэтому `install_windows.bat`/`.ps1` и `setup_proton.sh` сначала бэкапят ванильный `client.dll` → `client_orig.dll` и только потом копируют CSLDR.
+7. **Не коммитить файлы внутри `rehlds_server/cstrike/*` или `rehlds_server/valve/*`!** В корневом `.gitignore` `/steam_appid.txt` заякорен ведущим слэшем. Иначе на свежем клоне создаётся реальная папка и ломается `mklink /J`.
+8. **Не вмешиваться в `SDL_SetRelativeMouseMode` / `SDL_ShowCursor`** — при открытом ImGui GUI блокировка камеры/движения идёт через пропуск `gExportfuncs.CL_CreateMove` и обнуление `usercmd_s`.
+9. **Единое меню — `master_menu.dll`:** все новые настройки/виджеты добавляются строго туда и связываются через CVars с дочерними бэкенд-плагинами.
+
+---
+
+## 3. Структура директорий (`Half-Life\`)
+
+| Путь | Назначение |
+|---|---|
+| `metahook.exe`, `SDL2.dll`, `SDL3.dll`, `steam_appid.txt` | Инжектор MetaHookSv и кастомные SDL (`NotSigned`) |
+| `install_windows.bat` / `install_windows.ps1` | Безопасная установка на Windows: проверка HL25, бэкап `client.dll` → `client_orig.dll` + CSLDR, автоскачивание/распаковка `cs16-assets-v1.zip` (`gh`, `curl.exe` или `Invoke-WebRequest`), NTFS junctions, `server_ip.txt`, `Unblock-File` |
+| `run_game.vbs` | Основной SAC-безопасный запуск (2 процесса, динамический путь и `/AFFINITY`, авто-junctions, ReHLDS на порту `27016`, чистый shutdown при закрытии игры) |
+| `start_game.bat` | Интерактивное меню из 3 режимов (`[1]` локальный ReHLDS `27016`, `[2]` сервер друга, `[3]` главное меню) |
+| `server_ip.example.txt` | Шаблон IP (`127.0.0.1:27016`); живой `server_ip.txt` игнорируется |
+| `setup_proton.sh`, `launch_proton.sh`, `cs_menu.sh` | Linux Steam Proton (POSIX-симлинки, шрифты Segoe UI в префикс, безопасная установка CSLDR, GUI `zenity`/`kdialog`/`yad` + fallback на `cs16_launcher.exe -gui`) |
+| `extras/csldr/client.dll` | Отложенный CSLDR v2.2 (`studio_fastpath`, `viewmodel_fov`, `cl_bob*`, `fov_*`) |
+| `rehlds_server/` | Локальный Windows ReHLDS (11 файлов ядра; `cstrike`/`valve` подключаются NTFS-junction при запуске) |
+| `server_docker/` | Linux x86_64 Docker-сервер (`Dockerfile`, `docker-compose.yml`, `bin/*.so`, `start.sh`/`stop.sh`/`status.sh`/`console.sh`, `sync_overlay.sh` тянет актуальный серверный оверлей из `../cstrike/` без дублирования, порт по умолчанию `27015/udp`) |
+| `tools/bsp_deps.py` | Read-only анализатор зависимостей BSP v30 (WAD, текстуры, модели, звуки, skyboxes, `.res`, регистр для Linux) |
+| `cstrike/metahook/` | Активные клиентские плагины (7 шт. в `plugins.lst`), `FreeImage.dll`, `dlls/`, `gamedata/`, `configs/`, `emotes.bin`, `maps/*.png`, `valorant/`, `abilities/`, `textures/dust/`, `source/` |
+| `cstrike/addons/` | `metamod/` (`metamod.dll`), `amxmodx/` (`amxmodx_mm.dll`, 13 модулей `.dll`, `.amxx`, `.sma`, `include/`, `amxxpc.exe` + `amxxpc32.dll`, `configs/`, `data/lang/`, `data/GeoIP.dat`, `assets/`), `yapb/` (`yapb.dll`, `conf/`, 30+3 `.graph`) |
+| `cstrike/dlls/mp.dll` | ReGameDLL (вместо ванильного `mp.dll`) |
+| `cstrike/fonts/` | 8 шрифтов `segoe*.ttf` (ImGui / кириллица / Proton) |
+| `cstrike/resource/TrackerScheme.res` | Кастомная цветовая схема VGUI (`resource/background/*.tga` — ваниль Steam) |
+
+---
+
+## 4. Клиентские плагины (`cstrike/metahook/plugins.lst`)
+
+1. **`master_menu.dll`** — Единое главное меню (Dear ImGui v1.91.8, изолированный `ImGuiContext*`, Segoe UI + кириллица, multi-tier DPI, светлая Luxury Beige / тёмная Onyx-Cyan тема).
+   - **Клавиша открытия по умолчанию:** **`L`** (`menu_key=76` в `cstrike/metahook/configs/master_menu.ini`).
+   - Вкладки (`tab_*.cpp`): Прицел, Визуалы, Мир, Интерфейс, Карты (5-колоночная сетка с PNG-превью), Матч / CSDM, Оружие и боты, Способности, Скины (3D превью + ротация), Настройки.
+   - При подключении к серверу `MasterMenu_SyncServerSettings()` синхронизирует режимы, `MasterMenu_ApplyEquippedSkins()` (отправка `amx_set_skin` из `master_menu.ini`), `MasterMenu_SendSkinRotationConfig()` и `MasterMenu_SendAllSkinPools()`.
+   - Конфиги с дефолтами автора в Git: `master_menu.ini`, `world_mod.ini`, `map_menu.ini`, `crosshair.cfg`, `spec_xray.cfg`, `userconfig.cfg`.
+2. **`world_mod.dll`** — Шейдерный пайплайн (`cstrike/metahook/source/world_mod/`):
+   - `world_studio.{h,cpp}`: GPU VBO smooth normals через `csldr` (`studio_fastpath = 1`, `Hook_glShaderSource` + `glLinkProgram` + `glUseProgram`, защита `GL_COMBINE` / `spec_xray`), fallback через `R_GLStudioDrawPoints` (RVA `0x1F4B60`).
+   - `world_shader.{h,cpp}`: Scene FBO (`GL_RGBA8` без bloom, `GL_RGBA16F` с bloom), нулевой overhead-байпас при выключенных FBO-эффектах, multi-channel stencil mask (`0x01->R` sky, `0x04->G` brush entities через `R_DrawBrushModel` RVA `0x249960`, `0x08->B` viewmodel, `0x02->A` water), `wm_3k_autoscale` (default `2`, native 3K HUD/menu через `Hook_glViewport`), sky-guarded Motion Blur & Sharpen (`ch_mb_*`), indoor-safe puddles SSR (`u_hasSky`), Neon Tron Grid (`isSky = depth >= 0.9985 || camDist >= 1950`, `grazingFade`, `nearFade`, `edgeFade`).
+   - `world_postfx.{h,cpp}`: GTAO (`SnapTexelUV`, защита viewmodel depth `<= 0.35`), God Rays, Bloom, 3K scaling.
+   - `world_water.{h,cpp}`: `Hook_EmitWaterPolys` (RVA `0x2505F0`), фильтрация боковых/обратных граней `func_water` (фикс Z-fighting `de_aztec`), indoor-safe water SSR (`ssrSawSky`), 0..16 кругов на воде + Voronoi.
+   - `world_weather.{h,cpp}` & `world_weather_audio.{h,cpp}`: 4-слойные post-sky цилиндрические оболочки дождя/снега с тестом по `g_uiSceneDepthTex`, top-down `96x96 GL_RG32F` карта крыш (`PM_STUDIO_IGNORE`), грозовое небо/молнии/снежный покров (`wm_weather_atmosphere`), капли на линзе, WinMM ambient audio.
+   - `world_dust.{h,cpp}`: зимний ретекстур Dust2 (`winter_dust`, `cstrike/metahook/textures/dust/`).
+3. **`valorant_hud.dll`** — Valorant Ribbon HUD, киллфид с аватарками Steam, Combat Report, CS2-style End-of-Match Top-5 lineup с Mixamo-эмоциями (`valorant_endscreen.cpp` читает только `cstrike/metahook/emotes.bin`, при анимации ставит `studio_fastpath` на паузу). В `valorant_render.cpp` пути разрешаются относительно `GetModuleFileNameA(NULL, ...)` (без хардкода `C:\Program Files (x86)\...`).
+4. **`spec_xray.dll`** — Spectator/Caster X-Ray (3D OBB, кости скелета, хитбоксы головы, трассировочные лучи, 3D studio preview для `master_menu`).
+5. **`crosshair.dll`** — Кастомный прицел, Follow Recoil, RGB Chroma, floating damage counter.
+6. **`map_menu.dll`** — Быстрое меню карт (клавиша `M`, `map_menu.ini`).
+7. **`frametime.dll`** — Сглаженный график FPS/ms + 1ms таймер Windows.
+
+---
+
+## 5. Серверный стек и режимы (`cstrike/addons/`)
+
+- **Metamod (`addons/metamod/plugins.ini`):** `amxmodx_mm.dll` (`amxmodx_mm_i386.so` на Linux), `yapb.dll` (`yapb.so` на Linux).
+- **Кастомные плагины AMX Mod X (`configs/plugins.ini`):**
+  - `custom_fog.amxx` — скины оружия (`amx_set_skin`, ротация пулов, `custom_settings.vault`), туман, FOV, погода.
+  - `csdm_core.amxx`, `csdm_spawn_editor.amxx` — CSDM Deathmatch, GunGame, меню оружия, End-of-Match lineup (`FL_KILLME` вместо синхронного удаления weaponbox).
+  - `dm_upgrades.amxx` — Killpulse, Bounty, HS Refill и улучшения DM.
+  - `mode_coordinator.amxx`, `mode_retake.amxx`, `mode_escalation.amxx` — координация режимов CSDM / Retake / Escalation.
+  - `ability_phase.amxx`, `ability_push.amxx`, `ability_recall.amxx`, `ability_teleport.amxx` — способности игроков.
+  - `valorant_kills.amxx`, `caster_xray_unblocker.amxx` (обход PVS для `spec_xray`), `yapb_dummy.amxx`.
+- **Авторизация и nVault на LAN (`sv_lan 1`):** в `custom_fog.sma`, `csdm_core.sma` и `mode_escalation.sma` при `STEAM_ID_LAN` / `VALVE_ID_LAN` используется нейтральный ключ **`"LOCAL_PLAYER"`** (никакого хардкода личного SteamID). В онлайне используется реальный SteamID каждого игрока.
+- **Карты (`mapcycle.txt` + Escalation):** 30 карт ротации + 3 арены Escalation (`gauntlet_arena`, `gauntlet_aqueduct`, `gauntlet_foundry`). У `de_svo` отсутствуют `.spawns.cfg` и `.png` (оставлено намеренно).
+- **Защита от флуда ReHLDS:** `sv_rehlds_stringcmdrate_max_burst 5000`, `max_avg 2000`, `*_punish -1` (и аналогично для `movecmdrate`) прописаны в `run_game.vbs`, `start_game.bat`, `run_server.bat`, `server.cfg`, `game.cfg`.
+
+---
+
+## 6. Сборка и проверки
+
+- **Плагины MetaHook (GCC 32-bit `w64devkit` + `C:\MetaHookSDK`, переопределяются через `%GCC%` и `%SDK%`):**
+  ```bat
+  cd cstrike\metahook\source\<plugin>
+  build.bat
+  ```
+  Каждый `build.bat` собирает `<plugin>_local.dll`, атомарно копирует в `..\..\plugins\<plugin>.dll` и вызывает `Unblock-File`. После сборки проверять `Get-AuthenticodeSignature` → `NotSigned`.
+- **Плагины AMX Mod X:**
+  ```bat
+  cd cstrike\addons\amxmodx\scripting
+  amxxpc.exe <name>.sma -o..\plugins\<name>.amxx
+  ```
+- **Проверка зависимостей карт:**
   ```powershell
-  cd "c:\Program Files (x86)\Steam\steamapps\common\Half-Life\cstrike"
-  git status
-  git reset --hard backup-pre-modes-2026-12-22
+  python tools\bsp_deps.py full --hl "." --mapcycle cstrike\mapcycle.txt
   ```
+- **Linux Docker-сервер (`server_docker/`):**
+  ```bash
+  cd server_docker && chmod +x *.sh && ./start.sh --build
+  ```
+  `sync_overlay.sh` автоматически собирает `overlay/` из `../cstrike/` и генерирует Linux `liblist.gam` и `metamod/plugins.ini`. Обязательно менять `CS_RCON_PASSWORD` в `docker-compose.yml`.
 
 ---
 
-## 2. Architecture Overview
+## 7. Чеклист при внесении изменений в будущих чатах
 
-### 2.1 Dual-Process Local Dedicated Server (ReHLDS + YaPB)
-To eliminate single-threaded GoldSrc Listen Server bottlenecks (rendering + 16 YaPB bots + AMX Mod X on one CPU core), gameplay runs in a dual-process local setup:
-- **Client (`metahook.exe` -> `hl.exe`, GoldSrc HL25 25th Anniversary build >= 9884, `hw.dll` 3,598,176 bytes):**
-  - Pinned to P-cores 0–1 (`/AFFINITY 3`, `/HIGH`).
-  - Connects to `127.0.0.1:27015` (0 ms ping).
-- **Dedicated Server (`Half-Life\rehlds_server\hlds.exe`, ReHLDS 3.14.0.835):**
-  - Pinned to P-cores 2–5 (`/AFFINITY 3C`, `/ABOVENORMAL`).
-  - Shares `cstrike` and `valve` via NTFS Junctions (`rehlds_server\cstrike -> ..\cstrike`, `rehlds_server\valve -> ..\valve`).
-  - **Note:** `reapi_amxx.dll` is **NOT** installed in `addons\amxmodx\modules\`. All `.sma` plugins MUST use standard AMXX modules (`amxmodx`, `amxmisc`, `fakemeta`, `hamsandwich`, `engine`, `fun`, `cstrike`, `nvault`, `xs`).
-  - **Bot Navigation:** YaPB v4.4 natively reads/writes `.graph` files in `cstrike\addons\yapb\data\graph\*.graph` (modern equivalent of legacy `.pwf`).
-- **Launcher:** `Half-Life\run_game.vbs` executed by trusted `wscript.exe` (Desktop shortcut `MetaHook CS 1.6.lnk`).
-
-### 2.2 MetaHookSv Client Plugins (`cstrike\metahook\plugins\`)
-Loaded via `cstrike\metahook\configs\plugins.lst`:
-1. `master_menu.dll` — **Single-Source-of-Truth Unified ImGui Menu (`[F4]`, `master_menu`, `mm_menu`, `+master_menu`)**. Registers all shared client CVars in `HUD_Init` (`MasterMenu_RegisterAllCVars`), persists settings in `master_menu.ini`, and syncs preferences to the server.
-2. `crosshair.dll` — Custom crosshair, Follow Recoil, hit/damage indicators (`Crosshair_DirectorMessage`).
-3. `spec_xray.dll` — Low-level X-Ray backend (3D OBB, skeleton bones, head hitboxes, traces, Kill-Pulse WH, VIP Bounty gold highlight, dynamic 3D Retake C4 marker).
-4. `frametime.dll` — Frame pacing / timing overlay.
-5. `valorant_hud.dll` — Esports HUD, Steam avatars, killfeed, Retake C4 top timer capsule, Bounty / Retake / Escalation status pills.
-6. `map_menu.dll` — Map selection integration.
-7. `ultrakill.dll` — Legacy/optional module.
-8. `world_mod.dll` — Scene FBO post-processing backend (Night/Sunset/Asphalt presets, color grading, Tron Neon Grid, Motion Blur, Last Stand `<30 HP` vignette/desaturation).
-
-### 2.3 Single-Source-of-Truth Menu Rule (`master_menu.dll`)
-- **ALL** UI toggles, sliders, combos, mode switches, and quick map-launch buttons live **exclusively** in `cstrike\metahook\source\master_menu\` (`master_menu.cpp` + `master_menu_gui.cpp`).
-- **Tab 4 (`MAPS`) -> SubTab 0 (`Ротация карт`):** Compact Launch Mode selector (`DM`, `Retake`, `Escalation`) beside search bar + mode-filtered map count & card grid (including `gauntlet_arena`).
-- **Tab 4 (`MAPS`) -> SubTab 1 (`Управление матчем & CSDM`):**
-  - `MatchCol1` (`ImGuiWindowFlags_NoScrollbar`, `BeginCard(..., 0, 0.0f)`): Game Mode Switcher (`Deathmatch`, `Solo Fast Retake`, `Эскалация`) + contextual mode settings (`retake_abilities`, `retake_bots`, `retake_c4_time`, `amx_abilities_round_reset`, Escalation launch button), 5 independent DM upgrade controls, and CSDM Bot/Player controls.
-  - `MatchCol2` (`ImGuiWindowFlags_NoScrollbar`): CSDM Equipment Loadout + Quick Mode Launch card (`Retake: Dust2 / Mirage / Inferno`, `Escalation: gauntlet_arena`).
-
-### 2.4 PVS Unblocking Contract (`caster_xray_unblocker.sma` + `spec_xray.dll`)
-- `caster_xray_unblocker.sma` exposes Pawn natives:
-  - `caster_pvs_set_pulse(id, Float:untilGameTime)`
-  - `caster_pvs_set_bounty(host, targetEnt)`
-- In `fw_AddToFullPack_Post`: when `mode == 1 && is_user_alive(host)`, still unblocks `ent` if `get_gametime() < g_flHostPulseUntil[host]` OR `ent == g_iHostBountyTarget[host]`. Otherwise normal PVS remains intact when `spec_xray == 0` so Retake and Escalation do not leak enemies through walls.
-- In `spec_xray.dll` (`spec_xray.cpp` & `plugins.cpp`), all 5 bypass gates (`HUD_AddEntity`, `SpecXRay_IsPlayerEnemy` with `csdm_ffa` + Bounty override, `SpecXRay_ShouldCaptureBonesForPlayer`, `SpecXRay_ShouldGlowPlayer` / `SpecXRay_ShouldGlowPlayerModel` / `SpecXRay_GetPlayerGlowColor`, and `SpecXRay_RenderInGameHUD`) honor Kill-Pulse fade (`100% -> 0%`) and Bounty Gold (`255, 215, 0`) even when `spec_xray <= 0` and `spec_xray_unblock_pvs <= 0`.
-
----
-
-## 3. Authoritative CVar Registry, Sync Commands & `SVC_DIRECTOR` Protocol
-
-### 3.1 Authoritative CVar Registry
-Registered in `master_menu.cpp` via `MasterMenu_RegisterCVar` inside `HUD_Init`, persisted in `master_menu.ini`:
-
-| CVar Name | Default | Range / Values | Owner (Client / Server) | Purpose |
-|---|---|---|---|---|
-| `amx_gamemode` | `"0"` | `0=DM, 1=Retake, 2=Escalation` | `master_menu`, `mode_coordinator.sma` | Authoritative active mode |
-| `dm_killpulse` | `"0"` | `0/1` | `master_menu`, `spec_xray`, `dm_upgrades.sma` | Toggle Kill-Pulse WH (2–3s scan on kill) |
-| `dm_killpulse_dur` | `"2.5"` | `2.0 .. 3.0` | `master_menu`, `spec_xray`, `dm_upgrades.sma` | Kill-Pulse scan duration (sec) |
-| `wm_last_stand` | `"0"` | `0/1` | `master_menu`, `world_mod` | Toggle Last Stand (`<30 HP`) visual cue |
-| `wm_last_stand_hp` | `"30"` | `15 .. 35` | `master_menu`, `world_mod` | HP threshold for Last Stand |
-| `wm_last_stand_strength` | `"0.62"` | `0.2 .. 0.9` | `master_menu`, `world_mod` | Edge vignette / desaturation intensity |
-| `dm_bounty` | `"0"` | `0/1` | `master_menu`, `spec_xray`, `valorant_hud`, `dm_upgrades.sma` | Toggle VIP Bounty target in DM |
-| `dm_bounty_weapon_mode` | `"1"` | `0=Keep, 1=Random, 2=Cycle` | `master_menu`, `dm_upgrades.sma` | Weapon switch behavior on VIP Bounty kill |
-| `csdm_smart_spawn` | `"1"` | `0/1` | `master_menu`, `csdm_core.sma` | Smart bot spawn density (500–1400u, out of FOV/LOS) |
-| `dm_hs_refill` | `"0"` | `0/1` | `master_menu`, `csdm_core.sma` | Headshot instant clip refill + `+25 HP` |
-| `retake_abilities` | `"0"` | `0/1` | `master_menu`, `mode_retake.sma` | Enable/disable abilities in Solo Fast Retake |
-| `retake_bots` | `"4"` | `3 .. 5` | `master_menu`, `mode_retake.sma` | Defender bot count in Retake |
-| `retake_c4_time` | `"25"` | `15 .. 40` | `master_menu`, `mode_retake.sma` | Retake C4 fuse duration (sec) |
-| `amx_abilities_round_reset` | `"1"` | `0/1` | `master_menu`, `mode_coordinator.sma`, `mode_retake.sma` | Reset all ability cooldowns & active states every new round |
-| `amx_abilities_enable` | `"1"` | `0/1` (server) | `mode_coordinator.sma`, `ability_*.sma` | Server-wide ability gate synced by active mode |
-
-> **Default Independence Rule:** Cold boot defaults to classic DM (`amx_gamemode "0"`) with at most `csdm_smart_spawn "1"`; `dm_killpulse`, `wm_last_stand`, `dm_bounty`, `dm_hs_refill`, and `retake_abilities` all default to `"0"` and toggle independently.
-
-### 3.2 Client -> Server Sync Commands (`master_menu.cpp` / `master_menu_gui.cpp`)
-- **NEVER auto-push `amx_gamemode`** during `HUD_Init`, `HUD_VidInit`, or map connect (preserves default DM on cold boot and prevents clobbering RCON mode overrides on map change). Send `amx_set_gamemode <0..2>` **only** on explicit UI clicks in `master_menu_gui.cpp`.
-- **Deferred Preference Sync:** Set `s_bPendingServerSync = true` on `HUD_VidInit` / `HUD_Reset`, and execute `MasterMenu_SyncServerSettings()` **once** on the first `HUD_Redraw` where `GetLocalPlayer()` is valid (never in `HUD_Init`), pushing only saved preferences (not `amx_gamemode`).
-- **Command Contracts:**
-  - `amx_set_gamemode <0..2>`
-  - `dm_set_killpulse <0|1> [dur]`
-  - `dm_set_bounty <0|1> [wpn_mode]`
-  - `csdm_set_smart_spawn <0|1>`
-  - `dm_set_hs_refill <0|1>`
-  - `retake_set_config <abilities 0|1> <bots 3..5> [c4_time 15..40]`
-  - `amx_set_abilities_round_reset <0|1>`
-
-### 3.3 Server -> Client `SVC_DIRECTOR` Wire Protocol (`msg 51`, `DRC_CMD_MESSAGE = 6`)
-Wire envelope (same pattern as `VREP:`):
-`message_begin(MSG_ONE_UNRELIABLE, 51, _, id)` (or `MSG_ONE` for critical transitions), `write_byte(strlen(packet) + 31)`, `write_byte(6)`, `write_byte(0)`, `write_long(0)`, `write_long(_:-2.0)`, `write_long(_:-2.0)`, 4 zero `long`s, `write_string(packet)`.
-
-- **CRITICAL `crosshair.dll` Guard:** `Crosshair_DirectorMessage` (`crosshair.cpp`) MUST ignore `DMKP:`, `VIPB:`, `RETK:`, and `ESCA:` (like `VREP`) before chaining `gExportfuncs.HUD_DirectorMessage`, otherwise any ASCII digit triggers a fake `DamageIndicator_Add()` hit.
-- **Map Change / Reset Clear:** `spec_xray`, `world_mod`, and `valorant_hud` MUST clear all transient pulse/bounty/mode/Last-Stand state inside `HUD_VidInit` and `HUD_Reset`, and every `HUD_DirectorMessage` hook MUST chain `gExportfuncs.HUD_DirectorMessage(iSize, pbuf)`.
-
-| Prefix | Format | Consumers | Semantics |
-|---|---|---|---|
-| `DMKP:` | `DMKP:<duration_sec>` | `spec_xray.dll` | Kill-Pulse WH (`2.0..3.0s` normal kill, `4.50s` VIP Bounty kill, `0.00` clears immediately on death/spawn). Alpha fades `100% -> 0%`. |
-| `VIPB:` | `VIPB:<active>:<targetEnt>:<timeLeft>:<streak>:<mapRecord>:<maxTime>` | `spec_xray.dll`, `valorant_hud.dll` | `active` (`0/1`), `targetEnt` (`1..32`, `0` pending), `timeLeft`, `streak`, `mapRecord`, `maxTime` (`14/12/10/9s`). `spec_xray` highlights only `targetEnt` in Gold `(255,215,0)` + `BOUNTY` tag even with `spec_xray == 0`; `valorant_hud` renders `BOUNTY x<streak>`, thin bar, `REC: <mapRecord>`. |
-| `RETK:` | `RETK:<active>:<site>:<aliveBots>:<bombLeft>:<wins>:<streak>:<state>:<bx>:<by>:<bz>` | `valorant_hud.dll`, `spec_xray.dll` | `site` (`A`/`B`), `state` (`0=idle, 1=live, 2=round_end`), grounded C4 world pos `(bx,by,bz)`. Renders C4 timer in top timer capsule, Retake HUD pill, and dynamic 3D C4 marker in `spec_xray`. |
-| `ESCA:` | `ESCA:<active>:<wave>:<aliveBots>:<streak>:<bestStreak>:<state>` | `valorant_hud.dll` | `wave` (`1..5`), `state` (`0=idle, 1=fighting, 2=intermission`). Renders Escalation HUD pill. |
-
----
-
-## 4. Feature Summary: 5 DM Upgrades (R2) & 3 Pure-Gunplay Modes (R3–R5)
-
-### 4.1 Default Deathmatch Upgrades (R2 — `amx_gamemode == 0`)
-1. **Kill-Pulse WH (`dm_killpulse`, `dm_killpulse_dur`):** On human kill in DM, `dm_upgrades.sma` triggers `caster_pvs_set_pulse` and sends `DMKP:<dur>` (`2.0..3.0s`); `DMKP:0.00` clears on death/spawn. Regular WH stays off.
-2. **Last Stand (`wm_last_stand`, `wm_last_stand_hp`, `wm_last_stand_strength`):** Client-only `world_mod.dll` effect when alive HP `< wm_last_stand_hp` (`25`). Uses transient `s_flLastStandIntensity` (`u_lastStand`) across **both** early-exit Scene FBO guards (`WorldShader_BeginScene` & `WorldShader_ExecutePostProcess`), **all 3** shader upload branches (`isDownscaling`, `gridActive`, native `g_uiFastPostProcessProgram`), and **both** `gl_FragColor` outputs (sky-exclude early return + final output) in `g_szFastPostProcessFS` / `g_szGridPostProcessFS`. Restores **exact** user `world_mod` settings on heal/death/disable with zero mutation of `g_Settings` / `wm_*`, zero FOV change, and zero screen shake.
-3. **VIP Bounty (`dm_bounty`, `dm_bounty_weapon_mode`):** `dm_upgrades.sma` picks an alive, **non-spawn-protected** (`!csdm_is_protected(bot)` and `DAMAGE_NO` check) enemy bot within `600..1500u` `1.5s` after spawn/resolution with shrinking timer `14 -> 12 -> 10 -> 9s` by `min(streak, 3)`. Killing the target grants Full Reset (`100 HP`, `100 Armor`, full clips without reload, `amx_reset_abilities_cd`), extended `4.50s` Kill-Pulse, subtle `buttons/blip2.wav` confirmation, weapon switch per `dm_bounty_weapon_mode`, `BOUNTY xN` streak + per-map record in `nvault("bounty_records")`.
-4. **Smart Spawn Density (`csdm_smart_spawn`):** In `csdm_core.sma` (`DoCustomSpawn`), YaPB bots prefer Tier 1 (`500..1400u` from human, outside FOV `dot < 0.45`, blocked LOS `fraction < 0.98`), Tier 2 (`500..1400u`, blocked LOS), Tier 3 classic fallback (`>600u`).
-5. **Headshot Refill (`dm_hs_refill`):** In `csdm_core.sma` (`Event_DeathMsg`), headshot kill with `dm_hs_refill == 1` refills primary + secondary magazines to 100% (`g_iMaxClip[wpn_id]`) and grants `+25 HP` (capped at `100`), cleanly replacing partial `+30 HP` / `+10` clip without bonus damage. Stacks cleanly with VIP Bounty Full Reset.
-
-### 4.2 `csdm_core.sma` Yield Contract & Ability Gates
-- When `amx_gamemode != 0`, `csdm_core.sma` yields:
-  - `Task_CleanMap`: preserves `func_bomb_target`/`info_bomb_target` when `amx_gamemode == 1`; does not override `yb_quota`, `mp_timelimit`, or `RoundTime`.
-  - `Task_CheckTimeleft`, `OnPlayerKilled_Post`, `Message_TeamInfo`, `OnPlayerSpawn_Post`, `OnPlayerTakeDamage_Pre`, `OnPlayerTraceAttack_Pre`, `Event_DeathMsg`: skips CSDM respawn loops, spawn protection, FFA team-swapping, weapon menus, Arms Race, and kill heal/ammo (keeping `VREP:` combat report and exposing `csdm_is_protected(id)`).
-- `ability_phase.sma`, `ability_push.sma`, `ability_recall.sma`, `ability_teleport.sma`: gate activation on `amx_abilities_enable > 0`, expose `amx_reset_abilities_cd`, and force-clear active states/cooldowns when `amx_abilities_enable == 0`.
-
-### 4.3 Independent Pure-Gunplay Modes (Retake & Escalation)
-- **Solo Fast Retake (`amx_gamemode == 1`, `mode_retake.sma`):**
-  - Configs in `cstrike\addons\amxmodx\configs\retake\<map>.cfg` for `de_dust2`, `css_dust2night_go`, `de_mirage` (alias `de_mirage_custom`), `css_mirage_go` (alias `css_miragewinter_go`), `de_inferno`, `css_inferno`.
-  - 1 CT human vs `retake_bots` (`3..5`) T bots; `retake_abilities` controls `amx_abilities_enable`.
-  - Spawns grounded planted C4 (`models/w_c4.mdl`, `retake_c4_time` 25s default, `TE_GLOWSPRITE`, real blast damage 1750u/500 max dmg, defusable via `IN_USE` within 64u for 5.0s with `BarTime`), alternates sites `A <-> B`, enforces Anchor/Roamer site leash (`460u`/`680u`), and restarts next round in `1.5s`.
-- **Escalation / Gauntlet (`amx_gamemode == 2`, `mode_escalation.sma` + `gauntlet_arena.bsp`):**
-  - Dedicated balanced `1664 x 1664` arena `gauntlet_arena.bsp` generated by `cstrike\tools\vhlt\gen_gauntlet_arena.py`, compiled with VHLT x64, with `addons\amxmodx\configs\csdm\spawns\gauntlet_arena.spawns.cfg`, YaPB `addons\yapb\data\graph\gauntlet_arena.graph`, thumbnail `cstrike\metahook\maps\gauntlet_arena.png`, and entry in `addons\amxmodx\configs\csdm\maps.ini`.
-  - Human spawns behind perimeter cover (outer `info_player_deathmatch` pool, never center) facing directly toward the first bot at the opposite end of the arena (`>= 85%` of max distance).
-  - Waves `1 -> 2 -> 3 -> 4 -> 5 -> 5...` (`100 HP`, `100 Armor`) spawn on the opposite half of the arena from the player. Wave clear (and wave start) restores `100 HP`, `100 Armor`, cancels active reloads, and refills full clip + reserve ammo, increments streak (`nvault("escalation_records")`), and starts next wave after `1.0s`; player death resets to wave `1` after `1.5s`.
-
----
-
-## 5. Critical Safety Rules & Canonical Build / Verification Commands
-
-### 5.1 Non-Negotiable Safety Rules (`AGENTS.md` + User Request)
-1. **No Section 3 / No Arcade Gimmicks:** NEVER implement Zip-Hook (`+uk_whiplash`) or Wall-Kick; NEVER add screen shake (`ScreenShake`), fixed FOV changes, bonus weapon damage, or mass oneshots.
-2. **Single Menu Rule:** ALL UI controls MUST reside in `master_menu.dll` (`master_menu.cpp`, `master_menu_gui.cpp`). NEVER add separate ImGui menus in other plugins.
-3. **Windows 11 Smart App Control (SAC) & Build Safety:**
-   - NEVER sign `.dll` files with self-signed certificates (`Status: NotSigned` required).
-   - NEVER link directly into `cstrike\metahook\plugins\`; always compile locally to `*_local.dll`, stop `hl.exe`/`metahook.exe`, delete old DLL, atomically copy, and run `Unblock-File`.
-   - NEVER create custom `.exe` launchers (use `wscript.exe` + `.vbs` or standard cmd/PowerShell).
-   - NEVER replace root `Half-Life\steam_api.dll`, NEVER switch Steam branch to `steam_legacy`, and NEVER call `SDL_SetRelativeMouseMode` / `SDL_ShowCursor` directly.
-
-### 5.2 Canonical Build Commands
-- **MetaHook C++ Plugins (`C:\w64devkit\w64devkit\bin\g++.exe`, 32-bit `-m32 -shared -O2 ... -static-libgcc -static-libstdc++ -finput-charset=UTF-8 -fexec-charset=UTF-8`):**
-  ```cmd
-  cmd /c "cd /d \"c:\Program Files (x86)\Steam\steamapps\common\Half-Life\cstrike\metahook\source\master_menu\" && build.bat"
-  cmd /c "cd /d \"c:\Program Files (x86)\Steam\steamapps\common\Half-Life\cstrike\metahook\source\crosshair\" && build.bat"
-  cmd /c "cd /d \"c:\Program Files (x86)\Steam\steamapps\common\Half-Life\cstrike\metahook\source\spec_xray\" && build.bat"
-  cmd /c "cd /d \"c:\Program Files (x86)\Steam\steamapps\common\Half-Life\cstrike\metahook\source\world_mod\" && build.bat"
-  cmd /c "cd /d \"c:\Program Files (x86)\Steam\steamapps\common\Half-Life\cstrike\metahook\source\valorant_hud\" && build.bat"
-  ```
-  Verify `NotSigned` on all deployed DLLs:
-  ```powershell
-  Get-AuthenticodeSignature "c:\Program Files (x86)\Steam\steamapps\common\Half-Life\cstrike\metahook\plugins\*.dll" | Select-Object Path, Status
-  ```
-- **AMX Mod X Plugins (`amxxpc.exe`):**
-  ```powershell
-  & "c:\Program Files (x86)\Steam\steamapps\common\Half-Life\cstrike\addons\amxmodx\scripting\amxxpc.exe" `
-    "c:\Program Files (x86)\Steam\steamapps\common\Half-Life\cstrike\addons\amxmodx\scripting\<name>.sma" `
-    "-i c:\Program Files (x86)\Steam\steamapps\common\Half-Life\cstrike\addons\amxmodx\scripting\include" `
-    "-oc:\Program Files (x86)\Steam\steamapps\common\Half-Life\cstrike\addons\amxmodx\plugins\<name>.amxx"
-  ```
-- **Escalation Arena Map (`cstrike\tools\vhlt\`):**
-  ```cmd
-  hlcsg_x64.exe -nowadtextures -wadautodetect "gauntlet_arena"
-  hlbsp_x64.exe "gauntlet_arena"
-  hlvis_x64.exe "gauntlet_arena"
-  hlrad_x64.exe -extra "gauntlet_arena"
-  ```
-- **Headless ReHLDS Verification Harness (no client launch required):**
-  ```cmd
-  "c:\Program Files (x86)\Steam\steamapps\common\Half-Life\rehlds_server\hlds.exe" -game cstrike -console -condebug -noipx -insecure +ip 127.0.0.1 +port 27018 +maxplayers 20 +map de_dust2 +sys_ticrate 1000
-  ```
-  Send UDP RCON (`rcon_password "123"`) across `de_dust2`, `de_mirage`, `css_mirage_go`, `de_inferno`, `gauntlet_arena`:
-  - `amxx plugins` (0 `bad load` / `error`)
-  - `amx_set_gamemode 0..3` + CVar readbacks
-  - YaPB `.graph` loading (no `There is no graph found`)
-  - Inspect `rehlds_server\qconsole.log` and `cstrike\addons\amxmodx\logs\L*.log`, then send `quit` via RCON.
-
----
-
-## 6. Milestone Status Table
-
-| Milestone | Scope | Status | Notes |
-|---|---|---|---|
-| **M1: Git & Context** | Verify clean Git baseline `fade20d` (`backup-pre-modes-2026-12-22`) & create `PROJECT_CONTEXT.md` | **Complete** | Self-contained baseline & final handoff doc |
-| **M2a: `spec_xray.dll`** | Kill-Pulse WH (`DMKP:`), VIP Bounty gold highlight (`VIPB:`), 5 bypass gates + FFA enemy fix | **Complete** | Compiled local -> deployed `NotSigned` |
-| **M2b: `world_mod.dll`** | Last Stand (`<25 HP`) exact-restore shader + Hot Sector OpenGL floor ring (`HSEC:`) | **Complete** | Exact restoration verified; `NotSigned` |
-| **M2c: `valorant_hud.dll`** | `BOUNTY xN` + map record, Hot Sector, Retake & Escalation HUD pills + resets | **Complete** | Compiled local -> deployed `NotSigned` |
-| **M2d: `master_menu.dll`** | All new CVars, deferred preference sync, Maps & Match/CSDM UI | **Complete** | Single-menu UI & sync complete; `NotSigned` |
-| **M2e: `crosshair.dll`** | Ignore `DMKP:`, `VIPB:`, `HSEC:`, `RETK:`, `ESCA:` in `Crosshair_DirectorMessage` | **Complete** | Guard added before chaining; `NotSigned` |
-| **M3a: Server DM & Unblocker** | `caster_xray_unblocker` natives, `csdm_core` yield + Smart Spawn + HS Refill, `dm_upgrades`, ability gates | **Complete** | Compiled cleanly with `amxxpc.exe` |
-| **M3b: Escalation Arena Map** | Procedural `gauntlet_arena.bsp` (VHLT), `addons\amxmodx\configs\csdm\spawns\gauntlet_arena.spawns.cfg`, YaPB `.graph`, thumbnail, `maps.ini` | **Complete** | Balanced 1664x1664 arena + nav graph verified |
-| **M3c: 3 Game Modes (AMXX)** | `mode_coordinator`, `mode_retake`, `mode_hotsector`, `mode_escalation`, configs, `plugins.ini` | **Complete** | All 3 modes + configs compiled & loaded |
-| **M4: Build & Verification** | Compile all 5 DLLs & `.amxx`, verify `NotSigned`, headless ReHLDS & BSP/Hull checks, finalize `PROJECT_CONTEXT.md` | **Complete (PASS)** | Gate 1 & Gate 2 PASSED: 10/10 `NotSigned` DLLs, 28/28 running AMXX plugins across `de_dust2`/`de_mirage`/`css_mirage_go`/`de_inferno`/`gauntlet_arena`, 0 runtime errors, 0 BSP/Hull errors |
+1. Перед правкой `master_menu` или `spec_xray` прочитать соответствующий `SKILL.md` в `cstrike/.agent/skills/`.
+2. При правке C++ исходников — пересобрать `.dll` через `build.bat`, проверить `NotSigned`, не коммитить `*_local.dll` / `*.o`.
+3. При правке `.sma` — перекомпилировать `.amxx` в `cstrike/addons/amxmodx/plugins/` через `amxxpc.exe` (не в `scripting/`!).
+4. При добавлении/изменении тяжёлых ассетов (`.bsp`, `.mdl`, `.wad`, `.wav`, `.mp3`, `.tga`) — обновить `cs16-assets-v1.zip` на GitHub Releases (или создать новый тег и обновить ссылки в `install_windows.ps1`, `README.md`, `server_docker/README_SERVER.md`).
+5. При `git commit` / `git push` проверять `git status` и **не коммитить** случайные пользовательские клики в `master_menu.ini` / `map_menu.ini`, если пользователь прямо об этом не просил.
+6. Поддерживать актуальность этого файла (`cstrike/PROJECT_CONTEXT.md`), а не плодить разрозненные `.md` контексты.

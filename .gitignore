@@ -167,9 +167,6 @@ cstrike/addons/metamod/dlls/*
 
 !cstrike/addons/amxmodx/
 cstrike/addons/amxmodx/*
-!cstrike/addons/amxmodx/CONTEXT.md
-!cstrike/addons/amxmodx/METAHOOK_CONTEXT.md
-!cstrike/addons/amxmodx/README.md
 !cstrike/addons/amxmodx/dlls/
 cstrike/addons/amxmodx/dlls/*
 !cstrike/addons/amxmodx/dlls/amxmodx_mm.dll
