@@ -56,5 +56,30 @@ fi
 echo "Copying Segoe UI fonts to: $TARGET_FONTS_DIR"
 cp -uv "$FONTS_DIR"/*.ttf "$TARGET_FONTS_DIR/" 2>/dev/null || cp -v "$FONTS_DIR"/*.ttf "$TARGET_FONTS_DIR/"
 
+# 3. Safe CSLDR client.dll installation (backup original Steam client.dll -> client_orig.dll)
+CSLDR_SRC="$SCRIPT_DIR/extras/csldr/client.dll"
+CL_DLLS="$SCRIPT_DIR/cstrike/cl_dlls"
+if [ -f "$CSLDR_SRC" ] && [ -d "$CL_DLLS" ]; then
+    CUR_CLIENT="$CL_DLLS/client.dll"
+    ORIG_CLIENT="$CL_DLLS/client_orig.dll"
+    if [ -f "$CUR_CLIENT" ]; then
+        if ! grep -qa "csldr" "$CUR_CLIENT" 2>/dev/null; then
+            echo "Backing up original Steam client.dll -> client_orig.dll..."
+            cp -f "$CUR_CLIENT" "$ORIG_CLIENT"
+        fi
+    fi
+    if [ -f "$ORIG_CLIENT" ]; then
+        echo "Installing CSLDR client.dll..."
+        cp -f "$CSLDR_SRC" "$CUR_CLIENT"
+    else
+        echo "[WARNING] client_orig.dll not found; skipping CSLDR installation to keep client safe."
+    fi
+fi
+
+# 4. Initialize server_ip.txt from template if missing
+if [ ! -f "$SCRIPT_DIR/server_ip.txt" ] && [ -f "$SCRIPT_DIR/server_ip.example.txt" ]; then
+    cp "$SCRIPT_DIR/server_ip.example.txt" "$SCRIPT_DIR/server_ip.txt"
+fi
+
 echo "=== Proton setup completed successfully! ==="
-echo "Segoe UI fonts and ReHLDS symlinks are now ready."
+echo "Segoe UI fonts, CSLDR, and ReHLDS symlinks are now ready."

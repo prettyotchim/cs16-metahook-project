@@ -21,8 +21,12 @@ struct MasterMenuSettings
     // Skins persistence
     bool auto_deploy_skins;
     bool auto_kill_skins;
+    int  skin_rot_deploy_slots; // bitmask: 1=Rifles, 2=Pistols, 4=Knives (default 7)
+    int  skin_rot_kill_slots;   // bitmask: 1=Rifles, 2=Pistols, 4=Knives (default 7)
+    int  skin_rot_order;        // 0=Sequential, 1=Random (default 0)
     int  selected_skin_cat;
     int  selected_skin_idx;
+    int  selected_skin_collection; // 0 = Valorant, 1 = CS:GO
     char inspect_key[32]; // Default "f"
 
     // VAC Shield Protection
@@ -54,6 +58,17 @@ void MasterMenu_CheckAutoSave(void);
 const char* MasterMenu_GetEquippedSkin(const char* weaponId);
 void MasterMenu_SetEquippedSkin(const char* weaponId, const char* skinId);
 void MasterMenu_ApplyEquippedSkins(void);
+
+// Skin rotation & pool API
+bool MasterMenu_IsSkinPoolConfigured(const char* weaponId);
+void MasterMenu_InitSkinPool(const char* weaponId, const char* const* skinIds, int count);
+bool MasterMenu_IsSkinInPool(const char* weaponId, const char* skinId);
+void MasterMenu_SetSkinInPool(const char* weaponId, const char* skinId, bool inPool);
+void MasterMenu_SetSkinPoolBulk(const char* weaponId, const char* const* skinIds, int count, bool inPool);
+int  MasterMenu_GetSkinPoolCount(const char* weaponId);
+void MasterMenu_SendSkinRotationConfig(void);
+void MasterMenu_SendSkinPool(const char* weaponId);
+void MasterMenu_SendAllSkinPools(void);
 
 // Weapon Inspection (csldr lookat) API
 struct local_state_s;
@@ -101,6 +116,15 @@ void MasterMenu_InitAbilities(void);
 void MasterMenu_ApplyAbilities(void);
 void MasterMenu_SetAbilityBind(int idx, const char* key);
 void MasterMenu_ResetAbilityBinds(void);
+void MasterMenu_SyncThirdPersonFromAbility(const char* keyName);
+void MasterMenu_SyncThirdPersonFromVK(int vk);
+int  GoldSrcKeyToVirtualKey(const char* keyName);
+
+// Click SFX & Post-init / Mode Sync helpers
+void MasterMenu_PlayClickSFX(void);
+void MasterMenu_SendWeaponsSync(void);
+void MasterMenu_PostInitSync(void);
+void MasterMenu_UpdateMenuOpenCVar(bool waitingForBind);
 
 // Custom FOV API
 void MasterMenu_ApplyCustomFOV(void);

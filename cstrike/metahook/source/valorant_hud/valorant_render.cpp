@@ -19,6 +19,20 @@
 #define STB_IMAGE_IMPLEMENTATION
 #include "stb_image.h"
 
+static bool ResolveExeValorantPath(const char* name, char* out, size_t outSize)
+{
+	char exePath[MAX_PATH] = { 0 };
+	DWORD len = GetModuleFileNameA(NULL, exePath, MAX_PATH);
+	if (len == 0 || len >= MAX_PATH)
+		return false;
+	char* lastSlash = strrchr(exePath, '\\');
+	if (!lastSlash) lastSlash = strrchr(exePath, '/');
+	if (!lastSlash) return false;
+	*lastSlash = '\0';
+	int n = snprintf(out, outSize, "%s\\cstrike\\metahook\\valorant\\%s", exePath, name);
+	return (n > 0 && (size_t)n < outSize);
+}
+
 ImFont* g_pFontHugeBold = NULL;
 ImFont* g_pFontMediumBold = NULL;
 ImFont* g_pFontSmall = NULL;
@@ -29,6 +43,14 @@ ImFont* g_pFontCS2Sub = NULL;
 ImFont* g_pFontCS2Header = NULL;
 ImFont* g_pFontCS2Row = NULL;
 ImFont* g_pFontCS2Digits = NULL;
+
+// Dedicated CS2 End-of-Match Lineup Card Fonts
+ImFont* g_pFontEndBigNum = NULL;
+ImFont* g_pFontEndStatNum = NULL;
+ImFont* g_pFontEndStatLbl = NULL;
+ImFont* g_pFontEndName = NULL;
+ImFont* g_pFontEndAward = NULL;
+ImFont* g_pFontEndSub = NULL;
 
 static GLuint g_TexBlurScreen = 0;
 static const int BLUR_TEX_SIZE = 512;
@@ -47,6 +69,7 @@ static GLuint g_TexHeadshot = 0;
 static GLuint g_TexHeadshotVal = 0;
 static bool g_bTexturesLoaded = false;
 static float g_flLastFontScale = -1.0f;
+static float g_flLastEndFontScale = -1.0f;
 ImFont* g_pFontKillfeed = NULL;
 
 static GLuint TryLoadTexture(const char* name)
@@ -65,8 +88,8 @@ static GLuint TryLoadTexture(const char* name)
 
 	if (!data)
 	{
-		snprintf(path, sizeof(path), "C:\\Program Files (x86)\\Steam\\steamapps\\common\\Half-Life\\cstrike\\metahook\\valorant\\%s", name);
-		data = stbi_load(path, &w, &h, &ch, 4);
+		if (ResolveExeValorantPath(name, path, sizeof(path)))
+			data = stbi_load(path, &w, &h, &ch, 4);
 	}
 
 	if (!data)
@@ -146,12 +169,15 @@ static void FreeHUDTextures(void)
 	g_bTexturesLoaded = false;
 }
 
-static void LoadHUDHighResFonts(float scale)
+static void LoadHUDHighResFonts(float scale, float endScale)
 {
-	if (fabsf(scale - g_flLastFontScale) < 0.05f && g_pFontHugeBold != NULL)
+	if (fabsf(scale - g_flLastFontScale) < 0.05f &&
+	    fabsf(endScale - g_flLastEndFontScale) < 0.05f &&
+	    g_pFontHugeBold != NULL)
 		return;
 
 	g_flLastFontScale = scale;
+	g_flLastEndFontScale = endScale;
 
 	ImGuiIO& io = ImGui::GetIO();
 	io.Fonts->Clear();
@@ -166,10 +192,12 @@ static void LoadHUDHighResFonts(float scale)
 	float smlSize  = 14.0f * scale;
 	float tinySize = 11.0f * scale;
 
+	char exeValFont[MAX_PATH] = { 0 };
+	bool hasExeValFont = ResolveExeValorantPath("Font_Valorant.ttf", exeValFont, sizeof(exeValFont));
 	const char* valFontPaths[] = {
 		"cstrike/metahook/valorant/Font_Valorant.ttf",
 		"metahook/valorant/Font_Valorant.ttf",
-		"C:\\Program Files (x86)\\Steam\\steamapps\\common\\Half-Life\\cstrike\\metahook\\valorant\\Font_Valorant.ttf"
+		hasExeValFont ? exeValFont : "cstrike/metahook/valorant/Font_Valorant.ttf"
 	};
 
 	const char* pValFont = NULL;
@@ -225,6 +253,34 @@ static void LoadHUDHighResFonts(float scale)
 	g_pFontCS2Digits = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\segoeuib.ttf", 15.5f * scale, &config, io.Fonts->GetGlyphRangesCyrillic());
 	if (!g_pFontCS2Digits) g_pFontCS2Digits = g_pFontSmall;
 
+	// CS2 End-of-Match Lineup Card Fonts (rasterized from true screen height so 1080p/1440p/3K/4K are razor-sharp!)
+	float es = endScale * 0.99f;
+	if (es < 0.65f) es = 0.65f;
+	if (es > 2.4f) es = 2.4f;
+
+	ImFontConfig endCfg;
+	endCfg.OversampleH = 2;
+	endCfg.OversampleV = 2;
+	endCfg.PixelSnapH = true;
+
+	g_pFontEndBigNum = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\framd.ttf", 33.0f * es, &endCfg, io.Fonts->GetGlyphRangesCyrillic());
+	if (!g_pFontEndBigNum) g_pFontEndBigNum = g_pFontCS2Title;
+
+	g_pFontEndStatNum = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\framd.ttf", 15.5f * es, &endCfg, io.Fonts->GetGlyphRangesCyrillic());
+	if (!g_pFontEndStatNum) g_pFontEndStatNum = g_pFontCS2Digits;
+
+	g_pFontEndStatLbl = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\segoeuib.ttf", 9.0f * es, &endCfg, io.Fonts->GetGlyphRangesCyrillic());
+	if (!g_pFontEndStatLbl) g_pFontEndStatLbl = g_pFontTiny;
+
+	g_pFontEndName = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\segoeuib.ttf", 18.8f * es, &endCfg, io.Fonts->GetGlyphRangesCyrillic());
+	if (!g_pFontEndName) g_pFontEndName = g_pFontCS2Row;
+
+	g_pFontEndAward = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\segoeuiz.ttf", 14.8f * es, &endCfg, io.Fonts->GetGlyphRangesCyrillic());
+	if (!g_pFontEndAward) g_pFontEndAward = g_pFontCS2Row;
+
+	g_pFontEndSub = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\segoeui.ttf", 12.4f * es, &endCfg, io.Fonts->GetGlyphRangesCyrillic());
+	if (!g_pFontEndSub) g_pFontEndSub = g_pFontCS2Sub;
+
 	ImGui_ImplOpenGL2_DestroyDeviceObjects();
 	ImGui_ImplOpenGL2_CreateDeviceObjects();
 }
@@ -237,6 +293,7 @@ void ValorantRender_VidInit(void)
 {
 	FreeHUDTextures();
 	g_flLastFontScale = -1.0f;
+	g_flLastEndFontScale = -1.0f;
 }
 
 void ValorantRender_Shutdown(void)
@@ -280,8 +337,8 @@ static GLuint GetWeaponTexture(const char* rawWpn, int* outW, int* outH)
 	}
 	if (!data)
 	{
-		snprintf(path, sizeof(path), "C:\\Program Files (x86)\\Steam\\steamapps\\common\\Half-Life\\cstrike\\metahook\\valorant\\%s", filename);
-		data = stbi_load(path, &w, &h, &ch, 4);
+		if (ResolveExeValorantPath(filename, path, sizeof(path)))
+			data = stbi_load(path, &w, &h, &ch, 4);
 	}
 
 	// Fallback to skull if weapon not found
@@ -2591,393 +2648,711 @@ void DrawCS2AllTimeScoreboard(float screenW, float screenH, float scale, float c
 	}
 }
 
+static int CountBitsU32(unsigned int v)
+{
+	int c = 0;
+	while (v)
+	{
+		c += (int)(v & 1u);
+		v >>= 1;
+	}
+	return c;
+}
+
+static void TruncateTextUTF8(ImFont* font, float fontSize, char* buf, size_t bufSize, float maxWidth)
+{
+	if (!font || !buf || maxWidth <= 8.0f) return;
+	if (font->CalcTextSizeA(fontSize, FLT_MAX, 0.0f, buf).x <= maxWidth)
+		return;
+
+	size_t len = strlen(buf);
+	while (len > 1)
+	{
+		len--;
+		while (len > 0 && ((unsigned char)buf[len] & 0xC0) == 0x80)
+			len--;
+		buf[len] = '\0';
+		char tmp[128];
+		snprintf(tmp, sizeof(tmp), "%s...", buf);
+		if (font->CalcTextSizeA(fontSize, FLT_MAX, 0.0f, tmp).x <= maxWidth)
+		{
+			strncpy(buf, tmp, bufSize - 1);
+			buf[bufSize - 1] = '\0';
+			return;
+		}
+	}
+}
+
+static void DrawShadowTextCentered(ImDrawList* dl, ImFont* font, float fontSize, float centerX, float y, ImU32 col, ImU32 shadowCol, float shadowOff, const char* text)
+{
+	if (!font || !text || !text[0]) return;
+	ImVec2 sz = font->CalcTextSizeA(fontSize, FLT_MAX, 0.0f, text);
+	float x = centerX - sz.x * 0.5f;
+	dl->AddText(font, fontSize, ImVec2(x + shadowOff, y + shadowOff), shadowCol, text);
+	dl->AddText(font, fontSize, ImVec2(x, y), col, text);
+}
+
+static void DrawStarFilled(ImDrawList* dl, ImVec2 center, float outerR, float innerR, ImU32 col)
+{
+	ImVec2 pts[10];
+	const float pi = 3.14159265f;
+	for (int i = 0; i < 10; i++)
+	{
+		float ang = -pi * 0.5f + (float)i * (pi / 5.0f);
+		float r = (i % 2 == 0) ? outerR : innerR;
+		pts[i] = ImVec2(center.x + cosf(ang) * r, center.y + sinf(ang) * r);
+	}
+	dl->AddConvexPolyFilled(pts, 10, col);
+}
+
+static void DrawCS2CardCamo(ImDrawList* dl, float cx, float cy, float cw, float ch, int seed)
+{
+	// Procedural matte CS2 tactical camo polygons (deterministic per card slot)
+	static const float kShards[][6] = {
+		{ 0.00f, 0.12f, 0.28f, 0.00f, 0.34f, 0.26f },
+		{ 0.32f, 0.04f, 0.68f, 0.00f, 0.58f, 0.22f },
+		{ 0.62f, 0.08f, 1.00f, 0.02f, 0.88f, 0.32f },
+		{ 0.04f, 0.34f, 0.36f, 0.24f, 0.22f, 0.58f },
+		{ 0.44f, 0.28f, 0.82f, 0.36f, 0.64f, 0.62f },
+		{ 0.72f, 0.42f, 1.00f, 0.26f, 1.00f, 0.68f },
+		{ 0.00f, 0.64f, 0.32f, 0.52f, 0.44f, 0.82f },
+		{ 0.38f, 0.68f, 0.76f, 0.60f, 0.62f, 0.94f },
+		{ 0.68f, 0.74f, 1.00f, 0.64f, 0.94f, 1.00f },
+		{ 0.00f, 0.82f, 0.26f, 0.74f, 0.30f, 1.00f }
+	};
+	int n = (int)(sizeof(kShards) / sizeof(kShards[0]));
+	for (int i = 0; i < n; i++)
+	{
+		int flip = (seed + i) & 1;
+		ImVec2 p0(cx + (flip ? (1.0f - kShards[i][0]) : kShards[i][0]) * cw, cy + kShards[i][1] * ch);
+		ImVec2 p1(cx + (flip ? (1.0f - kShards[i][2]) : kShards[i][2]) * cw, cy + kShards[i][3] * ch);
+		ImVec2 p2(cx + (flip ? (1.0f - kShards[i][4]) : kShards[i][4]) * cw, cy + kShards[i][5] * ch);
+		ImU32 shardCol = ((i + seed * 3) % 3 == 0) ? IM_COL32(255, 255, 255, 11) :
+		                 ((i + seed * 3) % 3 == 1) ? IM_COL32(0, 0, 0, 42) :
+		                                             IM_COL32(255, 255, 255, 6);
+		dl->AddTriangleFilled(p0, p1, p2, shardCol);
+	}
+}
+
+struct EndScreenAwardEntry
+{
+	char title[64];
+	char subtitle[96];
+};
+
+static void ComputeEndScreenAwards(const ValorantEndScreenState& es, EndScreenAwardEntry outAwards[ENDSCREEN_MAX_SLOTS])
+{
+	static float s_cachedStartTime = -1.0f;
+	static int s_cachedCount = 0;
+	static EndScreenAwardEntry s_cached[ENDSCREEN_MAX_SLOTS];
+
+	if (fabsf(s_cachedStartTime - es.startTime) < 0.01f && s_cachedCount == es.count)
+	{
+		memcpy(outAwards, s_cached, sizeof(s_cached));
+		return;
+	}
+
+	s_cachedStartTime = es.startTime;
+	s_cachedCount = es.count;
+	memset(s_cached, 0, sizeof(s_cached));
+
+	enum AwardId
+	{
+		AW_MVP_STREAK = 0,
+		AW_MVP_HS,
+		AW_MVP_KD,
+		AW_MVP_DEFAULT,
+		AW_KNIFE_KILL,
+		AW_KNIFED_VICTIM,
+		AW_GRENADE,
+		AW_SNIPER,
+		AW_WEAPONS_MASTER,
+		AW_PISTOL,
+		AW_SHOTGUN,
+		AW_MG,
+		AW_BERSERK,
+		AW_SERIAL_KILLER,
+		AW_GOOD_SHOT,
+		AW_HS_MAGNET,
+		AW_RESPAWN_FAN,
+		AW_SUICIDE,
+		AW_FRAG_SPONSOR,
+		AW_RIFLEMAN,
+		AW_SMG,
+		AW_FIRST_BLOOD,
+		AW_REVENGE,
+		AW_CHILL,
+		AW_DANCER,
+		AW_FIGHTER,
+		AW_LEGEND,
+		AW_BOT_BANE,
+		AW_SHADOW,
+		AW_COUNT
+	};
+
+	bool usedAward[AW_COUNT] = { false };
+	bool assigned[ENDSCREEN_MAX_SLOTS] = { false };
+
+	auto getStats = [&](int slotIdx, int& kills, int& deaths, int& hsPct, int& knifePct, float& kd, int& uniqWpns) -> const MatchPlayerStats&
+	{
+		const ValorantEndScreenSlot& sl = es.slots[slotIdx];
+		const MatchPlayerStats& ms = ValorantStats_GetMatchStats(sl.playerId);
+		kills = sl.frags;
+		deaths = sl.deaths;
+		int safeK = (kills > 0) ? kills : 0;
+		kd = (deaths > 0) ? ((float)kills / (float)deaths) : (float)safeK;
+		hsPct = (safeK > 0) ? (int)((ms.headshots * 100.0f / (float)safeK) + 0.5f) : 0;
+		if (hsPct > 100) hsPct = 100;
+		knifePct = (safeK > 0) ? (int)((ms.knifeKills * 100.0f / (float)safeK) + 0.5f) : 0;
+		if (knifePct > 100) knifePct = 100;
+		uniqWpns = CountBitsU32(ms.uniqueWeaponMask);
+		return ms;
+	};
+
+	// 1. Always give #1 MVP (slot 0) a standout title
+	if (es.count > 0)
+	{
+		int kills = 0, deaths = 0, hsPct = 0, knifePct = 0, uniqWpns = 0;
+		float kd = 0.0f;
+		const MatchPlayerStats& ms = getStats(0, kills, deaths, hsPct, knifePct, kd, uniqWpns);
+		if (ms.bestStreak >= 5)
+		{
+			strncpy(s_cached[0].title, "Неудержимый MVP", 63);
+			snprintf(s_cached[0].subtitle, 95, "Серия убийств: %d подряд", ms.bestStreak);
+			usedAward[AW_MVP_STREAK] = true;
+		}
+		else if (hsPct >= 50 && kills >= 4)
+		{
+			strncpy(s_cached[0].title, "Король хэдшотов", 63);
+			snprintf(s_cached[0].subtitle, 95, "MVP матча | Хэдшоты: %d%%", hsPct);
+			usedAward[AW_MVP_HS] = true;
+		}
+		else if (kd >= 2.0f && kills >= 5)
+		{
+			strncpy(s_cached[0].title, "Машина убийств", 63);
+			snprintf(s_cached[0].subtitle, 95, "Лучший K/D матча: %.2f", kd);
+			usedAward[AW_MVP_KD] = true;
+		}
+		else
+		{
+			strncpy(s_cached[0].title, "Самый ценный игрок", 63);
+			snprintf(s_cached[0].subtitle, 95, "Лидер по фрагам: %d", kills);
+			usedAward[AW_MVP_DEFAULT] = true;
+		}
+		assigned[0] = true;
+	}
+
+	// 2. Greedy unique award matching for remaining slots (pick the strongest/funniest stat per player)
+	struct Candidate
+	{
+		int slotIdx;
+		int awardId;
+		int score;
+		char title[64];
+		char sub[96];
+	};
+	Candidate cands[128];
+	int candCount = 0;
+	auto pushCand = [&](int slotIdx, int awardId, int score, const char* title, const char* sub)
+	{
+		if (candCount >= 128 || assigned[slotIdx]) return;
+		Candidate& c = cands[candCount++];
+		c.slotIdx = slotIdx;
+		c.awardId = awardId;
+		c.score = score;
+		strncpy(c.title, title, 63); c.title[63] = '\0';
+		strncpy(c.sub, sub, 95); c.sub[95] = '\0';
+	};
+
+	for (int s = 1; s < es.count && s < ENDSCREEN_MAX_SLOTS; s++)
+	{
+		int kills = 0, deaths = 0, hsPct = 0, knifePct = 0, uniqWpns = 0;
+		float kd = 0.0f;
+		const MatchPlayerStats& ms = getStats(s, kills, deaths, hsPct, knifePct, kd, uniqWpns);
+		char sb[96];
+
+		if (ms.knifeKills >= 1)
+		{
+			snprintf(sb, sizeof(sb), "Ножом: %d (%d%%)", ms.knifeKills, knifePct);
+			pushCand(s, AW_KNIFE_KILL, 95 + ms.knifeKills * 10, "Мясник с ножом", sb);
+		}
+		if (ms.grenadeKills >= 1)
+		{
+			snprintf(sb, sizeof(sb), "Взорвал гранатой: %d", ms.grenadeKills);
+			pushCand(s, AW_GRENADE, 92 + ms.grenadeKills * 10, "Гранатометчик", sb);
+		}
+		if (ms.knifedDeaths >= 1)
+		{
+			snprintf(sb, sizeof(sb), "Зарезан ножом: %d раз", ms.knifedDeaths);
+			pushCand(s, AW_KNIFED_VICTIM, 88 + ms.knifedDeaths * 8, "Жертва маньяка", sb);
+		}
+		if (ms.suicides >= 1)
+		{
+			snprintf(sb, sizeof(sb), "Самоубийств: %d", ms.suicides);
+			pushCand(s, AW_SUICIDE, 86 + ms.suicides * 8, "Сам себе враг", sb);
+		}
+		if (ms.maxMultiKill >= 2)
+		{
+			snprintf(sb, sizeof(sb), "Мультикилл: %d за 4 сек", ms.maxMultiKill);
+			pushCand(s, AW_BERSERK, 84 + ms.maxMultiKill * 6, "Берсерк", sb);
+		}
+		if (ms.sniperKills >= 2 && ms.sniperKills * 2 >= kills)
+		{
+			snprintf(sb, sizeof(sb), "Со снайперки: %d", ms.sniperKills);
+			pushCand(s, AW_SNIPER, 82 + ms.sniperKills * 3, "Снайпер", sb);
+		}
+		if (uniqWpns >= 3)
+		{
+			snprintf(sb, sizeof(sb), "Разного оружия: %d", uniqWpns);
+			pushCand(s, AW_WEAPONS_MASTER, 80 + uniqWpns * 4, "Оружейный мастер", sb);
+		}
+		if (ms.pistolKills >= 2 && ms.pistolKills * 2 >= kills)
+		{
+			snprintf(sb, sizeof(sb), "С пистолета: %d", ms.pistolKills);
+			pushCand(s, AW_PISTOL, 78 + ms.pistolKills * 3, "Царь пистолетов", sb);
+		}
+		if (ms.shotgunKills >= 2)
+		{
+			snprintf(sb, sizeof(sb), "С дробовика: %d", ms.shotgunKills);
+			pushCand(s, AW_SHOTGUN, 76 + ms.shotgunKills * 4, "Дробовик в упор", sb);
+		}
+		if (ms.mgKills >= 2)
+		{
+			snprintf(sb, sizeof(sb), "С M249: %d фрагов", ms.mgKills);
+			pushCand(s, AW_MG, 75 + ms.mgKills * 4, "Не отпускал гашетку", sb);
+		}
+		if (ms.bestStreak >= 3)
+		{
+			snprintf(sb, sizeof(sb), "Лучшая серия: %d", ms.bestStreak);
+			pushCand(s, AW_SERIAL_KILLER, 74 + ms.bestStreak * 3, "Серийный киллер", sb);
+		}
+		if (hsPct >= 45 && ms.headshots >= 2)
+		{
+			snprintf(sb, sizeof(sb), "В голову: %d (%d%%)", ms.headshots, hsPct);
+			pushCand(s, AW_GOOD_SHOT, 72 + hsPct / 3, "Снайперский глаз", sb);
+		}
+		if (deaths >= 3 && ms.headshotDeaths * 100 >= deaths * 55)
+		{
+			int hsd = (int)((ms.headshotDeaths * 100.0f / (float)deaths) + 0.5f);
+			snprintf(sb, sizeof(sb), "Получил в голову: %d%%", hsd);
+			pushCand(s, AW_HS_MAGNET, 70 + hsd / 4, "Магнит для пуль", sb);
+		}
+		if (ms.maxDeathStreak >= 3)
+		{
+			snprintf(sb, sizeof(sb), "Смертей подряд: %d", ms.maxDeathStreak);
+			pushCand(s, AW_RESPAWN_FAN, 68 + ms.maxDeathStreak * 4, "Любитель респавна", sb);
+		}
+		if (ms.revengeKills >= 2)
+		{
+			snprintf(sb, sizeof(sb), "Отомстил врагам: %d раз", ms.revengeKills);
+			pushCand(s, AW_REVENGE, 66 + ms.revengeKills * 4, "Мститель", sb);
+		}
+		if (ms.firstBlood)
+		{
+			pushCand(s, AW_FIRST_BLOOD, 64, "Первая кровь", "Открыл счет в матче");
+		}
+		if (deaths >= kills + 2 && deaths >= 3)
+		{
+			snprintf(sb, sizeof(sb), "Подарил смертей: %d", deaths);
+			pushCand(s, AW_FRAG_SPONSOR, 62 + (deaths - kills), "Спонсор фрагов", sb);
+		}
+		if (ms.akM4Kills >= 3)
+		{
+			snprintf(sb, sizeof(sb), "С AK / M4: %d фрагов", ms.akM4Kills);
+			pushCand(s, AW_RIFLEMAN, 58 + ms.akM4Kills, "Стрелок без промаха", sb);
+		}
+		if (ms.smgKills >= 2)
+		{
+			snprintf(sb, sizeof(sb), "С ПП: %d фрагов", ms.smgKills);
+			pushCand(s, AW_SMG, 55 + ms.smgKills * 2, "Спец по эко", sb);
+		}
+
+		// Graceful fallbacks for quiet / early-preview matches
+		if (kills == 0 && deaths == 0)
+		{
+			pushCand(s, AW_CHILL, 20, "Чисто на чилле", "Пришел просто потанцевать");
+			pushCand(s, AW_DANCER, 18, "Звезда танцпола", "Вышел на сцену без фрагов");
+			pushCand(s, AW_SHADOW, 16, "Теневой агент", "Берег патроны весь матч");
+			pushCand(s, AW_LEGEND, 14, "Тихий наблюдатель", "Главное - участие");
+		}
+		else
+		{
+			snprintf(sb, sizeof(sb), "Рейтинг K/D: %.2f", kd);
+			pushCand(s, AW_LEGEND, 30 + (int)(kd * 5.0f), "Живая легенда", sb);
+			snprintf(sb, sizeof(sb), "Фрагов: %d | Смертей: %d", kills, deaths);
+			pushCand(s, AW_FIGHTER, 25, "Упорный боец", sb);
+			snprintf(sb, sizeof(sb), "Настрелял %d фрагов", kills);
+			pushCand(s, AW_BOT_BANE, 22, "Гроза сервера", sb);
+			pushCand(s, AW_DANCER, 18, "Звезда танцпола", "Пора праздновать");
+			pushCand(s, AW_SHADOW, 14, "Теневой игрок", "Незаметный герой");
+		}
+	}
+
+	// Sort descending by score
+	for (int a = 0; a < candCount - 1; a++)
+	{
+		for (int b = a + 1; b < candCount; b++)
+		{
+			if (cands[b].score > cands[a].score)
+			{
+				Candidate tmp = cands[a];
+				cands[a] = cands[b];
+				cands[b] = tmp;
+			}
+		}
+	}
+
+	for (int i = 0; i < candCount; i++)
+	{
+		const Candidate& c = cands[i];
+		if (assigned[c.slotIdx] || usedAward[c.awardId])
+			continue;
+		assigned[c.slotIdx] = true;
+		usedAward[c.awardId] = true;
+		strncpy(s_cached[c.slotIdx].title, c.title, 63);
+		strncpy(s_cached[c.slotIdx].subtitle, c.sub, 95);
+	}
+
+	for (int s = 0; s < es.count && s < ENDSCREEN_MAX_SLOTS; s++)
+	{
+		if (!assigned[s])
+		{
+			strncpy(s_cached[s].title, "Боец матча", 63);
+			snprintf(s_cached[s].subtitle, 95, "Фрагов: %d | Смертей: %d", es.slots[s].frags, es.slots[s].deaths);
+		}
+	}
+
+	memcpy(outAwards, s_cached, sizeof(s_cached));
+}
+
 static void DrawCS2EndScreen(ImDrawList* drawList, float screenW, float screenH, float scale, float curTime)
 {
 	if (!g_HUDState.endScreen.active)
 		return;
 
 	const ValorantEndScreenState& es = g_HUDState.endScreen;
-	bool isPreview = (strcmp(es.nextMap, "PREVIEW") == 0);
+	int count = es.count;
+	if (count <= 0) return;
+	if (count > ENDSCREEN_MAX_SLOTS) count = ENDSCREEN_MAX_SLOTS;
+
 	float elapsed = curTime - es.startTime;
 	if (elapsed < 0.0f) elapsed = 0.0f;
-	float timeLeft = es.duration - elapsed;
-	if (timeLeft < 0.0f) timeLeft = 0.0f;
-	float progress = (es.duration > 0.0f) ? (timeLeft / es.duration) : 0.0f;
-	if (progress < 0.0f) progress = 0.0f;
-	if (progress > 1.0f) progress = 1.0f;
 
-	// Subtle top & bottom cinema gradients for crisp readability
-	float topGradH = 140.0f * scale;
-	float botGradH = 220.0f * scale;
-	drawList->AddRectFilledMultiColor(
-		ImVec2(0, 0), ImVec2(screenW, topGradH),
-		IM_COL32(8, 12, 20, 175), IM_COL32(8, 12, 20, 175),
-		IM_COL32(8, 12, 20, 0), IM_COL32(8, 12, 20, 0));
-	drawList->AddRectFilledMultiColor(
-		ImVec2(0, screenH - botGradH), ImVec2(screenW, screenH),
-		IM_COL32(8, 12, 20, 0), IM_COL32(8, 12, 20, 0),
-		IM_COL32(8, 12, 20, 185), IM_COL32(8, 12, 20, 185));
+	// Resolution-independent base scale derived strictly from screenH (ignores custom gameplay vh_scale!)
+	// so layout looks identical on 720p, Full HD (1080p), 2K (1440p), 3K (1800p), and 4K (2160p).
+	float u = screenH / 1080.0f;
+	if (u < 0.65f) u = 0.65f;
+	if (u > 2.6f) u = 2.6f;
 
-	// Fonts
-	ImFont* fTitle = g_pFontCS2Title ? g_pFontCS2Title : g_pFontMediumBold;
-	ImFont* fSub   = g_pFontCS2Sub ? g_pFontCS2Sub : g_pFontSmall;
-	ImFont* fRow   = g_pFontCS2Row ? g_pFontCS2Row : g_pFontSmall;
-	ImFont* fDig   = g_pFontCS2Digits ? g_pFontCS2Digits : g_pFontSmall;
-	ImFont* fHead  = g_pFontCS2Header ? g_pFontCS2Header : g_pFontTiny;
-	ImFont* fTiny  = g_pFontTiny ? g_pFontTiny : g_pFontSmall;
+	// Smooth 0.35s entrance slide-up & fade-in (then 100% STATIC, zero jitter or model chasing!)
+	float enterT = elapsed / 0.35f;
+	if (enterT > 1.0f) enterT = 1.0f;
+	float enterEase = 1.0f - (1.0f - enterT) * (1.0f - enterT) * (1.0f - enterT);
+	float alphaMul = enterEase;
+	float slideY = (1.0f - enterEase) * 26.0f * u;
 
-	// Top centered match-end banner
-	const char* titleText = isPreview ? "ТОП-5 ИГРОКОВ" : "МАТЧ ОКОНЧЕН";
-	float centerX = screenW * 0.5f;
-	float titleY = 26.0f * scale;
-	if (fTitle)
+	auto colA = [alphaMul](int r, int g, int b, int a) -> ImU32
 	{
-		float tFontSz = fTitle->FontSize * 1.25f;
-		ImVec2 tSz = fTitle->CalcTextSizeA(tFontSz, FLT_MAX, 0.0f, titleText);
-		float tx = centerX - tSz.x * 0.5f;
-		drawList->AddText(fTitle, tFontSz, ImVec2(tx + 2.0f * scale, titleY + 2.0f * scale), IM_COL32(0, 0, 0, 170), titleText);
-		drawList->AddText(fTitle, tFontSz, ImVec2(tx, titleY), IM_COL32(255, 255, 255, 255), titleText);
-
-		// Thin gold accent underline
-		float lineW = tSz.x * 0.55f;
-		float lineY = titleY + tSz.y + 4.0f * scale;
-		drawList->AddRectFilled(
-			ImVec2(centerX - lineW * 0.5f, lineY),
-			ImVec2(centerX + lineW * 0.5f, lineY + 2.0f * scale),
-			IM_COL32(245, 197, 24, 230), 1.0f * scale);
-
-		// Subtitle + countdown (use ASCII '-' and '|' so fonts never render '?')
-		char subBuf[128];
-		if (isPreview)
-			snprintf(subBuf, sizeof(subBuf), "Предпросмотр (/endscreen - выход)  |  %.0f сек", ceilf(timeLeft));
-		else
-			snprintf(subBuf, sizeof(subBuf), "Следующая карта: %s  |  %.0f сек", es.nextMap, ceilf(timeLeft));
-
-		if (fSub)
-		{
-			float sY = lineY + 8.0f * scale;
-			ImVec2 sSz = fSub->CalcTextSizeA(fSub->FontSize, FLT_MAX, 0.0f, subBuf);
-			drawList->AddText(fSub, fSub->FontSize, ImVec2(centerX - sSz.x * 0.5f + 1.0f, sY + 1.0f), IM_COL32(0, 0, 0, 150), subBuf);
-			drawList->AddText(fSub, fSub->FontSize, ImVec2(centerX - sSz.x * 0.5f, sY), IM_COL32(215, 224, 238, 240), subBuf);
-
-			// Minimal countdown bar
-			float barW = 220.0f * scale;
-			float barH = 3.0f * scale;
-			float barX = centerX - barW * 0.5f;
-			float barY = sY + sSz.y + 7.0f * scale;
-			drawList->AddRectFilled(ImVec2(barX, barY), ImVec2(barX + barW, barY + barH), IM_COL32(255, 255, 255, 45), 1.5f * scale);
-			drawList->AddRectFilled(ImVec2(barX, barY), ImVec2(barX + barW * progress, barY + barH), IM_COL32(245, 197, 24, 235), 1.5f * scale);
-		}
-	}
-
-	// Project each Top-5 player's feet position to screen space
-	cl_entity_t* pLocal = gEngfuncs.GetLocalPlayer();
-	int localIdx = pLocal ? pLocal->index : -1;
-
-	struct ProjectedCard
-	{
-		int rank; // 0..4
-		int playerId;
-		float sx, sy;     // Raw feet screen position
-		float cx, cy;     // Final resolved card top-left
-		float distSq;
-		int frags;
-		int deaths;
-		bool valid;
+		int aa = (int)((float)a * alphaMul);
+		if (aa < 0) aa = 0;
+		if (aa > 255) aa = 255;
+		return IM_COL32(r, g, b, aa);
 	};
 
-	ProjectedCard cards[ENDSCREEN_MAX_SLOTS];
-	int cardCount = 0;
-	for (int i = 0; i < es.count && i < ENDSCREEN_MAX_SLOTS; i++)
+	// Subtle bottom cinema vignette behind the cards (NO top banner, NO progress bar!)
+	float botGradH = screenH * 0.34f;
+	drawList->AddRectFilledMultiColor(
+		ImVec2(0, screenH - botGradH), ImVec2(screenW, screenH),
+		IM_COL32(8, 10, 14, 0), IM_COL32(8, 10, 14, 0),
+		colA(8, 10, 14, 185), colA(8, 10, 14, 185));
+
+	// Compute deterministic unique funny/match-based titles once per endscreen session
+	EndScreenAwardEntry awards[ENDSCREEN_MAX_SLOTS];
+	ComputeEndScreenAwards(es, awards);
+
+	// Order left-to-right to match the V-formation standing on screen (#4 | #2 | #1 MVP | #3 | #5)
+	int colOrder[ENDSCREEN_MAX_SLOTS] = { 0 };
+	if (count >= 5)      { colOrder[0] = 3; colOrder[1] = 1; colOrder[2] = 0; colOrder[3] = 2; colOrder[4] = 4; }
+	else if (count == 4) { colOrder[0] = 3; colOrder[1] = 1; colOrder[2] = 0; colOrder[3] = 2; }
+	else if (count == 3) { colOrder[0] = 1; colOrder[1] = 0; colOrder[2] = 2; }
+	else if (count == 2) { colOrder[0] = 1; colOrder[1] = 0; }
+	else                 { colOrder[0] = 0; }
+
+	// CS2 5-player accent palette (matches Blue | Yellow | Purple/Magenta | Orange | Green)
+	static const int kCS2Colors[5][3] = {
+		{  74, 152, 232 }, // Blue    (#4)
+		{ 222, 198,  42 }, // Yellow  (#2)
+		{ 186,  56, 178 }, // Purple  (#1 MVP center)
+		{ 230, 122,  42 }, // Orange  (#3)
+		{  34, 170, 126 }  // Green   (#5)
+	};
+
+	// Proportional CS2 card sizing: height = 22.7% of screenH (~246px @ 1080p, ~410px @ 3K 1800p)
+	// Base internal layout uses 192x248 units scaled by k = u * 0.99f * fit.
+	float baseK = u * 0.99f;
+	float cardW = 192.0f * baseK;
+	float cardH = 248.0f * baseK;
+	float gap   = 20.0f * baseK;
+	float maxRowW = screenW * 0.90f;
+	float totalW = (float)count * cardW + (float)(count - 1) * gap;
+	float fit = 1.0f;
+	if (totalW > maxRowW && totalW > 1.0f)
 	{
-		const ValorantEndScreenSlot& slot = es.slots[i];
-		float feetWorld[3] = { slot.origin[0], slot.origin[1], slot.origin[2] + 2.0f };
-		// Track smooth live walk-in root offset from client-side bone animator!
-		ValorantEndScreen_GetSlotFeetWorld(i, feetWorld);
-
-		float ndc[3] = { 0 };
-		bool ok = false;
-		if (gEngfuncs.pTriAPI && gEngfuncs.pTriAPI->WorldToScreen)
-		{
-			if (gEngfuncs.pTriAPI->WorldToScreen(feetWorld, ndc) == 0)
-			{
-				ok = true;
-			}
-		}
-
-		ProjectedCard c;
-		c.rank = i;
-		c.playerId = slot.playerId;
-		c.frags = slot.frags;
-		c.deaths = slot.deaths;
-		c.sx = (1.0f + ndc[0]) * 0.5f * screenW;
-		c.sy = (1.0f - ndc[1]) * 0.5f * screenH;
-		c.cx = 0.0f;
-		c.cy = 0.0f;
-		float dx = feetWorld[0] - es.camOrigin[0];
-		float dy = feetWorld[1] - es.camOrigin[1];
-		float dz = feetWorld[2] - es.camOrigin[2];
-		c.distSq = dx * dx + dy * dy + dz * dz;
-		c.valid = ok;
-		cards[cardCount++] = c;
+		fit = maxRowW / totalW;
+		cardW *= fit;
+		cardH *= fit;
+		gap   *= fit;
+		totalW = (float)count * cardW + (float)(count - 1) * gap;
 	}
+	float s = baseK * fit;
 
-	// CS2 card dimensions (compact, clean, non-cluttered)
-	float cardW = 148.0f * scale;
-	float cardH = 52.0f * scale;
-	float pad = 7.0f * scale;
-	float avSize = cardH - pad * 2.0f;
-	float margin = 14.0f * scale;
-	float minGap = 10.0f * scale;
+	// Positioned near the bottom like standard CS2 (bottom at 94.2% of screenH, clear of bottom-right frametime graph!)
+	float startX = (screenW - totalW) * 0.5f;
+	float bottomY = screenH * 0.942f + slideY;
 
-	// Initial placement right below each player's feet (slight stagger by depth looks super clean)
-	for (int i = 0; i < cardCount; i++)
+	// Fonts
+	ImFont* fBigNum  = g_pFontEndBigNum  ? g_pFontEndBigNum  : (g_pFontCS2Title ? g_pFontCS2Title : g_pFontMediumBold);
+	ImFont* fStatNum = g_pFontEndStatNum ? g_pFontEndStatNum : (g_pFontCS2Digits ? g_pFontCS2Digits : g_pFontSmall);
+	ImFont* fStatLbl = g_pFontEndStatLbl ? g_pFontEndStatLbl : (g_pFontTiny ? g_pFontTiny : g_pFontSmall);
+	ImFont* fName    = g_pFontEndName    ? g_pFontEndName    : (g_pFontCS2Row ? g_pFontCS2Row : g_pFontSmall);
+	ImFont* fAward   = g_pFontEndAward   ? g_pFontEndAward   : (g_pFontCS2Row ? g_pFontCS2Row : g_pFontSmall);
+	ImFont* fSub     = g_pFontEndSub     ? g_pFontEndSub     : (g_pFontCS2Sub ? g_pFontCS2Sub : g_pFontSmall);
+
+	for (int pos = 0; pos < count; pos++)
 	{
-		cards[i].cx = cards[i].sx - cardW * 0.5f;
-		cards[i].cy = cards[i].sy + 14.0f * scale;
-	}
+		int slotIdx = colOrder[pos];
+		const ValorantEndScreenSlot& slot = es.slots[slotIdx];
+		bool isMvp = (slotIdx == 0);
 
-	// Sort left-to-right to resolve any horizontal card overlap cleanly
-	int order[ENDSCREEN_MAX_SLOTS];
-	int validCount = 0;
-	for (int i = 0; i < cardCount; i++)
-	{
-		if (cards[i].valid)
-			order[validCount++] = i;
-	}
-	for (int a = 0; a < validCount - 1; a++)
-	{
-		for (int b = a + 1; b < validCount; b++)
-		{
-			if (cards[order[b]].cx < cards[order[a]].cx)
-			{
-				int tmp = order[a];
-				order[a] = order[b];
-				order[b] = tmp;
-			}
-		}
-	}
+		int palIdx = (count >= 5) ? pos : ((pos == count / 2) ? 2 : (pos % 5));
+		int cr = kCS2Colors[palIdx][0];
+		int cg = kCS2Colors[palIdx][1];
+		int cb = kCS2Colors[palIdx][2];
+		bool isYellow = (palIdx == 1);
 
-	// Multi-pass horizontal relaxation so cards NEVER overlap each other
-	for (int iter = 0; iter < 6; iter++)
-	{
-		for (int k = 0; k < validCount - 1; k++)
-		{
-			ProjectedCard& L = cards[order[k]];
-			ProjectedCard& R = cards[order[k + 1]];
-			float overlap = (L.cx + cardW + minGap) - R.cx;
-			if (overlap > 0.0f)
-			{
-				L.cx -= overlap * 0.5f;
-				R.cx += overlap * 0.5f;
-			}
-		}
-		// Keep within screen edges
-		for (int k = 0; k < validCount; k++)
-		{
-			ProjectedCard& C = cards[order[k]];
-			if (C.cx < margin) C.cx = margin;
-			if (C.cx + cardW > screenW - margin) C.cx = screenW - margin - cardW;
-		}
-	}
+		float cx = startX + (float)pos * (cardW + gap);
+		float curH = cardH + (isMvp ? 10.0f * s : 0.0f);
+		float cy = bottomY - curH;
 
-	// Clamp Y nicely into visible bottom region
-	for (int i = 0; i < cardCount; i++)
-	{
-		if (cards[i].cy + cardH > screenH - margin) cards[i].cy = screenH - margin - cardH;
-		if (cards[i].cy < 90.0f * scale) cards[i].cy = 90.0f * scale;
-	}
-
-	// Sort back-to-front so closer MVP card renders cleanly on top
-	for (int a = 0; a < cardCount - 1; a++)
-	{
-		for (int b = a + 1; b < cardCount; b++)
-		{
-			if (cards[b].distSq > cards[a].distSq)
-			{
-				ProjectedCard tmp = cards[a];
-				cards[a] = cards[b];
-				cards[b] = tmp;
-			}
-		}
-	}
-
-	for (int i = 0; i < cardCount; i++)
-	{
-		const ProjectedCard& c = cards[i];
-		if (!c.valid) continue;
-
-		float cx = c.cx;
-		float cy = c.cy;
-
-		bool isMvp = (c.rank == 0);
-		bool isLocal = (c.playerId == localIdx);
-
-		// Lookup player name & team
+		// Lookup player name & match stats
 		char playerName[64] = { 0 };
 		hud_player_info_t pinfo;
 		memset(&pinfo, 0, sizeof(pinfo));
 		if (gEngfuncs.pfnGetPlayerInfo)
-			gEngfuncs.pfnGetPlayerInfo(c.playerId, &pinfo);
+			gEngfuncs.pfnGetPlayerInfo(slot.playerId, &pinfo);
 		if (pinfo.name && pinfo.name[0])
 			strncpy(playerName, pinfo.name, sizeof(playerName) - 1);
-		else if (c.playerId >= 1 && c.playerId < MAX_PLAYERS && g_HUDState.players[c.playerId].name[0])
-			strncpy(playerName, g_HUDState.players[c.playerId].name, sizeof(playerName) - 1);
+		else if (slot.playerId >= 1 && slot.playerId < MAX_PLAYERS && g_HUDState.players[slot.playerId].name[0])
+			strncpy(playerName, g_HUDState.players[slot.playerId].name, sizeof(playerName) - 1);
 		else
-			snprintf(playerName, sizeof(playerName), "Player %d", c.playerId);
+			snprintf(playerName, sizeof(playerName), "Player %d", slot.playerId);
 
-		int team = (c.playerId >= 1 && c.playerId < MAX_PLAYERS) ? g_HUDState.players[c.playerId].team : 0;
-		ImU32 accentCol = isMvp ? IM_COL32(245, 197, 24, 255) :
-			((team == 2) ? IM_COL32(93, 156, 236, 255) : IM_COL32(240, 168, 48, 255));
-		ImU32 bgCol = isMvp ? IM_COL32(18, 22, 30, 225) : IM_COL32(14, 18, 26, 210);
-		ImU32 borderCol = isMvp ? IM_COL32(245, 197, 24, 175) :
-			(isLocal ? IM_COL32(255, 215, 0, 180) : IM_COL32(255, 255, 255, 42));
+		const MatchPlayerStats& ms = ValorantStats_GetMatchStats(slot.playerId);
+		int kills = slot.frags;
+		int deaths = slot.deaths;
+		int safeKills = (kills > 0) ? kills : 0;
+		float kdRatio = (deaths > 0) ? ((float)kills / (float)deaths) : (float)safeKills;
+		int hsPct = (safeKills > 0) ? (int)((ms.headshots * 100.0f / (float)safeKills) + 0.5f) : 0;
+		if (hsPct > 100) hsPct = 100;
+		int knifePct = (safeKills > 0) ? (int)((ms.knifeKills * 100.0f / (float)safeKills) + 0.5f) : 0;
+		if (knifePct > 100) knifePct = 100;
 
-		// Subtle anchor tick pointing from the player's feet to the card top center
-		drawList->AddLine(
-			ImVec2(c.sx, c.sy + 2.0f * scale),
-			ImVec2(cx + cardW * 0.5f, cy),
-			isMvp ? IM_COL32(245, 197, 24, 150) : IM_COL32(255, 255, 255, 80),
-			1.5f * scale);
-		drawList->AddCircleFilled(ImVec2(c.sx, c.sy + 2.0f * scale), 2.5f * scale, accentCol);
-
-		// Soft drop shadow
+		// Soft outer drop shadow & subtle MVP aura
 		drawList->AddRectFilled(
-			ImVec2(cx + 2.0f * scale, cy + 4.0f * scale),
-			ImVec2(cx + cardW + 2.0f * scale, cy + cardH + 4.0f * scale),
-			IM_COL32(0, 0, 0, 110), 6.0f * scale);
+			ImVec2(cx + 3.0f * s, cy + 6.0f * s),
+			ImVec2(cx + cardW + 3.0f * s, cy + curH + 6.0f * s),
+			colA(0, 0, 0, 145), 3.0f * s);
+		if (isMvp)
+		{
+			drawList->AddRect(
+				ImVec2(cx - 2.0f * s, cy - 2.0f * s),
+				ImVec2(cx + cardW + 2.0f * s, cy + curH + 2.0f * s),
+				colA(cr, cg, cb, 95), 4.0f * s, 0, 3.0f * s);
+		}
 
-		// Card body
-		drawList->AddRectFilled(ImVec2(cx, cy), ImVec2(cx + cardW, cy + cardH), bgCol, 6.0f * scale);
-		drawList->AddRect(ImVec2(cx, cy), ImVec2(cx + cardW, cy + cardH), borderCol, 6.0f * scale, 0, isMvp ? 1.6f * scale : 1.0f * scale);
+		// Card dark body + subtle tactical camo shards + color tint glow
+		drawList->AddRectFilled(ImVec2(cx, cy), ImVec2(cx + cardW, cy + curH), colA(19, 22, 28, 240), 3.0f * s);
+		drawList->PushClipRect(ImVec2(cx, cy), ImVec2(cx + cardW, cy + curH), true);
+		DrawCS2CardCamo(drawList, cx, cy, cardW, curH, slotIdx + 1);
+		drawList->AddRectFilledMultiColor(
+			ImVec2(cx, cy + curH * 0.42f), ImVec2(cx + cardW, cy + curH),
+			colA(cr, cg, cb, 0), colA(cr, cg, cb, 0),
+			colA(cr, cg, cb, 42), colA(cr, cg, cb, 22));
+		drawList->AddRectFilledMultiColor(
+			ImVec2(cx, cy), ImVec2(cx + cardW, cy + 52.0f * s),
+			colA(cr, cg, cb, 28), colA(cr, cg, cb, 6),
+			colA(cr, cg, cb, 0), colA(cr, cg, cb, 0));
+		drawList->PopClipRect();
 
-		// Top colored accent stripe
-		drawList->AddRectFilled(
-			ImVec2(cx + 1.0f * scale, cy),
-			ImVec2(cx + cardW - 1.0f * scale, cy + 3.0f * scale),
-			accentCol, 6.0f * scale, ImDrawFlags_RoundCornersTop);
+		// Crisp colored border
+		drawList->AddRect(ImVec2(cx, cy), ImVec2(cx + cardW, cy + curH),
+			colA(cr, cg, cb, isMvp ? 255 : 225), 3.0f * s, 0, (isMvp ? 2.1f : 1.6f) * s);
 
-		// Avatar box
-		float avX = cx + pad;
-		float avY = cy + pad + 1.0f * scale;
+		// =========================================================================
+		// CS2 slanted colored left stat ribbon (protrudes cleanly above top edge!)
+		// =========================================================================
+		float ribX = cx + 8.0f * s;
+		float ribW = 58.0f * s;
+		float ribTopY = cy - 17.0f * s;
+		float ribBotY = cy + 165.0f * s + (isMvp ? 8.0f * s : 0.0f);
+		float slantTop = 6.0f * s;
+		float slantBot = 6.0f * s;
+
+		ImVec2 ribPts[4] = {
+			ImVec2(ribX,        ribTopY),
+			ImVec2(ribX + ribW, ribTopY + slantTop),
+			ImVec2(ribX + ribW, ribBotY - slantBot),
+			ImVec2(ribX,        ribBotY)
+		};
+		// Subtle drop shadow behind protruding ribbon
+		ImVec2 ribShPts[4] = {
+			ImVec2(ribPts[0].x + 2.0f * s, ribPts[0].y + 3.0f * s),
+			ImVec2(ribPts[1].x + 2.0f * s, ribPts[1].y + 3.0f * s),
+			ImVec2(ribPts[2].x + 2.0f * s, ribPts[2].y + 3.0f * s),
+			ImVec2(ribPts[3].x + 2.0f * s, ribPts[3].y + 3.0f * s)
+		};
+		drawList->AddConvexPolyFilled(ribShPts, 4, colA(0, 0, 0, 120));
+		drawList->AddConvexPolyFilled(ribPts, 4, colA(cr, cg, cb, 242));
+
+		// Subtle vertical darkening gradient & diagonal glossy sheen inside the ribbon
+		drawList->PushClipRect(ImVec2(ribX, ribTopY), ImVec2(ribX + ribW, ribBotY), true);
+		drawList->AddRectFilledMultiColor(
+			ImVec2(ribX, ribTopY), ImVec2(ribX + ribW, ribBotY),
+			colA(255, 255, 255, isYellow ? 14 : 26), colA(255, 255, 255, 0),
+			colA(0, 0, 0, isYellow ? 125 : 95), colA(0, 0, 0, isYellow ? 140 : 110));
+		ImVec2 sheenPts[4] = {
+			ImVec2(ribX, ribTopY + 18.0f * s),
+			ImVec2(ribX + ribW, ribTopY + 34.0f * s),
+			ImVec2(ribX + ribW, ribTopY + 62.0f * s),
+			ImVec2(ribX, ribTopY + 46.0f * s)
+		};
+		drawList->AddConvexPolyFilled(sheenPts, 4, colA(255, 255, 255, isYellow ? 18 : 26));
+		drawList->PopClipRect();
+
+		float ribCX = ribX + ribW * 0.5f;
+		ImU32 txtShadow = colA(0, 0, 0, isYellow ? 175 : 135);
+		ImU32 txtMain   = colA(255, 255, 255, 255);
+		ImU32 txtLbl    = colA(245, 248, 252, isYellow ? 235 : 210);
+
+		// Stacked ribbon metrics: Kills -> K-D -> K/D -> HS% -> KNIFE%
+		char bufKills[16], bufKDScore[24], bufKDRatio[16], bufHS[16], bufKnife[16];
+		snprintf(bufKills, sizeof(bufKills), "%d", kills);
+		snprintf(bufKDScore, sizeof(bufKDScore), "%d-%d", kills, deaths);
+		snprintf(bufKDRatio, sizeof(bufKDRatio), "%.2f", kdRatio);
+		snprintf(bufHS, sizeof(bufHS), "%d%%", hsPct);
+		snprintf(bufKnife, sizeof(bufKnife), "%d%%", knifePct);
+
+		float ry = ribTopY + 6.0f * s;
+		DrawShadowTextCentered(drawList, fBigNum, fBigNum->FontSize * fit, ribCX, ry, txtMain, txtShadow, 1.3f * s, bufKills);
+		ry += fBigNum->FontSize * fit - 2.0f * s;
+		DrawShadowTextCentered(drawList, fStatLbl, fStatLbl->FontSize * fit * 0.92f, ribCX, ry, txtLbl, txtShadow, 1.0f * s, "KILLS");
+		ry += fStatLbl->FontSize * fit + 4.0f * s;
+
+		drawList->AddLine(ImVec2(ribX + 10.0f * s, ry), ImVec2(ribX + ribW - 10.0f * s, ry), colA(255, 255, 255, 65), 1.0f * s);
+		ry += 4.5f * s;
+
+		auto drawRibbonStat = [&](const char* val, const char* lbl)
+		{
+			DrawShadowTextCentered(drawList, fStatNum, fStatNum->FontSize * fit, ribCX, ry, txtMain, txtShadow, 1.1f * s, val);
+			ry += fStatNum->FontSize * fit - 1.5f * s;
+			DrawShadowTextCentered(drawList, fStatLbl, fStatLbl->FontSize * fit * 0.88f, ribCX, ry, txtLbl, txtShadow, 0.9f * s, lbl);
+			ry += fStatLbl->FontSize * fit + 4.0f * s;
+		};
+
+		drawRibbonStat(bufKDScore, "K-D");
+		drawRibbonStat(bufKDRatio, "K/D");
+		drawRibbonStat(bufHS,      "HS%");
+		drawRibbonStat(bufKnife,   "KNIFE%");
+
+		// =========================================================================
+		// Large circular Steam Avatar on the right side (exact CS2 layout!)
+		// =========================================================================
+		float avAreaL = ribX + ribW + 6.0f * s;
+		float avAreaR = cx + cardW - 8.0f * s;
+		float avSize = avAreaR - avAreaL;
+		if (avSize > 106.0f * s) avSize = 106.0f * s;
+		float avCX = (avAreaL + avAreaR) * 0.5f;
+		float avCY = cy + (ribBotY - cy) * 0.50f + 2.0f * s;
+		float avR  = avSize * 0.5f;
+		ImVec2 avMin(avCX - avR, avCY - avR);
+		ImVec2 avMax(avCX + avR, avCY + avR);
+
+		// Soft shadow & dark base ring behind circle avatar
+		drawList->AddCircleFilled(ImVec2(avCX, avCY + 3.0f * s), avR + 2.0f * s, colA(0, 0, 0, 125), 48);
+
 		bool isBotDetected = false;
-		GLuint avTex = ValorantHUD_GetPlayerAvatar(c.playerId, &isBotDetected);
+		GLuint avTex = ValorantHUD_GetPlayerAvatar(slot.playerId, &isBotDetected);
 
-		if (isBotDetected)
+		if (avTex != 0 && !isBotDetected)
 		{
-			drawList->AddRectFilled(ImVec2(avX, avY), ImVec2(avX + avSize, avY + avSize),
-				IM_COL32(70, 78, 92, 255), 4.0f * scale);
-			if (fHead)
-			{
-				ImVec2 qSz = fHead->CalcTextSizeA(fHead->FontSize * 1.15f, FLT_MAX, 0.0f, "?");
-				drawList->AddText(fHead, fHead->FontSize * 1.15f,
-					ImVec2(avX + (avSize - qSz.x) * 0.5f, avY + 2.0f * scale),
-					IM_COL32(230, 236, 245, 255), "?");
-			}
-			if (fTiny)
-			{
-				ImVec2 bSz = fTiny->CalcTextSizeA(fTiny->FontSize * 0.85f, FLT_MAX, 0.0f, "BOT");
-				drawList->AddText(fTiny, fTiny->FontSize * 0.85f,
-					ImVec2(avX + (avSize - bSz.x) * 0.5f, avY + avSize - bSz.y - 2.0f * scale),
-					IM_COL32(205, 214, 228, 255), "BOT");
-			}
-		}
-		else if (avTex != 0)
-		{
-			drawList->AddImageRounded((ImTextureID)(intptr_t)avTex,
-				ImVec2(avX, avY), ImVec2(avX + avSize, avY + avSize),
-				ImVec2(0, 0), ImVec2(1, 1), IM_COL32(255, 255, 255, 255), 4.0f * scale);
+			drawList->AddImageRounded((ImTextureID)(intptr_t)avTex, avMin, avMax,
+				ImVec2(0, 0), ImVec2(1, 1), colA(255, 255, 255, 255), avR);
 		}
 		else
 		{
-			drawList->AddRectFilled(ImVec2(avX, avY), ImVec2(avX + avSize, avY + avSize),
-				IM_COL32(60, 70, 86, 255), 4.0f * scale);
-			if (fHead)
-			{
-				ImVec2 qSz = fHead->CalcTextSizeA(fHead->FontSize * 1.1f, FLT_MAX, 0.0f, "?");
-				drawList->AddText(fHead, fHead->FontSize * 1.1f,
-					ImVec2(avX + (avSize - qSz.x) * 0.5f, avY + (avSize - qSz.y) * 0.5f),
-					IM_COL32(225, 232, 242, 255), "?");
-			}
+			// Clean CS2 dark circle with large '?' (no boxy BOT tag!)
+			drawList->AddCircleFilled(ImVec2(avCX, avCY), avR, colA(44, 48, 56, 255), 48);
+			float qSz = avSize * 0.54f;
+			DrawShadowTextCentered(drawList, fBigNum, qSz, avCX, avCY - qSz * 0.52f,
+				colA(235, 240, 248, 240), colA(0, 0, 0, 110), 1.5f * s, "?");
 		}
 
-		// Avatar frame
-		drawList->AddRect(ImVec2(avX, avY), ImVec2(avX + avSize, avY + avSize),
-			isMvp ? IM_COL32(245, 197, 24, 220) : IM_COL32(255, 255, 255, 70), 4.0f * scale, 0, 1.2f * scale);
+		// Thin crisp avatar ring border
+		drawList->AddCircle(ImVec2(avCX, avCY), avR + 0.8f * s, colA(cr, cg, cb, isMvp ? 250 : 175), 48, (isMvp ? 2.2f : 1.5f) * s);
 
-		// Right-side info column
-		float textX = avX + avSize + 8.0f * scale;
-		float maxTextW = (cx + cardW - pad) - textX;
-
-		// Rank badge in top-right corner
-		char rankStr[8];
-		snprintf(rankStr, sizeof(rankStr), "#%d", c.rank + 1);
-		float rankW = 0.0f;
-		if (fTiny)
+		// Golden MVP star emblem pinned at top-right of #1 avatar (pure vector geometry, zero missing glyphs!)
+		if (isMvp)
 		{
-			ImVec2 rSz = fTiny->CalcTextSizeA(fTiny->FontSize, FLT_MAX, 0.0f, rankStr);
-			rankW = rSz.x + 6.0f * scale;
-			drawList->AddText(fTiny, fTiny->FontSize,
-				ImVec2(cx + cardW - pad - rSz.x, avY + 1.0f * scale),
-				isMvp ? IM_COL32(245, 197, 24, 255) : IM_COL32(165, 178, 198, 220),
-				rankStr);
+			ImVec2 badgeC(avCX + avR * 0.72f, avCY - avR * 0.70f);
+			drawList->AddCircleFilled(badgeC, 12.5f * s, colA(22, 20, 16, 245), 24);
+			drawList->AddCircle(badgeC, 12.5f * s, colA(245, 200, 66, 255), 24, 1.8f * s);
+			DrawStarFilled(drawList, badgeC, 7.6f * s, 3.2f * s, colA(250, 210, 72, 255));
 		}
 
-		// Truncate nickname cleanly if needed
-		float nameMaxW = maxTextW - rankW;
+		// =========================================================================
+		// Bottom text block: Nickname -> Divider -> Italic Award -> Stat Subtitle
+		// =========================================================================
+		float cardCX = cx + cardW * 0.5f;
+		float textMaxW = cardW - 16.0f * s;
+
+		// Nickname
 		char dispName[64];
 		strncpy(dispName, playerName, sizeof(dispName) - 1);
 		dispName[sizeof(dispName) - 1] = '\0';
-		if (fRow && nameMaxW > 12.0f)
-		{
-			float fSz = fRow->FontSize;
-			ImVec2 nSz = fRow->CalcTextSizeA(fSz, FLT_MAX, 0.0f, dispName);
-			if (nSz.x > nameMaxW)
-			{
-				size_t len = strlen(dispName);
-				while (len > 2)
-				{
-					// Step back UTF-8 continuation bytes
-					len--;
-					while (len > 0 && ((unsigned char)dispName[len] & 0xC0) == 0x80)
-						len--;
-					dispName[len] = '\0';
-					char tmp[68];
-					snprintf(tmp, sizeof(tmp), "%s...", dispName);
-					if (fRow->CalcTextSizeA(fSz, FLT_MAX, 0.0f, tmp).x <= nameMaxW)
-					{
-						strncpy(dispName, tmp, sizeof(dispName) - 1);
-						dispName[sizeof(dispName) - 1] = '\0';
-						break;
-					}
-				}
-			}
-			drawList->AddText(fRow, fSz, ImVec2(textX, avY + 0.5f * scale),
-				isMvp ? IM_COL32(255, 248, 220, 255) : IM_COL32(242, 246, 252, 255), dispName);
-		}
+		float nameFontSz = fName->FontSize * fit;
+		TruncateTextUTF8(fName, nameFontSz, dispName, sizeof(dispName), textMaxW);
+		float nameY = ribBotY + 6.5f * s;
+		DrawShadowTextCentered(drawList, fName, nameFontSz, cardCX, nameY,
+			colA(250, 252, 255, 255), colA(0, 0, 0, 160), 1.2f * s, dispName);
 
-		// Kills / Deaths row
-		float kdY = avY + avSize - (fDig ? fDig->FontSize : 14.0f * scale) + 1.0f * scale;
-		char killsBuf[16], deathsBuf[16];
-		snprintf(killsBuf, sizeof(killsBuf), "%d", c.frags);
-		snprintf(deathsBuf, sizeof(deathsBuf), "%d", c.deaths);
-		if (fDig)
-		{
-			float dSz = fDig->FontSize * 0.92f;
-			ImVec2 kSz = fDig->CalcTextSizeA(dSz, FLT_MAX, 0.0f, killsBuf);
-			ImVec2 sepSz = fDig->CalcTextSizeA(dSz, FLT_MAX, 0.0f, " / ");
-			drawList->AddText(fDig, dSz, ImVec2(textX, kdY), IM_COL32(255, 255, 255, 255), killsBuf);
-			drawList->AddText(fDig, dSz, ImVec2(textX + kSz.x, kdY), IM_COL32(130, 145, 168, 220), " / ");
-			drawList->AddText(fDig, dSz, ImVec2(textX + kSz.x + sepSz.x, kdY), IM_COL32(190, 200, 214, 235), deathsBuf);
+		// Thin centered accent divider
+		float divY = nameY + nameFontSz + 4.5f * s;
+		float divW = 54.0f * s;
+		drawList->AddRectFilled(
+			ImVec2(cardCX - divW * 0.5f, divY),
+			ImVec2(cardCX + divW * 0.5f, divY + 1.5f * s),
+			colA(cr, cg, cb, 185), 1.0f * s);
 
-			if (fTiny)
-			{
-				ImVec2 lblSz = fTiny->CalcTextSizeA(fTiny->FontSize * 0.82f, FLT_MAX, 0.0f, "K / D");
-				drawList->AddText(fTiny, fTiny->FontSize * 0.82f,
-					ImVec2(cx + cardW - pad - lblSz.x, kdY + (dSz - lblSz.y) * 0.55f),
-					IM_COL32(145, 158, 178, 210), "K / D");
-			}
-		}
+		// Italic bold award title
+		char dispTitle[64];
+		strncpy(dispTitle, awards[slotIdx].title, sizeof(dispTitle) - 1);
+		dispTitle[sizeof(dispTitle) - 1] = '\0';
+		float awardFontSz = fAward->FontSize * fit;
+		TruncateTextUTF8(fAward, awardFontSz, dispTitle, sizeof(dispTitle), textMaxW);
+		float awardY = divY + 5.0f * s;
+		DrawShadowTextCentered(drawList, fAward, awardFontSz, cardCX, awardY,
+			isMvp ? colA(255, 238, 175, 255) : colA(240, 245, 252, 250),
+			colA(0, 0, 0, 155), 1.0f * s, dispTitle);
+
+		// Crisp subtitle with exact stat value
+		char dispSub[96];
+		strncpy(dispSub, awards[slotIdx].subtitle, sizeof(dispSub) - 1);
+		dispSub[sizeof(dispSub) - 1] = '\0';
+		float subFontSz = fSub->FontSize * fit;
+		TruncateTextUTF8(fSub, subFontSz, dispSub, sizeof(dispSub), textMaxW);
+		float subY = awardY + awardFontSz + 2.5f * s;
+		DrawShadowTextCentered(drawList, fSub, subFontSz, cardCX, subY,
+			colA(185, 196, 214, 240), colA(0, 0, 0, 130), 0.9f * s, dispSub);
 	}
 }
 
@@ -2992,9 +3367,12 @@ void ValorantRender_Draw(float time)
 
 	float scale = (vh_scale && vh_scale->value > 0.1f) ? vh_scale->value : ((float)scrinfo.iHeight / 1080.0f);
 	if (scale < 0.5f) scale = 0.5f;
+	float endScale = (float)scrinfo.iHeight / 1080.0f;
+	if (endScale < 0.65f) endScale = 0.65f;
+	if (endScale > 2.6f) endScale = 2.6f;
 
 	LoadHUDTextures();
-	LoadHUDHighResFonts(scale);
+	LoadHUDHighResFonts(scale, endScale);
 
 	ImGui_ImplOpenGL2_NewFrame();
 	ImGui_ImplWin32_NewFrame();

@@ -24,6 +24,7 @@ new Float:g_fLastWallTime[33]
 new g_iSavedFlags[33]
 new Float:g_vSavedVelocity[33][3]
 new g_iBeamSprite
+new g_pCvarAbilitiesEnable
 
 new const WEAPONS[][] = {
     "weapon_p228", "weapon_scout", "weapon_hegrenade", "weapon_xm1014", "weapon_c4", 
@@ -44,8 +45,14 @@ public plugin_init()
 {
     register_plugin(PLUGIN, VERSION, AUTHOR)
     
+    if (cvar_exists("amx_abilities_enable"))
+        g_pCvarAbilitiesEnable = get_cvar_pointer("amx_abilities_enable")
+    else
+        g_pCvarAbilitiesEnable = register_cvar("amx_abilities_enable", "1")
+    
     register_clcmd("ability_push", "cmd_Push")
     register_clcmd("ability_wall", "cmd_Wall")
+    register_srvcmd("amx_reset_abilities_cd", "srvcmd_ResetCooldowns")
     register_think("ability_wall_ent", "fw_WallThink")
     
     register_event("DeathMsg", "Event_DeathMsg", "a")
@@ -66,6 +73,13 @@ public plugin_init()
 
 public cmd_Push(id)
 {
+    if (get_pcvar_num(g_pCvarAbilitiesEnable) <= 0)
+    {
+        g_bIsUsingAbility[id] = false
+        g_bNoFallDamage[id] = false
+        return PLUGIN_HANDLED
+    }
+
     if (!is_user_alive(id))
         return PLUGIN_HANDLED
         
@@ -110,6 +124,9 @@ public cmd_Push(id)
 
 public cmd_Wall(id)
 {
+    if (get_pcvar_num(g_pCvarAbilitiesEnable) <= 0)
+        return PLUGIN_HANDLED
+
     if (!is_user_alive(id))
         return PLUGIN_HANDLED
         
@@ -235,6 +252,13 @@ public fw_PlayerPreThink(id)
     if (!is_user_alive(id))
         return FMRES_IGNORED
         
+    if (get_pcvar_num(g_pCvarAbilitiesEnable) <= 0)
+    {
+        g_bIsUsingAbility[id] = false
+        g_bNoFallDamage[id] = false
+        return FMRES_IGNORED
+    }
+        
     new flags = pev(id, pev_flags)
     
     // Если коснулся земли или воды - способность завершается и сбрасываем защиту
@@ -356,4 +380,46 @@ public Event_DeathMsg()
         g_fLastPushTime[attacker] = 0.0
         g_fLastWallTime[attacker] = 0.0
     }
+}
+
+public srvcmd_ResetCooldowns()
+{
+    new target = 0
+    if (read_argc() >= 2)
+    {
+        new arg[8]
+        read_argv(1, arg, charsmax(arg))
+        target = str_to_num(arg)
+    }
+    new bool:bDisabled = (get_pcvar_num(g_pCvarAbilitiesEnable) <= 0)
+    if (1 <= target <= 32)
+    {
+        g_fLastPushTime[target] = 0.0
+        g_fLastWallTime[target] = 0.0
+        if (bDisabled)
+        {
+            g_bIsUsingAbility[target] = false
+            g_bNoFallDamage[target] = false
+        }
+    }
+    else
+    {
+        // target == 0: full round / mode reset -> clear cooldowns AND active hover state
+        for (new i = 1; i <= 32; i++)
+        {
+            g_fLastPushTime[i] = 0.0
+            g_fLastWallTime[i] = 0.0
+            g_bIsUsingAbility[i] = false
+            g_bNoFallDamage[i] = false
+        }
+    }
+    return PLUGIN_CONTINUE
+}
+
+public client_disconnected(id)
+{
+    g_bIsUsingAbility[id] = false
+    g_bNoFallDamage[id] = false
+    g_fLastPushTime[id] = 0.0
+    g_fLastWallTime[id] = 0.0
 }

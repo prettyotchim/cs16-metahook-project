@@ -26,8 +26,12 @@ struct MasterMenuSettings g_MasterSettings = {
     0,                       // language = 0 (RU default, 1 = EN)
     false,                   // auto_deploy_skins
     false,                   // auto_kill_skins
+    7,                       // skin_rot_deploy_slots (Rifles|Pistols|Knives)
+    7,                       // skin_rot_kill_slots (Rifles|Pistols|Knives)
+    0,                       // skin_rot_order (0 = Sequential, 1 = Random)
     0,                       // selected_skin_cat
     0,                       // selected_skin_idx
+    0,                       // selected_skin_collection (0 = Valorant, 1 = CS:GO)
     "f",                     // inspect_key (default "f")
     true,                    // block_vac (true by default)
     true,                    // vac_block_sound (true by default)
@@ -85,14 +89,17 @@ struct ServerAbility g_ServerAbilities[NUM_SERVER_ABILITIES] = {
         "3-е лицо",
         "3rd Person",
         "spec_tp_toggle",
-        "f3",
-        "f3",
+        "e",
+        "e",
         "", "", "", "", "", "", "👁"
     }
 };
 
 static bool s_bMenuOpen = false;
 static DWORD s_dwLastToggleTime = 0;
+static DWORD s_dwLastClickSfxTime = 0;
+static bool s_bPostConfigSynced = false;
+static bool s_bTpBindMigratedDirty = false;
 
 // Auto-save debounce state
 static bool s_bConfigDirty = false;
@@ -106,6 +113,16 @@ struct EquippedSkinEntry {
 };
 static EquippedSkinEntry s_EquippedSkins[16];
 static int s_NumEquippedSkins = 0;
+
+// Dynamic rotation skin pools per weapon
+struct SkinPoolEntry {
+    char weaponId[32];
+    bool configured;
+    int  count;
+    char skinIds[32][64];
+};
+static SkinPoolEntry s_SkinPools[16];
+static int s_NumSkinPools = 0;
 
 // CVar configuration definition table
 struct CVarConfigDef {
@@ -180,8 +197,10 @@ static const CVarConfigDef s_CVarConfigTable[] = {
     // [Visuals]
     { "Visuals", "xray", "spec_xray", "1" },
     { "Visuals", "unblock_pvs", "spec_xray_unblock_pvs", "1" },
+    { "Visuals", "humans_only", "spec_xray_humans_only", "0" },
     { "Visuals", "custom_fov", "spec_custom_fov", "0" },
     { "Visuals", "fov_value", "spec_custom_fov_value", "90" },
+    { "Visuals", "fov_lock_vm", "spec_custom_fov_lock_vm", "0" },
     { "Visuals", "bhop", "spec_bhop", "0" },
     { "Visuals", "box", "spec_xray_box", "1" },
     { "Visuals", "box_style", "spec_xray_box_style", "1" },
@@ -238,7 +257,7 @@ static const CVarConfigDef s_CVarConfigTable[] = {
     { "ThirdPerson", "laser_color", "spec_tp_laser_color", "0 255 128" },
     { "ThirdPerson", "pitch_anim", "spec_tp_pitch_anim", "1" },
     { "ThirdPerson", "model_alpha", "spec_tp_model_alpha", "255" },
-    { "ThirdPerson", "key", "spec_tp_key", "86" },
+    { "ThirdPerson", "key", "spec_tp_key", "69" },
     { "ThirdPerson", "key_mods", "spec_tp_key_mods", "0" },
     { "ThirdPerson", "swap_key", "spec_tp_swap_key", "72" },
     { "ThirdPerson", "swap_key_mods", "spec_tp_swap_key_mods", "0" },
@@ -376,6 +395,13 @@ static const CVarConfigDef s_CVarConfigTable[] = {
     { "Weather", "weather_sound", "wm_weather_sound", "1" },
     { "Weather", "weather_sound_vol", "wm_weather_sound_vol", "0.35" },
     { "Weather", "weather_sound_muffle", "wm_weather_sound_muffle", "1" },
+    { "Weather", "weather_dynamic", "wm_weather_dynamic", "0" },
+    { "Weather", "weather_dyn_speed", "wm_weather_dyn_speed", "1.0" },
+    { "Weather", "weather_dyn_b0", "wm_weather_dyn_b0", "0.28" },
+    { "Weather", "weather_dyn_b1", "wm_weather_dyn_b1", "0.41" },
+    { "Weather", "weather_dyn_b2", "wm_weather_dyn_b2", "0.51" },
+    { "Weather", "weather_dyn_b3", "wm_weather_dyn_b3", "0.63" },
+    { "Weather", "weather_dyn_b4", "wm_weather_dyn_b4", "0.85" },
 
     // [MotionBlur]
     { "MotionBlur", "enable", "ch_mb_enable", "1" },
@@ -436,7 +462,11 @@ static const CVarConfigDef s_CVarConfigTable[] = {
     // [CSDM]
     { "CSDM", "primary_idx", "csdm_primary_idx", "0" },
     { "CSDM", "secondary_idx", "csdm_secondary_idx", "0" },
+    { "CSDM", "m4a1_silencer", "csdm_m4a1_silencer", "0" },
     { "CSDM", "gungame", "csdm_gungame", "0" },
+    { "CSDM", "gg_mask", "csdm_gg_mask", "2047" },
+    { "CSDM", "gg_rifle_kills", "csdm_gg_rifle_kills", "2" },
+    { "CSDM", "gg_sniper_kills", "csdm_gg_sniper_kills", "2" },
     { "CSDM", "visual_spawns", "csdm_visual_spawns", "1" },
     { "CSDM", "smart_spawn", "csdm_smart_spawn", "1" },
     { "CSDM", "dm_killpulse", "dm_killpulse", "0" },
@@ -447,6 +477,8 @@ static const CVarConfigDef s_CVarConfigTable[] = {
     { "CSDM", "retake_abilities", "retake_abilities", "0" },
     { "CSDM", "retake_bots", "retake_bots", "4" },
     { "CSDM", "retake_c4_time", "retake_c4_time", "25" },
+    { "CSDM", "esca_spawn_box", "esca_spawn_box", "0" },
+    { "CSDM", "esca_spawn_box_dur", "esca_spawn_box_dur", "1.2" },
     { "CSDM", "abilities_round_reset", "amx_abilities_round_reset", "1" },
 
     // [Security]
@@ -494,7 +526,7 @@ void MasterMenu_SetEquippedSkin(const char* weaponId, const char* skinId)
 
 void MasterMenu_ApplyEquippedSkins(void)
 {
-    if (!g_MasterSettings.auto_deploy_skins || !gEngfuncs.pfnClientCmd)
+    if (!gEngfuncs.pfnClientCmd)
         return;
 
     for (int i = 0; i < s_NumEquippedSkins; i++)
@@ -505,6 +537,226 @@ void MasterMenu_ApplyEquippedSkins(void)
             snprintf(cmd, sizeof(cmd), "amx_set_skin %s \"%s\"\n", s_EquippedSkins[i].weaponId, s_EquippedSkins[i].skinId);
             gEngfuncs.pfnClientCmd(cmd);
         }
+    }
+}
+
+static SkinPoolEntry* FindOrCreateSkinPool(const char* weaponId, bool create)
+{
+    if (!weaponId || !weaponId[0]) return NULL;
+    for (int i = 0; i < s_NumSkinPools; i++)
+    {
+        if (!strcmp(s_SkinPools[i].weaponId, weaponId))
+            return &s_SkinPools[i];
+    }
+    if (!create || s_NumSkinPools >= 16)
+        return NULL;
+    SkinPoolEntry* entry = &s_SkinPools[s_NumSkinPools++];
+    memset(entry, 0, sizeof(*entry));
+    strncpy(entry->weaponId, weaponId, sizeof(entry->weaponId) - 1);
+    entry->weaponId[sizeof(entry->weaponId) - 1] = '\0';
+    return entry;
+}
+
+bool MasterMenu_IsSkinPoolConfigured(const char* weaponId)
+{
+    SkinPoolEntry* entry = FindOrCreateSkinPool(weaponId, false);
+    return (entry && entry->configured);
+}
+
+static void AddSkinToEntryUnique(SkinPoolEntry* entry, const char* skinId)
+{
+    if (!entry || !skinId || !skinId[0]) return;
+    for (int i = 0; i < entry->count; i++)
+    {
+        if (!strcmp(entry->skinIds[i], skinId))
+            return;
+    }
+    if (entry->count < 32)
+    {
+        strncpy(entry->skinIds[entry->count], skinId, sizeof(entry->skinIds[0]) - 1);
+        entry->skinIds[entry->count][sizeof(entry->skinIds[0]) - 1] = '\0';
+        entry->count++;
+    }
+}
+
+static void RemoveSkinFromEntry(SkinPoolEntry* entry, const char* skinId)
+{
+    if (!entry || !skinId || !skinId[0]) return;
+    for (int i = 0; i < entry->count; i++)
+    {
+        if (!strcmp(entry->skinIds[i], skinId))
+        {
+            for (int j = i; j < entry->count - 1; j++)
+            {
+                strncpy(entry->skinIds[j], entry->skinIds[j + 1], sizeof(entry->skinIds[0]));
+            }
+            entry->count--;
+            entry->skinIds[entry->count][0] = '\0';
+            return;
+        }
+    }
+}
+
+void MasterMenu_InitSkinPool(const char* weaponId, const char* const* skinIds, int count)
+{
+    SkinPoolEntry* entry = FindOrCreateSkinPool(weaponId, true);
+    if (!entry || entry->configured)
+        return;
+    entry->configured = true;
+    entry->count = 0;
+    for (int i = 0; i < count; i++)
+    {
+        if (skinIds[i] && skinIds[i][0])
+            AddSkinToEntryUnique(entry, skinIds[i]);
+    }
+}
+
+bool MasterMenu_IsSkinInPool(const char* weaponId, const char* skinId)
+{
+    if (!skinId || !skinId[0]) return false;
+    SkinPoolEntry* entry = FindOrCreateSkinPool(weaponId, false);
+    if (!entry || !entry->configured)
+        return (strcmp(skinId, "default") != 0);
+    for (int i = 0; i < entry->count; i++)
+    {
+        if (!strcmp(entry->skinIds[i], skinId))
+            return true;
+    }
+    return false;
+}
+
+void MasterMenu_SetSkinInPool(const char* weaponId, const char* skinId, bool inPool)
+{
+    SkinPoolEntry* entry = FindOrCreateSkinPool(weaponId, true);
+    if (!entry || !skinId || !skinId[0]) return;
+    entry->configured = true;
+    if (inPool)
+        AddSkinToEntryUnique(entry, skinId);
+    else
+        RemoveSkinFromEntry(entry, skinId);
+}
+
+void MasterMenu_SetSkinPoolBulk(const char* weaponId, const char* const* skinIds, int count, bool inPool)
+{
+    SkinPoolEntry* entry = FindOrCreateSkinPool(weaponId, true);
+    if (!entry) return;
+    entry->configured = true;
+    for (int i = 0; i < count; i++)
+    {
+        if (!skinIds[i] || !skinIds[i][0]) continue;
+        if (inPool)
+            AddSkinToEntryUnique(entry, skinIds[i]);
+        else
+            RemoveSkinFromEntry(entry, skinIds[i]);
+    }
+}
+
+int MasterMenu_GetSkinPoolCount(const char* weaponId)
+{
+    SkinPoolEntry* entry = FindOrCreateSkinPool(weaponId, false);
+    if (!entry || !entry->configured) return 0;
+    return entry->count;
+}
+
+static void MasterMenu_SetSkinPoolFromCSV(const char* weaponId, const char* csv)
+{
+    SkinPoolEntry* entry = FindOrCreateSkinPool(weaponId, true);
+    if (!entry) return;
+    entry->configured = true;
+    entry->count = 0;
+    if (!csv || !csv[0])
+        return;
+
+    const char* p = csv;
+    while (*p)
+    {
+        while (*p == ' ' || *p == '\t' || *p == ',') p++;
+        if (!*p) break;
+        const char* start = p;
+        while (*p && *p != ',') p++;
+        const char* end = p;
+        while (end > start && (end[-1] == ' ' || end[-1] == '\t')) end--;
+        size_t len = (size_t)(end - start);
+        if (len > 0)
+        {
+            char token[64];
+            if (len >= sizeof(token)) len = sizeof(token) - 1;
+            memcpy(token, start, len);
+            token[len] = '\0';
+            AddSkinToEntryUnique(entry, token);
+        }
+    }
+}
+
+void MasterMenu_SendSkinRotationConfig(void)
+{
+    if (!gEngfuncs.pfnClientCmd)
+        return;
+    char cmd[128];
+    snprintf(cmd, sizeof(cmd), "amx_skin_autodeploy %d\n", g_MasterSettings.auto_deploy_skins ? 1 : 0);
+    gEngfuncs.pfnClientCmd(cmd);
+    snprintf(cmd, sizeof(cmd), "amx_skin_autokill %d\n", g_MasterSettings.auto_kill_skins ? 1 : 0);
+    gEngfuncs.pfnClientCmd(cmd);
+    snprintf(cmd, sizeof(cmd), "amx_skin_rot_config %d %d %d\n",
+             g_MasterSettings.skin_rot_deploy_slots & 7,
+             g_MasterSettings.skin_rot_kill_slots & 7,
+             g_MasterSettings.skin_rot_order ? 1 : 0);
+    gEngfuncs.pfnClientCmd(cmd);
+}
+
+void MasterMenu_SendSkinPool(const char* weaponId)
+{
+    if (!gEngfuncs.pfnClientCmd || !weaponId || !weaponId[0])
+        return;
+    SkinPoolEntry* entry = FindOrCreateSkinPool(weaponId, false);
+    if (!entry || !entry->configured)
+        return;
+
+    char cmd[240];
+    snprintf(cmd, sizeof(cmd), "amx_skin_pool_clear %s\n", weaponId);
+    gEngfuncs.pfnClientCmd(cmd);
+
+    char chunk[160];
+    chunk[0] = '\0';
+    size_t chunkLen = 0;
+
+    for (int i = 0; i < entry->count; i++)
+    {
+        const char* sid = entry->skinIds[i];
+        size_t sLen = strlen(sid);
+        if (sLen == 0) continue;
+
+        size_t needed = (chunkLen > 0 ? 1 : 0) + sLen;
+        if (chunkLen > 0 && chunkLen + needed > 120)
+        {
+            snprintf(cmd, sizeof(cmd), "amx_skin_pool_add %s \"%s\"\n", weaponId, chunk);
+            gEngfuncs.pfnClientCmd(cmd);
+            chunk[0] = '\0';
+            chunkLen = 0;
+        }
+        if (chunkLen + sLen + 2 < sizeof(chunk))
+        {
+            if (chunkLen > 0)
+                chunk[chunkLen++] = ',';
+            memcpy(chunk + chunkLen, sid, sLen);
+            chunkLen += sLen;
+            chunk[chunkLen] = '\0';
+        }
+    }
+
+    if (chunkLen > 0)
+    {
+        snprintf(cmd, sizeof(cmd), "amx_skin_pool_add %s \"%s\"\n", weaponId, chunk);
+        gEngfuncs.pfnClientCmd(cmd);
+    }
+}
+
+void MasterMenu_SendAllSkinPools(void)
+{
+    for (int i = 0; i < s_NumSkinPools; i++)
+    {
+        if (s_SkinPools[i].configured)
+            MasterMenu_SendSkinPool(s_SkinPools[i].weaponId);
     }
 }
 
@@ -875,6 +1127,86 @@ void MasterMenu_InspectThink(void)
     }
 }
 
+void MasterMenu_PlayClickSFX(void)
+{
+    if (!gEngfuncs.pfnPlaySoundByName)
+        return;
+
+    DWORD dwNow = GetTickCount();
+    if (dwNow - s_dwLastClickSfxTime < 40)
+        return;
+    s_dwLastClickSfxTime = dwNow;
+
+    gEngfuncs.pfnPlaySoundByName("buttons/blip1.wav", 0.22f);
+}
+
+void MasterMenu_SendWeaponsSync(void)
+{
+    if (!gEngfuncs.pfnClientCmd)
+        return;
+
+    int prim = 0;
+    int sec = 0;
+    if (gEngfuncs.pfnGetCvarPointer)
+    {
+        cvar_t* cvP = gEngfuncs.pfnGetCvarPointer("csdm_primary_idx");
+        cvar_t* cvS = gEngfuncs.pfnGetCvarPointer("csdm_secondary_idx");
+        if (cvP) prim = (int)(cvP->value + 0.5f);
+        if (cvS) sec = (int)(cvS->value + 0.5f);
+    }
+    if (prim < 0) prim = 0;
+    if (prim > 6) prim = 6;
+    if (sec < 0) sec = 0;
+    if (sec > 2) sec = 2;
+
+    char cmd[64];
+    snprintf(cmd, sizeof(cmd), "csdm_set_weapons %d %d\n", prim, sec);
+    gEngfuncs.pfnClientCmd(cmd);
+
+    int m4Silen = 0;
+    if (gEngfuncs.pfnGetCvarPointer)
+    {
+        cvar_t* cvSil = gEngfuncs.pfnGetCvarPointer("csdm_m4a1_silencer");
+        if (cvSil && cvSil->value != 0.0f) m4Silen = 1;
+    }
+    snprintf(cmd, sizeof(cmd), "csdm_set_m4a1_silencer %d\n", m4Silen);
+    gEngfuncs.pfnClientCmd(cmd);
+}
+
+void MasterMenu_PostInitSync(void)
+{
+    if (!s_bPostConfigSynced)
+    {
+        s_bPostConfigSynced = true;
+        MasterMenu_LoadConfig();
+        if (s_bTpBindMigratedDirty)
+        {
+            s_bTpBindMigratedDirty = false;
+            MasterMenu_MarkDirty(false);
+        }
+    }
+}
+
+void MasterMenu_UpdateMenuOpenCVar(bool waitingForBind)
+{
+    static int s_iLastMenuOpenState = -1;
+    int nextState = (s_bMenuOpen || waitingForBind) ? 1 : 0;
+    if (nextState == s_iLastMenuOpenState)
+        return;
+    s_iLastMenuOpenState = nextState;
+
+    const char* valStr = nextState ? "1" : "0";
+    if (gEngfuncs.pfnGetCvarPointer)
+    {
+        cvar_t* cv = gEngfuncs.pfnGetCvarPointer("mm_menu_open");
+        if (cv) cv->value = (float)nextState;
+    }
+    if (gEngfuncs.Cvar_SetValue)
+        gEngfuncs.Cvar_SetValue("mm_menu_open", (float)nextState);
+    if (gEngfuncs.Cvar_Set)
+        gEngfuncs.Cvar_Set("mm_menu_open", (char*)valStr);
+}
+
 static bool s_bPendingServerSync = false;
 
 static void MasterMenu_SyncServerSettings(void)
@@ -922,7 +1254,37 @@ static void MasterMenu_SyncServerSettings(void)
     if (retakeC4 > 40) retakeC4 = 40;
     int roundResetAbil = (GetCVF("amx_abilities_round_reset", 1.0f) > 0.0f) ? 1 : 0;
 
+    int csdmPrim = (int)(GetCVF("csdm_primary_idx", 0.0f) + 0.5f);
+    if (csdmPrim < 0) csdmPrim = 0;
+    if (csdmPrim > 6) csdmPrim = 6;
+    int csdmSec = (int)(GetCVF("csdm_secondary_idx", 0.0f) + 0.5f);
+    if (csdmSec < 0) csdmSec = 0;
+    if (csdmSec > 2) csdmSec = 2;
+
+    int escaBox = (GetCVF("esca_spawn_box", 0.0f) > 0.0f) ? 1 : 0;
+    float escaBoxDur = GetCVF("esca_spawn_box_dur", 1.2f);
+    if (escaBoxDur < 0.5f) escaBoxDur = 0.5f;
+    if (escaBoxDur > 2.0f) escaBoxDur = 2.0f;
+
     char cmd[128];
+    snprintf(cmd, sizeof(cmd), "csdm_set_weapons %d %d\n", csdmPrim, csdmSec);
+    gEngfuncs.pfnClientCmd(cmd);
+    int m4Silen = (GetCVF("csdm_m4a1_silencer", 0.0f) > 0.0f) ? 1 : 0;
+    snprintf(cmd, sizeof(cmd), "csdm_set_m4a1_silencer %d\n", m4Silen);
+    gEngfuncs.pfnClientCmd(cmd);
+    int ggOn = (GetCVF("csdm_gungame", 0.0f) > 0.0f) ? 1 : 0;
+    int ggMask = (int)(GetCVF("csdm_gg_mask", 2047.0f) + 0.5f) & 0x7FF;
+    if (ggMask == 0) ggMask = 0x7FF;
+    int ggRifleKills = (int)(GetCVF("csdm_gg_rifle_kills", 2.0f) + 0.5f);
+    if (ggRifleKills < 1) ggRifleKills = 1;
+    if (ggRifleKills > 10) ggRifleKills = 10;
+    int ggSniperKills = (int)(GetCVF("csdm_gg_sniper_kills", 2.0f) + 0.5f);
+    if (ggSniperKills < 1) ggSniperKills = 1;
+    if (ggSniperKills > 10) ggSniperKills = 10;
+    snprintf(cmd, sizeof(cmd), "csdm_set_gungame_cfg %d %d %d %d 1\n", ggOn, ggMask, ggRifleKills, ggSniperKills);
+    gEngfuncs.pfnClientCmd(cmd);
+    snprintf(cmd, sizeof(cmd), "esca_set_spawn_box %d %.2f\n", escaBox, escaBoxDur);
+    gEngfuncs.pfnClientCmd(cmd);
     snprintf(cmd, sizeof(cmd), "dm_set_killpulse %d %.2f\n", kp, kpDur);
     gEngfuncs.pfnClientCmd(cmd);
     snprintf(cmd, sizeof(cmd), "dm_set_bounty %d %d\n", bounty, bountyWpn);
@@ -935,6 +1297,9 @@ static void MasterMenu_SyncServerSettings(void)
     gEngfuncs.pfnClientCmd(cmd);
     snprintf(cmd, sizeof(cmd), "amx_set_abilities_round_reset %d\n", roundResetAbil);
     gEngfuncs.pfnClientCmd(cmd);
+
+    MasterMenu_SendSkinRotationConfig();
+    MasterMenu_SendAllSkinPools();
 }
 
 void MasterMenu_ResetInspect(void)
@@ -1323,6 +1688,13 @@ static void Cmd_WMReset(void)
         gEngfuncs.Cvar_SetValue("wm_weather_sound", 1.0f);
         gEngfuncs.Cvar_SetValue("wm_weather_sound_vol", 0.35f);
         gEngfuncs.Cvar_SetValue("wm_weather_sound_muffle", 1.0f);
+        gEngfuncs.Cvar_SetValue("wm_weather_dynamic", 0.0f);
+        gEngfuncs.Cvar_SetValue("wm_weather_dyn_speed", 1.0f);
+        gEngfuncs.Cvar_SetValue("wm_weather_dyn_b0", 0.28f);
+        gEngfuncs.Cvar_SetValue("wm_weather_dyn_b1", 0.41f);
+        gEngfuncs.Cvar_SetValue("wm_weather_dyn_b2", 0.51f);
+        gEngfuncs.Cvar_SetValue("wm_weather_dyn_b3", 0.63f);
+        gEngfuncs.Cvar_SetValue("wm_weather_dyn_b4", 0.85f);
 
         gEngfuncs.Cvar_SetValue("wm_part_enable", 0.0f);
         gEngfuncs.Cvar_SetValue("wm_part_preset", 1.0f);
@@ -1774,6 +2146,7 @@ void MasterMenu_ShutdownVACShield(void)
 
 void MasterMenu_CheckInGameVAC(void)
 {
+    MasterMenu_PostInitSync();
     MasterMenu_SyncServerSettings();
 
     cvar_t *cvBlock = gEngfuncs.pfnGetCvarPointer ? gEngfuncs.pfnGetCvarPointer("mm_block_vac") : NULL;
@@ -1861,14 +2234,28 @@ static void MasterMenu_RegisterCVar(const char *name, const char *defaultValue, 
 
 static void MasterMenu_RegisterAllCVars(void)
 {
-    // Register all persisted CVars from all tabs with FCVAR_ARCHIVE
+    // Register all persisted CVars from all tabs (wm_winter_dust is INI-authoritative, non-archived)
     for (int i = 0; i < s_NumCVarConfigs; i++)
     {
-        MasterMenu_RegisterCVar(s_CVarConfigTable[i].cvarName, s_CVarConfigTable[i].defValue, FCVAR_ARCHIVE);
+        bool isWinterDust = (strcmp(s_CVarConfigTable[i].cvarName, "wm_winter_dust") == 0);
+        int flags = isWinterDust ? 0 : FCVAR_ARCHIVE;
+        MasterMenu_RegisterCVar(s_CVarConfigTable[i].cvarName, s_CVarConfigTable[i].defValue, flags);
+        if (isWinterDust && gEngfuncs.pfnGetCvarPointer)
+        {
+            cvar_t* cv = gEngfuncs.pfnGetCvarPointer("wm_winter_dust");
+            if (cv) cv->flags &= ~FCVAR_ARCHIVE;
+        }
     }
 
-    // Authoritative active game mode: cold start always defaults to 0 (DM), never persisted or auto-pushed
+    // Authoritative active game mode & runtime menu open flag (never archived)
     MasterMenu_RegisterCVar("amx_gamemode", "0", 0);
+    MasterMenu_RegisterCVar("mm_menu_open", "0", 0);
+
+    // Non-archived runtime telemetry CVars published by world_mod for the live dynamic weather bar
+    MasterMenu_RegisterCVar("wm_weather_dyn_phase", "0.0", 0);
+    MasterMenu_RegisterCVar("wm_weather_dyn_elev", "32.0", 0);
+    MasterMenu_RegisterCVar("wm_weather_dyn_rain", "0.0", 0);
+    MasterMenu_RegisterCVar("wm_weather_dyn_wet", "0.0", 0);
 }
 
 void MasterMenu_RegisterCommands(void)
@@ -2008,6 +2395,175 @@ static void GetCStrikeFilePath(char *outPath, size_t maxLen, const char *filenam
     snprintf(outPath, maxLen, "cstrike/%s", filename);
 }
 
+int GoldSrcKeyToVirtualKey(const char* keyName)
+{
+    if (!keyName || !keyName[0])
+        return 0;
+
+    if (keyName[1] == '\0')
+    {
+        unsigned char ch = (unsigned char)keyName[0];
+        if (ch >= 'a' && ch <= 'z') return (int)(ch - 32);
+        if (ch >= 'A' && ch <= 'Z') return (int)ch;
+        if (ch >= '0' && ch <= '9') return (int)ch;
+        switch (ch)
+        {
+        case '`': case '~': return VK_OEM_3;
+        case '-': case '_': return VK_OEM_MINUS;
+        case '=': case '+': return VK_OEM_PLUS;
+        case '[': case '{': return VK_OEM_4;
+        case ']': case '}': return VK_OEM_6;
+        case ';': case ':': return VK_OEM_1;
+        case '\'': case '\"': return VK_OEM_7;
+        case ',': case '<': return VK_OEM_COMMA;
+        case '.': case '>': return VK_OEM_PERIOD;
+        case '/': case '?': return VK_OEM_2;
+        case '\\': case '|': return VK_OEM_5;
+        default: break;
+        }
+    }
+
+    if ((keyName[0] == 'f' || keyName[0] == 'F') && keyName[1] >= '1' && keyName[1] <= '9')
+    {
+        int fn = atoi(keyName + 1);
+        if (fn >= 1 && fn <= 12)
+            return VK_F1 + fn - 1;
+    }
+
+    if (!strnicmp(keyName, "kp_", 3) && keyName[3] >= '0' && keyName[3] <= '9' && keyName[4] == '\0')
+        return VK_NUMPAD0 + (keyName[3] - '0');
+
+    if (!stricmp(keyName, "mouse3"))    return VK_MBUTTON;
+    if (!stricmp(keyName, "mouse4"))    return VK_XBUTTON1;
+    if (!stricmp(keyName, "mouse5"))    return VK_XBUTTON2;
+    if (!stricmp(keyName, "shift"))     return VK_SHIFT;
+    if (!stricmp(keyName, "ctrl"))      return VK_CONTROL;
+    if (!stricmp(keyName, "alt"))       return VK_MENU;
+    if (!stricmp(keyName, "space"))     return VK_SPACE;
+    if (!stricmp(keyName, "tab"))       return VK_TAB;
+    if (!stricmp(keyName, "capslock"))  return VK_CAPITAL;
+    if (!stricmp(keyName, "enter"))     return VK_RETURN;
+    if (!stricmp(keyName, "backspace")) return VK_BACK;
+    if (!stricmp(keyName, "escape"))    return VK_ESCAPE;
+    if (!stricmp(keyName, "uparrow"))   return VK_UP;
+    if (!stricmp(keyName, "downarrow")) return VK_DOWN;
+    if (!stricmp(keyName, "leftarrow")) return VK_LEFT;
+    if (!stricmp(keyName, "rightarrow"))return VK_RIGHT;
+    if (!stricmp(keyName, "ins"))       return VK_INSERT;
+    if (!stricmp(keyName, "del"))       return VK_DELETE;
+    if (!stricmp(keyName, "home"))      return VK_HOME;
+    if (!stricmp(keyName, "end"))       return VK_END;
+    if (!stricmp(keyName, "pgup"))      return VK_PRIOR;
+    if (!stricmp(keyName, "pgdn"))      return VK_NEXT;
+    if (!strnicmp(keyName, "key", 3))   return atoi(keyName + 3);
+
+    return 0;
+}
+
+static void UnbindIfCommand(const char* keyName, const char* expectedCmd)
+{
+    if (!keyName || !keyName[0] || !expectedCmd || !expectedCmd[0])
+        return;
+    if (!gEngfuncs.Key_LookupBinding || !gEngfuncs.pfnClientCmd)
+        return;
+
+    const char* boundKey = gEngfuncs.Key_LookupBinding(expectedCmd);
+    if (boundKey && boundKey[0] && stricmp(boundKey, keyName) == 0)
+    {
+        char cmd[128];
+        snprintf(cmd, sizeof(cmd), "unbind \"%s\"\n", keyName);
+        gEngfuncs.pfnClientCmd(cmd);
+    }
+}
+
+static void SetTPKeyCVarsSync(int vk)
+{
+    char vkBuf[32];
+    snprintf(vkBuf, sizeof(vkBuf), "%d", vk);
+
+    if (gEngfuncs.pfnGetCvarPointer)
+    {
+        cvar_t* cvKey = gEngfuncs.pfnGetCvarPointer("spec_tp_key");
+        if (cvKey) cvKey->value = (float)vk;
+        cvar_t* cvMods = gEngfuncs.pfnGetCvarPointer("spec_tp_key_mods");
+        if (cvMods) cvMods->value = 0.0f;
+    }
+    if (gEngfuncs.Cvar_SetValue)
+    {
+        gEngfuncs.Cvar_SetValue("spec_tp_key", (float)vk);
+        gEngfuncs.Cvar_SetValue("spec_tp_key_mods", 0.0f);
+    }
+    if (gEngfuncs.Cvar_Set)
+    {
+        gEngfuncs.Cvar_Set("spec_tp_key", vkBuf);
+        gEngfuncs.Cvar_Set("spec_tp_key_mods", "0");
+    }
+    if (gEngfuncs.pfnClientCmd)
+    {
+        char cmd[64];
+        snprintf(cmd, sizeof(cmd), "spec_tp_key %d\n", vk);
+        gEngfuncs.pfnClientCmd(cmd);
+    }
+}
+
+void MasterMenu_SyncThirdPersonFromAbility(const char* keyName)
+{
+    UnbindIfCommand(g_ServerAbilities[5].boundKey, "spec_tp_toggle");
+
+    if (keyName && keyName[0])
+    {
+        strncpy(g_ServerAbilities[5].boundKey, keyName, sizeof(g_ServerAbilities[5].boundKey) - 1);
+        g_ServerAbilities[5].boundKey[sizeof(g_ServerAbilities[5].boundKey) - 1] = '\0';
+
+        int vk = GoldSrcKeyToVirtualKey(keyName);
+        SetTPKeyCVarsSync(vk);
+
+        // Only bind via GoldSrc engine command if no Win32 VK handles it (e.g. mwheelup/mwheeldown),
+        // so +use on 'E' or other existing bindings are never overwritten.
+        if (vk == 0 && gEngfuncs.pfnClientCmd)
+        {
+            char cmd[128];
+            snprintf(cmd, sizeof(cmd), "bind \"%s\" \"spec_tp_toggle\"\n", keyName);
+            gEngfuncs.pfnClientCmd(cmd);
+        }
+    }
+    else
+    {
+        g_ServerAbilities[5].boundKey[0] = '\0';
+        SetTPKeyCVarsSync(0);
+    }
+
+    MasterMenu_MarkDirty(true);
+}
+
+void MasterMenu_SyncThirdPersonFromVK(int vk)
+{
+    UnbindIfCommand(g_ServerAbilities[5].boundKey, "spec_tp_toggle");
+
+    if (vk > 0)
+    {
+        SetTPKeyCVarsSync(vk);
+        char keyBuf[32] = { 0 };
+        const char* gsKey = VirtualKeyToGoldSrcKey(vk, keyBuf, sizeof(keyBuf));
+        if (gsKey && gsKey[0])
+        {
+            strncpy(g_ServerAbilities[5].boundKey, gsKey, sizeof(g_ServerAbilities[5].boundKey) - 1);
+            g_ServerAbilities[5].boundKey[sizeof(g_ServerAbilities[5].boundKey) - 1] = '\0';
+        }
+        else
+        {
+            g_ServerAbilities[5].boundKey[0] = '\0';
+        }
+    }
+    else
+    {
+        SetTPKeyCVarsSync(0);
+        g_ServerAbilities[5].boundKey[0] = '\0';
+    }
+
+    MasterMenu_MarkDirty(true);
+}
+
 void MasterMenu_ApplyAbilities(void)
 {
     if (!gEngfuncs.pfnClientCmd)
@@ -2017,6 +2573,11 @@ void MasterMenu_ApplyAbilities(void)
     {
         if (g_ServerAbilities[a].boundKey[0])
         {
+            if (a == 5 && GoldSrcKeyToVirtualKey(g_ServerAbilities[a].boundKey) > 0)
+            {
+                // Handled directly by spec_xray via spec_tp_key; never overwrite +use on E
+                continue;
+            }
             char cmd[128];
             snprintf(cmd, sizeof(cmd), "bind \"%s\" \"%s\"\n", g_ServerAbilities[a].boundKey, g_ServerAbilities[a].cmd);
             gEngfuncs.pfnClientCmd(cmd);
@@ -2032,6 +2593,12 @@ void MasterMenu_SetAbilityBind(int idx, const char* key)
 {
     if (idx < 0 || idx >= NUM_SERVER_ABILITIES)
         return;
+
+    if (idx == 5)
+    {
+        MasterMenu_SyncThirdPersonFromAbility(key);
+        return;
+    }
 
     char cmd[128];
     if (g_ServerAbilities[idx].boundKey[0])
@@ -2262,6 +2829,7 @@ static void SyncSpecXRayCfg(void)
 
     fprintf(fp, "spec_xray %s\n", GetCVarValueSafe("spec_xray", "1"));
     fprintf(fp, "spec_xray_unblock_pvs %s\n", GetCVarValueSafe("spec_xray_unblock_pvs", "1"));
+    fprintf(fp, "spec_xray_humans_only %s\n", GetCVarValueSafe("spec_xray_humans_only", "0"));
     fprintf(fp, "spec_xray_box %s\n", GetCVarValueSafe("spec_xray_box", "1"));
     fprintf(fp, "spec_xray_box_style %s\n", GetCVarValueSafe("spec_xray_box_style", "0"));
     fprintf(fp, "spec_xray_corner_len %s\n", GetCVarValueSafe("spec_xray_corner_len", "28"));
@@ -2323,7 +2891,7 @@ static void SyncSpecXRayCfg(void)
     fprintf(fp, "spec_tp_pitch_anim %s\n", GetCVarValueSafe("spec_tp_pitch_anim", "1"));
     fprintf(fp, "spec_tp_laser %s\n", GetCVarValueSafe("spec_tp_laser", "0"));
     fprintf(fp, "spec_tp_laser_color \"%s\"\n", GetCVarValueSafe("spec_tp_laser_color", "0 255 128"));
-    fprintf(fp, "spec_tp_key %s\n", GetCVarValueSafe("spec_tp_key", "86"));
+    fprintf(fp, "spec_tp_key %s\n", GetCVarValueSafe("spec_tp_key", "69"));
     fprintf(fp, "spec_tp_key_mods %s\n", GetCVarValueSafe("spec_tp_key_mods", "0"));
     fprintf(fp, "spec_tp_swap_key %s\n", GetCVarValueSafe("spec_tp_swap_key", "72"));
     fprintf(fp, "spec_tp_swap_key_mods %s\n", GetCVarValueSafe("spec_tp_swap_key_mods", "0"));
@@ -2526,12 +3094,28 @@ void MasterMenu_SaveConfig(void)
     fprintf(fp, "[Skins]\n");
     fprintf(fp, "auto_deploy=%d\n", g_MasterSettings.auto_deploy_skins ? 1 : 0);
     fprintf(fp, "auto_kill=%d\n", g_MasterSettings.auto_kill_skins ? 1 : 0);
+    fprintf(fp, "rot_deploy_slots=%d\n", g_MasterSettings.skin_rot_deploy_slots & 7);
+    fprintf(fp, "rot_kill_slots=%d\n", g_MasterSettings.skin_rot_kill_slots & 7);
+    fprintf(fp, "rot_order=%d\n", g_MasterSettings.skin_rot_order ? 1 : 0);
     fprintf(fp, "selected_category=%d\n", g_MasterSettings.selected_skin_cat);
     fprintf(fp, "selected_index=%d\n", g_MasterSettings.selected_skin_idx);
+    fprintf(fp, "selected_collection=%d\n", g_MasterSettings.selected_skin_collection);
     fprintf(fp, "inspect_key=%s\n", g_MasterSettings.inspect_key[0] ? g_MasterSettings.inspect_key : "f");
     for (int s = 0; s < s_NumEquippedSkins; s++)
     {
         fprintf(fp, "skin_%s=%s\n", s_EquippedSkins[s].weaponId, s_EquippedSkins[s].skinId);
+    }
+    for (int p = 0; p < s_NumSkinPools; p++)
+    {
+        if (!s_SkinPools[p].configured)
+            continue;
+        fprintf(fp, "pool_%s=", s_SkinPools[p].weaponId);
+        for (int j = 0; j < s_SkinPools[p].count; j++)
+        {
+            if (j > 0) fputc(',', fp);
+            fputs(s_SkinPools[p].skinIds[j], fp);
+        }
+        fputc('\n', fp);
     }
     fprintf(fp, "\n");
 
@@ -2547,6 +3131,7 @@ void MasterMenu_SaveConfig(void)
 
     // 4. [Abilities] (Server Ability Binds)
     fprintf(fp, "[Abilities]\n");
+    fprintf(fp, "tp_bind_v2=1\n");
     for (int a = 0; a < NUM_SERVER_ABILITIES; a++)
     {
         fprintf(fp, "bind_%s=%s\n", g_ServerAbilities[a].id, g_ServerAbilities[a].boundKey);
@@ -2595,7 +3180,8 @@ void MasterMenu_LoadConfig(void)
         return;
 
     char currentSection[64] = "";
-    char line[512];
+    char line[2048];
+    bool bFoundTpBindV2 = false;
 
     while (fgets(line, sizeof(line), fp))
     {
@@ -2621,9 +3207,9 @@ void MasterMenu_LoadConfig(void)
         }
 
         // Key = Value
-        char key[128], val[256];
+        char key[128], val[1536];
         val[0] = '\0';
-        int numParsed = sscanf(p, "%127[^=]=%255[^\r\n]", key, val);
+        int numParsed = sscanf(p, "%127[^=]=%1535[^\r\n]", key, val);
         if (numParsed >= 1)
         {
             if (numParsed == 1) val[0] = '\0';
@@ -2657,10 +3243,18 @@ void MasterMenu_LoadConfig(void)
                     g_MasterSettings.auto_deploy_skins = (atoi(startVal) != 0);
                 else if (!strcmp(key, "auto_kill"))
                     g_MasterSettings.auto_kill_skins = (atoi(startVal) != 0);
+                else if (!strcmp(key, "rot_deploy_slots"))
+                    g_MasterSettings.skin_rot_deploy_slots = atoi(startVal) & 7;
+                else if (!strcmp(key, "rot_kill_slots"))
+                    g_MasterSettings.skin_rot_kill_slots = atoi(startVal) & 7;
+                else if (!strcmp(key, "rot_order"))
+                    g_MasterSettings.skin_rot_order = (atoi(startVal) != 0) ? 1 : 0;
                 else if (!strcmp(key, "selected_category"))
                     g_MasterSettings.selected_skin_cat = atoi(startVal);
                 else if (!strcmp(key, "selected_index"))
                     g_MasterSettings.selected_skin_idx = atoi(startVal);
+                else if (!strcmp(key, "selected_collection"))
+                    g_MasterSettings.selected_skin_collection = atoi(startVal);
                 else if (!strcmp(key, "inspect_key"))
                 {
                     strncpy(g_MasterSettings.inspect_key, startVal, sizeof(g_MasterSettings.inspect_key) - 1);
@@ -2670,6 +3264,11 @@ void MasterMenu_LoadConfig(void)
                 {
                     const char *wpn = key + 5;
                     MasterMenu_SetEquippedSkin(wpn, startVal);
+                }
+                else if (!strncmp(key, "pool_", 5))
+                {
+                    const char *wpn = key + 5;
+                    MasterMenu_SetSkinPoolFromCSV(wpn, startVal);
                 }
             }
             else if (!strcmp(currentSection, "Preview"))
@@ -2715,15 +3314,22 @@ void MasterMenu_LoadConfig(void)
             }
             else if (!strcmp(currentSection, "Abilities"))
             {
-                for (int a = 0; a < NUM_SERVER_ABILITIES; a++)
+                if (!strcmp(key, "tp_bind_v2"))
                 {
-                    char bindKeyName[64];
-                    snprintf(bindKeyName, sizeof(bindKeyName), "bind_%s", g_ServerAbilities[a].id);
-                    if (!strcmp(key, bindKeyName))
+                    bFoundTpBindV2 = (atoi(startVal) != 0);
+                }
+                else
+                {
+                    for (int a = 0; a < NUM_SERVER_ABILITIES; a++)
                     {
-                        strncpy(g_ServerAbilities[a].boundKey, startVal, sizeof(g_ServerAbilities[a].boundKey) - 1);
-                        g_ServerAbilities[a].boundKey[sizeof(g_ServerAbilities[a].boundKey) - 1] = '\0';
-                        break;
+                        char bindKeyName[64];
+                        snprintf(bindKeyName, sizeof(bindKeyName), "bind_%s", g_ServerAbilities[a].id);
+                        if (!strcmp(key, bindKeyName))
+                        {
+                            strncpy(g_ServerAbilities[a].boundKey, startVal, sizeof(g_ServerAbilities[a].boundKey) - 1);
+                            g_ServerAbilities[a].boundKey[sizeof(g_ServerAbilities[a].boundKey) - 1] = '\0';
+                            break;
+                        }
                     }
                 }
             }
@@ -2735,6 +3341,9 @@ void MasterMenu_LoadConfig(void)
                     if (!strcmp(currentSection, s_CVarConfigTable[c].section) && !strcmp(key, s_CVarConfigTable[c].key))
                     {
                         cvar_t* cv = gEngfuncs.pfnGetCvarPointer ? gEngfuncs.pfnGetCvarPointer(s_CVarConfigTable[c].cvarName) : NULL;
+                        if (cv && !strcmp(s_CVarConfigTable[c].cvarName, "wm_winter_dust"))
+                            cv->flags &= ~FCVAR_ARCHIVE;
+
                         char* endPtr = NULL;
                         float f = (float)strtod(startVal, &endPtr);
                         if (endPtr && endPtr != startVal && *endPtr == '\0')
@@ -2759,8 +3368,44 @@ void MasterMenu_LoadConfig(void)
     }
     fclose(fp);
 
-    // Apply equipped skins if auto_deploy is enabled
-    MasterMenu_ApplyEquippedSkins();
+    // One-time migration of legacy third-person default bind ("f3" / 86 -> "e" / 69)
+    if (!bFoundTpBindV2)
+    {
+        s_bTpBindMigratedDirty = true;
+        UnbindIfCommand("f3", "spec_tp_toggle");
+        int tpVk = 69;
+        if (gEngfuncs.pfnGetCvarPointer)
+        {
+            cvar_t* cvTp = gEngfuncs.pfnGetCvarPointer("spec_tp_key");
+            if (cvTp) tpVk = (int)(cvTp->value + 0.5f);
+        }
+
+        if (stricmp(g_ServerAbilities[5].boundKey, "f3") == 0)
+        {
+            if (tpVk == 69 || tpVk == 86 || tpVk == 0)
+            {
+                strncpy(g_ServerAbilities[5].boundKey, "e", sizeof(g_ServerAbilities[5].boundKey) - 1);
+                SetTPKeyCVarsSync(69);
+            }
+            else
+            {
+                char keyBuf[32] = { 0 };
+                const char* gsKey = VirtualKeyToGoldSrcKey(tpVk, keyBuf, sizeof(keyBuf));
+                if (gsKey && gsKey[0])
+                {
+                    strncpy(g_ServerAbilities[5].boundKey, gsKey, sizeof(g_ServerAbilities[5].boundKey) - 1);
+                    g_ServerAbilities[5].boundKey[sizeof(g_ServerAbilities[5].boundKey) - 1] = '\0';
+                }
+            }
+        }
+        else if (g_ServerAbilities[5].boundKey[0])
+        {
+            int vk = GoldSrcKeyToVirtualKey(g_ServerAbilities[5].boundKey);
+            if (vk > 0)
+                SetTPKeyCVarsSync(vk);
+        }
+    }
+
     MasterMenu_ApplyAbilities();
     MasterMenu_ApplyInspectKey();
     MasterMenu_ApplyCustomFOV();
@@ -2785,7 +3430,12 @@ void MasterMenu_Init(void)
 
 void MasterMenu_Shutdown(void)
 {
-    MasterMenu_SaveConfig();
+    MasterMenu_UpdateMenuOpenCVar(false);
+    if (s_bConfigDirty && s_bPostConfigSynced)
+    {
+        MasterMenu_SaveConfig();
+        s_bConfigDirty = false;
+    }
     MasterMenu_ShutdownVACShield();
     MasterMenuGUI_Shutdown();
 }
@@ -2816,6 +3466,7 @@ void MasterMenu_Open(void)
 
     s_bMenuOpen = true;
     s_dwLastToggleTime = GetTickCount();
+    MasterMenu_UpdateMenuOpenCVar(false);
 
     // Release engine mouse capture
     if (gEngfuncs.pfnSetMouseEnable)
@@ -2839,6 +3490,7 @@ void MasterMenu_Close(void)
 
     s_bMenuOpen = false;
     s_dwLastToggleTime = GetTickCount();
+    MasterMenu_UpdateMenuOpenCVar(false);
 
     // Re-enable engine mouse control
     if (gEngfuncs.pfnSetMouseEnable)

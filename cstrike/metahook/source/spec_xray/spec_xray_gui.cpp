@@ -90,7 +90,7 @@ struct XRaySettingsData
 	bool  tp_pitch_anim;      // Sync local player upper-body pitch & yaw with live aim
 	int   tp_laser;           // 0=Off, 1=3D Laser, 2=Aim Dot, 3=Laser + Dot
 	int   tp_laser_r, tp_laser_g, tp_laser_b; // Laser RGB
-	int   tp_key;             // Quick toggle hotkey VK (default 'V' = 86)
+	int   tp_key;             // Quick toggle hotkey VK (default 'E' = 69)
 	int   tp_key_mods;        // Modifiers
 	int   tp_swap_key;        // Shoulder swap hotkey VK (default 'H' = 72)
 	int   tp_swap_key_mods;   // Modifiers
@@ -153,7 +153,7 @@ static XRaySettingsData g_Settings = {
 	true,                     // tp_pitch_anim
 	0,                        // tp_laser (0 = off)
 	0, 255, 140,              // tp_laser_r, tp_laser_g, tp_laser_b
-	'V',                      // tp_key ('V' = 86)
+	'E',                      // tp_key ('E' = 69)
 	0,                        // tp_key_mods
 	'H',                      // tp_swap_key ('H' = 72)
 	0                         // tp_swap_key_mods
@@ -909,6 +909,10 @@ void SpecXRayGUI_LoadConfig(void)
 			if (sscanf(p, "%63s \"%127[^\"]\"", cvarName, cvarVal) == 2 ||
 			    sscanf(p, "%63s %127s", cvarName, cvarVal) == 2)
 			{
+				// Never let legacy cstrike/spec_xray.cfg clobber master_menu's third-person keybind
+				if (strcmp(cvarName, "spec_tp_key") == 0 || strcmp(cvarName, "spec_tp_key_mods") == 0)
+					continue;
+
 				if (strcmp(cvarName, "spec_xray_preview_model") == 0)
 				{
 					g_iPreviewModelChoice = atoi(cvarVal);
@@ -1021,7 +1025,7 @@ void SpecXRayGUI_ResetDefaults(void)
 	g_Settings.tp_pitch_anim = true;
 	g_Settings.tp_laser = 0;
 	g_Settings.tp_laser_r = 0; g_Settings.tp_laser_g = 255; g_Settings.tp_laser_b = 140;
-	g_Settings.tp_key = 'V';
+	g_Settings.tp_key = 'E';
 	g_Settings.tp_key_mods = 0;
 	g_Settings.tp_swap_key = 'H';
 	g_Settings.tp_swap_key_mods = 0;
@@ -3914,7 +3918,7 @@ void SpecXRayGUI_Render(float flTime)
 		}
 	}
 
-	if (!g_bMenuOpen && !SpecXRay_IsActive() && !SpecXRay_IsThirdPersonActive() && !SpecXRay_IsPerfOverlayActive())
+	if (!g_bMenuOpen && !SpecXRay_IsActive() && !SpecXRay_IsThirdPersonActive() && !SpecXRay_IsPerfOverlayActive() && !SpecXRay_IsRetakeC4Active())
 		return;
 
 	ImGuiIO& io = ImGui::GetIO();

@@ -7,11 +7,67 @@
 #define GL_CLAMP_TO_EDGE 0x812F
 #endif
 
+#ifndef GL_CLAMP_TO_BORDER
+#define GL_CLAMP_TO_BORDER 0x812D
+#endif
+
+#ifndef GL_COMBINE
+#define GL_COMBINE 0x8570
+#endif
+
+#ifndef GL_RGBA8
+#define GL_RGBA8 0x8058
+#endif
+
+#ifndef GL_RGBA16F
+#define GL_RGBA16F 0x881A
+#endif
+
+#ifndef GL_HALF_FLOAT
+#define GL_HALF_FLOAT 0x140B
+#endif
+
+#ifndef GL_R8
+#define GL_R8 0x8229
+#endif
+
+#ifndef GL_RED
+#define GL_RED 0x1903
+#endif
+
+#ifndef GL_RG16F
+#define GL_RG16F 0x822F
+#endif
+
+#ifndef GL_RG
+#define GL_RG 0x8227
+#endif
+
+#ifndef GL_DEPTH_COMPONENT
+#define GL_DEPTH_COMPONENT 0x1902
+#endif
+
 #ifndef GL_TEXTURE0
 #define GL_TEXTURE0 0x84C0
 #define GL_TEXTURE1 0x84C1
 #define GL_TEXTURE2 0x84C2
 #define GL_TEXTURE3 0x84C3
+#endif
+
+#ifndef GL_TEXTURE4
+#define GL_TEXTURE4 0x84C4
+#endif
+
+#ifndef GL_TEXTURE5
+#define GL_TEXTURE5 0x84C5
+#endif
+
+#ifndef GL_TEXTURE6
+#define GL_TEXTURE6 0x84C6
+#endif
+
+#ifndef GL_TEXTURE7
+#define GL_TEXTURE7 0x84C7
 #endif
 
 #ifndef GL_ACTIVE_TEXTURE

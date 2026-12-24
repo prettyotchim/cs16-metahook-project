@@ -3,11 +3,16 @@
 #include <usercmd.h>
 #include <com_model.h>
 #include <r_studioint.h>
+#include <ref_params.h>
+#include <string.h>
 #include "plugins.h"
 #include "world_mod.h"
 #include "world_shader.h"
-#include "world_mod_gui.h"
+#include "world_studio.h"
+#include "world_water.h"
+#include "world_postfx.h"
 #include "world_dust.h"
+#include "world_weather.h"
 
 cl_exportfuncs_t gExportfuncs = { 0 };
 cl_enginefunc_t gEngfuncs = { 0 };
@@ -17,59 +22,37 @@ mh_enginesave_t* g_pMetaSave = NULL;
 
 static r_studio_interface_t g_StudioInterfaceHook = { 0 };
 static int (*g_pfnStudioDrawModel)(int flags) = NULL;
-static engine_studio_api_t* g_pEngineStudio = NULL;
+static int (*g_pfnStudioDrawPlayer)(int flags, struct entity_state_s *pplayer) = NULL;
+static struct entity_state_s *s_pCurPlayerState = NULL;
 
-static bool ShouldApplyChromeToCurrentEntity(void)
+static void Cmd_OpenMasterMenu(void)
 {
-    if (!g_Settings.master_enable || !g_Settings.props_chrome_enable)
-        return false;
+    if (gEngfuncs.pfnClientCmd)
+        gEngfuncs.pfnClientCmd("master_menu\n");
+}
 
-    cl_entity_t *pCurEnt = (g_pEngineStudio && g_pEngineStudio->GetCurrentEntity) ? g_pEngineStudio->GetCurrentEntity() : NULL;
-    if (!pCurEnt)
-        return g_Settings.chrome_apply_props;
-
-    cl_entity_t *pViewModel = gEngfuncs.GetViewModel ? gEngfuncs.GetViewModel() : NULL;
-    if (pCurEnt == pViewModel)
-        return g_Settings.chrome_apply_viewmodel;
-
-    if (pCurEnt->model && pCurEnt->model->name)
-    {
-        const char *name = pCurEnt->model->name;
-        // Viewmodel weapon in first-person
-        if (strstr(name, "/v_") || strstr(name, "\\v_") || !strncmp(name, "v_", 2))
-            return g_Settings.chrome_apply_viewmodel;
-
-        // Player models
-        if (pCurEnt->player || strstr(name, "models/player") || strstr(name, "player.mdl"))
-            return g_Settings.chrome_apply_players;
-
-        // Dropped / carried weapons
-        if (strstr(name, "/p_") || strstr(name, "\\p_") || strstr(name, "/w_") || strstr(name, "\\w_"))
-            return g_Settings.chrome_apply_weapons;
-    }
-    else
-    {
-        if (pCurEnt->player)
-            return g_Settings.chrome_apply_players;
-    }
-
-    // World props: crates, barrels, doors, map props
-    return g_Settings.chrome_apply_props;
+static void Cmd_MenuReleaseNoop(void)
+{
 }
 
 static int Hook_StudioDrawModel(int flags)
 {
-    bool applyChrome = ShouldApplyChromeToCurrentEntity();
-    if (applyChrome)
-        WorldShader_BeginStudioProp(flags);
+    return WorldStudio_OnStudioDrawModel(flags, g_pfnStudioDrawModel);
+}
 
-    int res = 0;
-    if (g_pfnStudioDrawModel)
-        res = g_pfnStudioDrawModel(flags);
+static int CallOrigStudioDrawPlayer(int flags)
+{
+    if (g_pfnStudioDrawPlayer)
+        return g_pfnStudioDrawPlayer(flags, s_pCurPlayerState);
+    return 0;
+}
 
-    if (applyChrome)
-        WorldShader_EndStudioProp(flags);
-
+static int Hook_StudioDrawPlayer(int flags, struct entity_state_s *pplayer)
+{
+    struct entity_state_s *prevPlayer = s_pCurPlayerState;
+    s_pCurPlayerState = pplayer;
+    int res = WorldStudio_OnStudioDrawPlayer(flags, CallOrigStudioDrawPlayer);
+    s_pCurPlayerState = prevPlayer;
     return res;
 }
 
@@ -83,7 +66,10 @@ void IPluginsV4::Init(metahook_api_t *pAPI, mh_interface_t *pInterface, mh_engin
 
 void IPluginsV4::Shutdown(void)
 {
-    WorldModGUI_Shutdown();
+    WorldStudio_Shutdown();
+    WorldWater_Shutdown();
+    WorldPostFX_Shutdown();
+    WorldWeather_Shutdown();
     WorldShader_Shutdown();
 }
 
@@ -91,6 +77,8 @@ void IPluginsV4::LoadEngine(cl_enginefunc_t *pEngfuncs)
 {
     memcpy(&gEngfuncs, pEngfuncs, sizeof(gEngfuncs));
     WorldShader_InstallHooks(g_pMetaHookAPI);
+    WorldStudio_InstallHooks(g_pMetaHookAPI);
+    WorldWater_InstallHooks(g_pMetaHookAPI);
 }
 
 void IPluginsV4::LoadClient(cl_exportfuncs_t *pExportFunc)
@@ -113,15 +101,15 @@ void IPluginsV4::LoadClient(cl_exportfuncs_t *pExportFunc)
 
 void IPluginsV4::ExitGame(int iResult)
 {
+    (void)iResult;
 }
 
 const char *IPluginsV4::GetVersion(void)
 {
-    return "2.2.1 [Zero-Copy Scene FBO + Sync-Free Hotpath] [" __DATE__ " " __TIME__ "]";
+    return "2.2.0 [HL25 WorldMod + Studio + Water + PostFX] [" __DATE__ " " __TIME__ "]";
 }
 
 EXPOSE_SINGLE_INTERFACE(IPluginsV4, IPluginsV4, METAHOOK_PLUGIN_API_VERSION_V4);
-
 
 // HUD Callbacks
 void HUD_Init(void)
@@ -130,8 +118,24 @@ void HUD_Init(void)
         gExportfuncs.HUD_Init();
 
     WorldShader_InstallHooks(g_pMetaHookAPI);
-    WorldModGUI_Init();
+    WorldStudio_InstallHooks(g_pMetaHookAPI);
+    WorldWater_InstallHooks(g_pMetaHookAPI);
+
+    if (gEngfuncs.pfnAddCommand)
+    {
+        gEngfuncs.pfnAddCommand("world_menu", Cmd_OpenMasterMenu);
+        gEngfuncs.pfnAddCommand("+world_menu", Cmd_OpenMasterMenu);
+        gEngfuncs.pfnAddCommand("-world_menu", Cmd_MenuReleaseNoop);
+        gEngfuncs.pfnAddCommand("wm_menu", Cmd_OpenMasterMenu);
+        gEngfuncs.pfnAddCommand("+wm_menu", Cmd_OpenMasterMenu);
+        gEngfuncs.pfnAddCommand("-wm_menu", Cmd_MenuReleaseNoop);
+    }
+
+    WorldStudio_Init();
+    WorldWater_Init();
+    WorldPostFX_Init();
     WorldDust_Init();
+    WorldWeather_Init();
 }
 
 int HUD_VidInit(void)
@@ -140,9 +144,13 @@ int HUD_VidInit(void)
     if (gExportfuncs.HUD_VidInit)
         result = gExportfuncs.HUD_VidInit();
 
+    WorldShader_ResetLastStand();
     WorldShader_VidInit();
-    WorldModGUI_VidInit();
+    WorldStudio_VidInit();
+    WorldWater_VidInit();
+    WorldPostFX_VidInit();
     WorldDust_VidInit();
+    WorldWeather_VidInit();
     return result;
 }
 
@@ -170,11 +178,8 @@ int HUD_Redraw(float time, int intermission)
     if (gExportfuncs.HUD_Redraw)
         result = gExportfuncs.HUD_Redraw(time, intermission);
 
-    // Render ImGui GUI window on top of game screen
-    WorldModGUI_Render(time);
     return result;
 }
-
 
 int HUD_UpdateClientData(struct client_data_s *cdata, float flTime)
 {
@@ -187,15 +192,11 @@ void HUD_Reset(void)
 {
     if (gExportfuncs.HUD_Reset)
         gExportfuncs.HUD_Reset();
-    WorldModGUI_Close();
+    WorldShader_ResetLastStand();
 }
 
 int HUD_Key_Event(int down, int keynum, const char *pszCurrentBinding)
 {
-    int handled = WorldModGUI_KeyEvent(down, keynum, pszCurrentBinding);
-    if (handled)
-        return 0;
-
     if (gExportfuncs.HUD_Key_Event)
         return gExportfuncs.HUD_Key_Event(down, keynum, pszCurrentBinding);
 
@@ -204,36 +205,18 @@ int HUD_Key_Event(int down, int keynum, const char *pszCurrentBinding)
 
 void HUD_IN_MouseEvent(int mstate)
 {
-    if (WorldModGUI_IsOpen())
-    {
-        WorldModGUI_MouseEvent(mstate);
-        return;
-    }
-
     if (gExportfuncs.IN_MouseEvent)
         gExportfuncs.IN_MouseEvent(mstate);
 }
 
 void HUD_IN_Accumulate(void)
 {
-    if (WorldModGUI_IsOpen())
-    {
-        WorldModGUI_Accumulate();
-        return;
-    }
-
     if (gExportfuncs.IN_Accumulate)
         gExportfuncs.IN_Accumulate();
 }
 
 void HUD_CL_CreateMove(float frametime, struct usercmd_s *cmd, int active)
 {
-    if (WorldModGUI_IsOpen())
-    {
-        WorldModGUI_CreateMove(frametime, cmd, active);
-        return;
-    }
-
     if (gExportfuncs.CL_CreateMove)
         gExportfuncs.CL_CreateMove(frametime, cmd, active);
 }
@@ -250,6 +233,12 @@ void HUD_V_CalcRefdef(struct ref_params_s *pparams)
         s_bIsSpectatorOrDead = (pparams->spectator != 0 || pparams->health <= 0 || pparams->intermission != 0);
         WorldShader_SetCameraPos(pparams->vieworg[0], pparams->vieworg[1], pparams->vieworg[2]);
         WorldShader_UpdateMotionBlur(pparams);
+        if (pparams->nextView == 0)
+            WorldShader_UpdateLastStand(pparams);
+    }
+    else
+    {
+        WorldShader_UpdateLastStand(NULL);
     }
 
     SCREENINFO scrinfo;
@@ -260,7 +249,15 @@ void HUD_V_CalcRefdef(struct ref_params_s *pparams)
 
     if (scrinfo.iWidth > 64 && scrinfo.iHeight > 64)
     {
+        float curTime = gEngfuncs.GetClientTime ? gEngfuncs.GetClientTime() : 0.0f;
+        WorldWater_UpdateRipples(curTime);
         WorldShader_BeginScene(scrinfo.iWidth, scrinfo.iHeight, pparams);
+        if (pparams && pparams->nextView == 0)
+        {
+            const char* lvl = gEngfuncs.pfnGetLevelName ? gEngfuncs.pfnGetLevelName() : "";
+            bool isInGame = (lvl && lvl[0] != '\0');
+            WorldWeather_Update(curTime, pparams->vieworg, pparams->viewangles, isInGame);
+        }
     }
 }
 
@@ -282,15 +279,23 @@ void HUD_DrawTransparentTriangles(void)
 
     if (scrinfo.iWidth > 64 && scrinfo.iHeight > 64)
     {
+        int sceneW = scrinfo.iWidth;
+        int sceneH = scrinfo.iHeight;
+        if (WorldShader_IsSceneActive() && WorldShader_GetSceneWidth() > 0 && WorldShader_GetSceneHeight() > 0)
+        {
+            sceneW = WorldShader_GetSceneWidth();
+            sceneH = WorldShader_GetSceneHeight();
+        }
+
         // Render Atmospheric GPU Particles directly into Scene FBO before Motion Blur and ViewModel
         if (g_Settings.master_enable && g_Settings.particle_enable)
         {
-            WorldShader_RenderParticles(scrinfo.iWidth, scrinfo.iHeight);
+            WorldShader_RenderParticles(sceneW, sceneH);
         }
 
         // Execute Zero-Copy Motion Blur on 3D scene BEFORE R_DrawViewModel() renders the weapon!
         // Hands and gun remain 100% razor-sharp with ZERO blur and ZERO depth-rejection halos.
-        WorldShader_ExecuteMotionBlur(scrinfo.iWidth, scrinfo.iHeight);
+        WorldShader_ExecuteMotionBlur(sceneW, sceneH);
     }
 
     // In spectator mode / death camera (e.g. CSDM free look / respawn countdown):
@@ -306,7 +311,7 @@ int HUD_GetStudioModelInterface(int version, struct r_studio_interface_s **ppint
 {
     if (pstudio)
     {
-        g_pEngineStudio = pstudio;
+        WorldStudio_SetEngineStudio(pstudio);
     }
 
     int result = 0;
@@ -317,10 +322,13 @@ int HUD_GetStudioModelInterface(int version, struct r_studio_interface_s **ppint
     {
         memcpy(&g_StudioInterfaceHook, *ppinterface, sizeof(r_studio_interface_t));
         g_pfnStudioDrawModel = g_StudioInterfaceHook.StudioDrawModel;
+        g_pfnStudioDrawPlayer = g_StudioInterfaceHook.StudioDrawPlayer;
+
         if (g_pfnStudioDrawModel)
-        {
             g_StudioInterfaceHook.StudioDrawModel = Hook_StudioDrawModel;
-        }
+        if (g_pfnStudioDrawPlayer)
+            g_StudioInterfaceHook.StudioDrawPlayer = Hook_StudioDrawPlayer;
+
         *ppinterface = &g_StudioInterfaceHook;
     }
 

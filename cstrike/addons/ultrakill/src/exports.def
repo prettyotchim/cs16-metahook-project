@@ -1,8 +1,0 @@
-EXPORTS
-	GiveFnptrsToDll
-	Meta_Init
-	Meta_Query
-	Meta_Attach
-	Meta_Detach
-	GetEntityAPI2
-	GetEntityAPI2_Post

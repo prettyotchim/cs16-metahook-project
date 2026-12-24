@@ -12,6 +12,7 @@
 #include "tab_world.h"
 #include "tab_interface.h"
 #include "tab_match.h"
+#include "tab_weapons_bots.h"
 #include "tab_abilities.h"
 #include "tab_maps.h"
 #include "tab_skins.h"
@@ -85,7 +86,7 @@ static WNDPROC g_pfnOrigWndProc = NULL;
 static float g_flCurrentScale = 1.0f;
 static float g_flLastRenderTime = 0.0f;
 static float g_flFps = 0.0f;
-static int g_iActiveTab = 0; // 0..8
+static int g_iActiveTab = 0; // 0..9
 static int s_iMapLaunchMode = 0; // 0=DM, 1=Retake, 2=Escalation
 
 static bool g_bWaitingForBind = false;
@@ -299,11 +300,24 @@ static LRESULT CALLBACK MasterMenu_WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, 
                     s_bWaitingForTPKey = false;
                     return 0;
                 }
-                SetCVarInt("spec_tp_key", (int)wParam);
-                SetCVarInt("spec_tp_key_mods", 0);
-                char cmdBuf[64];
-                snprintf(cmdBuf, sizeof(cmdBuf), "spec_tp_key %d", (int)wParam);
-                ExecCmd(cmdBuf);
+                MasterMenu_SyncThirdPersonFromVK((int)wParam);
+                s_bWaitingForTPKey = false;
+                return 0;
+            }
+            else if (uMsg == WM_MBUTTONDOWN)
+            {
+                MasterMenu_SyncThirdPersonFromVK(VK_MBUTTON);
+                s_bWaitingForTPKey = false;
+                return 0;
+            }
+            else if (uMsg == WM_XBUTTONDOWN)
+            {
+                MasterMenu_SyncThirdPersonFromVK((HIWORD(wParam) == XBUTTON1) ? VK_XBUTTON1 : VK_XBUTTON2);
+                s_bWaitingForTPKey = false;
+                return 0;
+            }
+            else if (uMsg == WM_RBUTTONDOWN)
+            {
                 s_bWaitingForTPKey = false;
                 return 0;
             }
@@ -424,6 +438,7 @@ void MasterMenuGUI_VidInit(void)
 {
     ClearMapTextureCache();
     ClearAbilityTextureCache();
+    ClearWeaponSpriteCache();
 
     SCREENINFO scrinfo;
     memset(&scrinfo, 0, sizeof(scrinfo));
@@ -478,6 +493,7 @@ void MasterMenuGUI_Shutdown(void)
 {
     ClearMapTextureCache();
     ClearAbilityTextureCache();
+    ClearWeaponSpriteCache();
     ModelRenderer_Shutdown();
     PlayerPreview_Shutdown();
     MasterTheme_Shutdown();
@@ -512,7 +528,7 @@ void MasterMenuGUI_OnOpen(void)
         MasterMenuGUI_VidInit();
 
     g_iActiveTab = g_MasterSettings.active_tab;
-    if (g_iActiveTab < 0 || g_iActiveTab > 8)
+    if (g_iActiveTab < 0 || g_iActiveTab > 9)
         g_iActiveTab = 0;
 
     if (g_pMasterMenuContext)
@@ -598,7 +614,10 @@ static void DrawCarbonTopbarSegmented(ImDrawList* dl, const TacPalette& p, float
         ImGui::SetCursorScreenPos(ImVec2(x0, pos.y));
         ImGui::PushID(i);
         if (ImGui::InvisibleButton("##seg", ImVec2(cellW, h)))
+        {
+            MasterMenu_PlayClickSFX();
             *outClickedIdx = i;
+        }
         bool hov = ImGui::IsItemHovered();
         ImGui::PopID();
 
@@ -653,7 +672,11 @@ void MasterMenuGUI_Render(float flTime)
 
     MasterMenu_CheckAutoSave();
 
-    if (bMenuOpen)
+    bool bWaitingAny = g_bWaitingForBind || s_bWaitingForTPKey || s_bWaitingForSwapKey ||
+                       s_bWaitingForXRayKey || (s_iWaitingForAbilityBind >= 0) || s_bWaitingForInspectBind;
+    MasterMenu_UpdateMenuOpenCVar(bWaitingAny);
+
+    if (bMenuOpen && !ImGui::IsAnyMouseDown())
     {
         if (gEngfuncs.pfnSetMouseEnable)
             gEngfuncs.pfnSetMouseEnable(1);
@@ -750,8 +773,14 @@ void MasterMenuGUI_Render(float flTime)
 
         ImVec2 menuPos = ImVec2((scrinfo.iWidth - menuWidth) * 0.5f, (scrinfo.iHeight - menuHeight) * 0.5f);
 
+        float minW = ImMin(820.0f * scale, (float)scrinfo.iWidth * 0.90f);
+        float minH = ImMin(540.0f * scale, (float)scrinfo.iHeight * 0.90f);
+        float maxW = ImMax(minW, (float)scrinfo.iWidth * 0.98f);
+        float maxH = ImMax(minH, (float)scrinfo.iHeight * 0.96f);
+
         ImGui::SetNextWindowPos(menuPos, ImGuiCond_Appearing);
         ImGui::SetNextWindowSize(ImVec2(menuWidth, menuHeight), ImGuiCond_Appearing);
+        ImGui::SetNextWindowSizeConstraints(ImVec2(minW, minH), ImVec2(maxW, maxH));
 
         ImGuiWindowFlags windowFlags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse |
                                        ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
@@ -854,6 +883,7 @@ void MasterMenuGUI_Render(float flTime)
 
             if (closePressed)
             {
+                MasterMenu_PlayClickSFX();
                 ResetAllWaitingStates();
                 MasterMenu_Close();
             }
@@ -872,22 +902,24 @@ void MasterMenuGUI_Render(float flTime)
             ImGui::SetCursorScreenPos(ImVec2(winPos.x, winPos.y + topH));
             ImGui::PushStyleColor(ImGuiCol_ChildBg, p.Sidebar);
             ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12.0f * scale, 12.0f * scale));
-            ImGui::BeginChild("MasterSidebar", ImVec2(sidebarW - 2.0f, bodyH), false, ImGuiWindowFlags_NoScrollbar);
+            ImGui::BeginChild("MasterSidebar", ImVec2(sidebarW - 2.0f, bodyH), false,
+                              ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
             {
                 struct SidebarTabInfo { const char* num; const char* ru; const char* en; };
-                static const SidebarTabInfo s_Tabs[9] = {
-                    { "01", "ПРИЦЕЛ",       "CROSSHAIR"    },
-                    { "02", "ESP И КАМЕРА", "VISUALS"      },
-                    { "03", "МИР И ПОГОДА", "WORLD"        },
-                    { "04", "ИНТЕРФЕЙС",    "INTERFACE"    },
-                    { "05", "МАТЧ И БОТЫ",  "MATCH & BOTS" },
-                    { "06", "СПОСОБНОСТИ",  "ABILITIES"    },
-                    { "07", "КАРТЫ",        "MAPS"         },
-                    { "08", "СКИНЫ",        "SKINS"        },
-                    { "09", "НАСТРОЙКИ",    "SETTINGS"     }
+                static const SidebarTabInfo s_Tabs[10] = {
+                    { "01", "ПРИЦЕЛ",        "CROSSHAIR"      },
+                    { "02", "ЧИТЫ",          "CHEATS"         },
+                    { "03", "МИР И ПОГОДА",  "WORLD"          },
+                    { "04", "ИНТЕРФЕЙС",     "INTERFACE"      },
+                    { "05", "МАТЧ",          "MATCH & MODES"  },
+                    { "06", "ОРУЖИЕ И БОТЫ", "WEAPONS & BOTS" },
+                    { "07", "СПОСОБНОСТИ",   "ABILITIES"      },
+                    { "08", "КАРТЫ",         "MAPS"           },
+                    { "09", "СКИНЫ",         "SKINS"          },
+                    { "10", "НАСТРОЙКИ",     "SETTINGS"       }
                 };
 
-                if (g_iActiveTab < 0 || g_iActiveTab > 8)
+                if (g_iActiveTab < 0 || g_iActiveTab > 9)
                     g_iActiveTab = 0;
 
                 ImDrawList* sdl = ImGui::GetWindowDrawList();
@@ -896,62 +928,7 @@ void MasterMenuGUI_Render(float flTime)
                 ImFont* boldFont = MasterTheme_GetFontBold();
                 if (!boldFont) boldFont = regFont;
 
-                float tabW = ImMax(1.0f, ImGui::GetContentRegionAvail().x);
-                float tabH = 36.0f * scale;
-                float tabGap = 6.0f * scale;
-
-                for (int i = 0; i < 9; ++i)
-                {
-                    if (i > 0)
-                        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + tabGap - ImGui::GetStyle().ItemSpacing.y);
-
-                    ImVec2 tPos = ImGui::GetCursorScreenPos();
-                    char tabId[32];
-                    snprintf(tabId, sizeof(tabId), "##SideTab_%d", i);
-
-                    if (ImGui::InvisibleButton(tabId, ImVec2(tabW, tabH)))
-                    {
-                        g_iActiveTab = i;
-                        g_MasterSettings.active_tab = i;
-                        MasterMenu_MarkDirty(true);
-                    }
-                    bool hov = ImGui::IsItemHovered();
-                    bool act = (g_iActiveTab == i);
-
-                    if (act)
-                    {
-                        sdl->AddRectFilled(tPos, ImVec2(tPos.x + tabW, tPos.y + tabH), ImGui::GetColorU32(p.HeaderBg));
-                        sdl->AddRectFilled(tPos, ImVec2(tPos.x + 4.0f * scale, tPos.y + tabH), ImGui::GetColorU32(p.Accent));
-                        sdl->AddRect(tPos, ImVec2(tPos.x + tabW, tPos.y + tabH), ImGui::GetColorU32(p.BorderInk), 0.0f, 0, 1.0f);
-                    }
-                    else if (hov)
-                    {
-                        sdl->AddRectFilled(tPos, ImVec2(tPos.x + tabW, tPos.y + tabH), ImGui::GetColorU32(p.PanelHi));
-                        sdl->AddRect(tPos, ImVec2(tPos.x + tabW, tPos.y + tabH), ImGui::GetColorU32(p.LineSoft), 0.0f, 0, 1.0f);
-                    }
-                    else
-                    {
-                        sdl->AddRectFilled(tPos, ImVec2(tPos.x + tabW, tPos.y + tabH), ImGui::GetColorU32(p.Panel));
-                        sdl->AddRect(tPos, ImVec2(tPos.x + tabW, tPos.y + tabH), ImGui::GetColorU32(p.LineSoft), 0.0f, 0, 1.0f);
-                    }
-
-                    // Number 01..09
-                    float numX = tPos.x + 12.0f * scale;
-                    float numY = tPos.y + (tabH - monoBold->FontSize) * 0.5f;
-                    ImVec4 numCol = act ? p.Accent : (hov ? p.InkSoft : p.Muted);
-                    sdl->AddText(monoBold, monoBold->FontSize, ImVec2(numX, numY), ImGui::GetColorU32(numCol), s_Tabs[i].num);
-
-                    // Label
-                    ImFont* lblFont = act ? boldFont : regFont;
-                    float lblX = numX + 24.0f * scale;
-                    float lblY = tPos.y + (tabH - lblFont->FontSize) * 0.5f;
-                    float maxLblW = ImMax(0.0f, (tPos.x + tabW - 8.0f * scale) - lblX);
-                    ImVec4 lblCol = act ? p.HeaderText : (hov ? p.Ink : p.InkSoft);
-                    const char* lblTxt = Loc(s_Tabs[i].ru, s_Tabs[i].en);
-                    Tac_DrawTruncatedText(sdl, lblFont, lblFont->FontSize, ImVec2(lblX, lblY), maxLblW, ImGui::GetColorU32(lblCol), lblTxt);
-                }
-
-                // Pinned Footer: 2px BorderInk divider + Hotkey well + SAVE button
+                // Compute Pinned Footer geometry FIRST so tabs always fit cleanly above it
                 float sideH = ImGui::GetWindowHeight();
                 float sideW = ImGui::GetWindowWidth();
                 ImVec2 sidePos = ImGui::GetWindowPos();
@@ -965,14 +942,81 @@ void MasterMenuGUI_Render(float flTime)
                 float wellY = saveY - footerGap - wellH;
                 float divY  = wellY - divTopPad;
 
-                if (divY > ImGui::GetCursorScreenPos().y + 4.0f * scale)
+                float tabListW = ImMax(1.0f, sideW - pad * 2.0f);
+                float tabListStartY = ImGui::GetCursorScreenPos().y;
+                float tabListH = ImMax(40.0f * scale, divY - tabListStartY - 6.0f * scale);
+
+                ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+                ImGui::BeginChild("MasterSidebarTabs", ImVec2(tabListW, tabListH), false, ImGuiWindowFlags_NoScrollbar);
+                {
+                    ImDrawList* tdl = ImGui::GetWindowDrawList();
+                    float tabW = ImMax(1.0f, ImGui::GetContentRegionAvail().x);
+                    float tabH = 31.0f * scale;
+                    float tabGap = 4.0f * scale;
+
+                    for (int i = 0; i < 10; ++i)
+                    {
+                        if (i > 0)
+                            ImGui::SetCursorPosY(ImGui::GetCursorPosY() + tabGap - ImGui::GetStyle().ItemSpacing.y);
+
+                        ImVec2 tPos = ImGui::GetCursorScreenPos();
+                        char tabId[32];
+                        snprintf(tabId, sizeof(tabId), "##SideTab_%d", i);
+
+                        if (ImGui::InvisibleButton(tabId, ImVec2(tabW, tabH)))
+                        {
+                            MasterMenu_PlayClickSFX();
+                            g_iActiveTab = i;
+                            g_MasterSettings.active_tab = i;
+                            MasterMenu_MarkDirty(true);
+                        }
+                        bool hov = ImGui::IsItemHovered();
+                        bool act = (g_iActiveTab == i);
+
+                        if (act)
+                        {
+                            tdl->AddRectFilled(tPos, ImVec2(tPos.x + tabW, tPos.y + tabH), ImGui::GetColorU32(p.HeaderBg));
+                            tdl->AddRectFilled(tPos, ImVec2(tPos.x + 4.0f * scale, tPos.y + tabH), ImGui::GetColorU32(p.Accent));
+                            tdl->AddRect(tPos, ImVec2(tPos.x + tabW, tPos.y + tabH), ImGui::GetColorU32(p.BorderInk), 0.0f, 0, 1.0f);
+                        }
+                        else if (hov)
+                        {
+                            tdl->AddRectFilled(tPos, ImVec2(tPos.x + tabW, tPos.y + tabH), ImGui::GetColorU32(p.PanelHi));
+                            tdl->AddRect(tPos, ImVec2(tPos.x + tabW, tPos.y + tabH), ImGui::GetColorU32(p.LineSoft), 0.0f, 0, 1.0f);
+                        }
+                        else
+                        {
+                            tdl->AddRectFilled(tPos, ImVec2(tPos.x + tabW, tPos.y + tabH), ImGui::GetColorU32(p.Panel));
+                            tdl->AddRect(tPos, ImVec2(tPos.x + tabW, tPos.y + tabH), ImGui::GetColorU32(p.LineSoft), 0.0f, 0, 1.0f);
+                        }
+
+                        // Number 01..10
+                        float numX = tPos.x + 11.0f * scale;
+                        float numY = tPos.y + (tabH - monoBold->FontSize) * 0.5f;
+                        ImVec4 numCol = act ? p.Accent : (hov ? p.InkSoft : p.Muted);
+                        tdl->AddText(monoBold, monoBold->FontSize, ImVec2(numX, numY), ImGui::GetColorU32(numCol), s_Tabs[i].num);
+
+                        // Label
+                        ImFont* lblFont = act ? boldFont : regFont;
+                        float lblX = numX + 23.0f * scale;
+                        float lblY = tPos.y + (tabH - lblFont->FontSize) * 0.5f;
+                        float maxLblW = ImMax(0.0f, (tPos.x + tabW - 7.0f * scale) - lblX);
+                        ImVec4 lblCol = act ? p.HeaderText : (hov ? p.Ink : p.InkSoft);
+                        const char* lblTxt = Loc(s_Tabs[i].ru, s_Tabs[i].en);
+                        Tac_DrawTruncatedText(tdl, lblFont, lblFont->FontSize, ImVec2(lblX, lblY), maxLblW, ImGui::GetColorU32(lblCol), lblTxt);
+                    }
+                }
+                ImGui::EndChild();
+                ImGui::PopStyleVar();
+
+                // Pinned Footer: 2px BorderInk divider + Hotkey well + centered SAVE button
                 {
                     sdl->AddRectFilled(ImVec2(sidePos.x + pad, divY),
                                        ImVec2(sidePos.x + sideW - pad, divY + 2.0f),
                                        ImGui::GetColorU32(p.BorderInk));
 
                     // Hotkey well
-                    float wellW = sideW - pad * 2.0f;
+                    float wellW = ImMax(1.0f, sideW - pad * 2.0f);
                     sdl->AddRectFilled(ImVec2(sidePos.x + pad, wellY),
                                        ImVec2(sidePos.x + pad + wellW, wellY + wellH),
                                        ImGui::GetColorU32(p.Well));
@@ -1005,8 +1049,9 @@ void MasterMenuGUI_Render(float flTime)
                                           ImVec2(sidePos.x + pad + 8.0f * scale, wellY + (wellH - regFont->FontSize) * 0.5f),
                                           hkMaxW, ImGui::GetColorU32(p.InkSoft), hkLabel);
 
+                    float saveW = ImMax(1.0f, sideW - pad * 2.0f);
                     ImGui::SetCursorScreenPos(ImVec2(sidePos.x + pad, saveY));
-                    if (Tac_Button(Loc("СОХРАНИТЬ", "SAVE"), ImVec2(-1, saveH), TAC_BTN_PRIMARY))
+                    if (Tac_Button(Loc("СОХРАНИТЬ", "SAVE"), ImVec2(saveW, saveH), TAC_BTN_PRIMARY))
                     {
                         MasterMenu_SaveConfig();
                     }
@@ -1017,37 +1062,39 @@ void MasterMenuGUI_Render(float flTime)
             ImGui::PopStyleColor();
 
             // ---------------------------------------------------------
-            // 3. Main Workspace Area (9 Tabs)
+            // 3. Main Workspace Area (10 Tabs)
             // ---------------------------------------------------------
             ImGui::SetCursorScreenPos(ImVec2(winPos.x + sidebarW, winPos.y + topH));
             ImGui::PushStyleColor(ImGuiCol_ChildBg, p.Chassis);
             ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14.0f * scale, 12.0f * scale));
             ImGui::BeginChild("MasterWorkspace", ImVec2(ImMax(1.0f, winW - sidebarW), bodyH), false, ImGuiWindowFlags_NoScrollbar);
             {
-                static const char* s_WorkspaceTitlesRU[9] = {
+                static const char* s_WorkspaceTitlesRU[10] = {
                     "СТУДИЯ ПРИЦЕЛА",
-                    "ESP И КАМЕРА 3-ГО ЛИЦА",
+                    "ЧИТЫ И КАМЕРА 3-ГО ЛИЦА",
                     "МИР, ШЕЙДЕРЫ И ПОГОДА",
                     "ИНТЕРФЕЙС И HUD",
-                    "УПРАВЛЕНИЕ МАТЧЕМ И БОТАМИ",
+                    "МАТЧ И РЕЖИМЫ ИГРЫ",
+                    "ОРУЖИЕ И БОТЫ",
                     "СЕРВЕРНЫЕ СПОСОБНОСТИ",
                     "БРАУЗЕР КАРТ",
                     "СКИНЫ И 3D ВЬЮПОРТ ОРУЖИЯ",
                     "НАСТРОЙКИ И БЕЗОПАСНОСТЬ"
                 };
-                static const char* s_WorkspaceTitlesEN[9] = {
+                static const char* s_WorkspaceTitlesEN[10] = {
                     "CROSSHAIR STUDIO",
-                    "VISUALS & THIRD-PERSON CAMERA",
+                    "CHEATS & THIRD-PERSON CAMERA",
                     "WORLD SHADERS & ATMOSPHERE",
                     "INTERFACE & RIBBON HUD",
-                    "MATCH & BOTS CONTROL",
+                    "MATCH & GAME MODES",
+                    "WEAPONS & BOTS",
                     "SERVER ABILITIES",
                     "MAP BROWSER",
                     "SKINS & 3D WEAPON VIEWPORT",
                     "SETTINGS & DIAGNOSTICS"
                 };
 
-                if (g_iActiveTab < 0 || g_iActiveTab > 8)
+                if (g_iActiveTab < 0 || g_iActiveTab > 9)
                     g_iActiveTab = 0;
 
                 if (titleFont) ImGui::PushFont(titleFont);
@@ -1067,10 +1114,11 @@ void MasterMenuGUI_Render(float flTime)
                 case 2: DrawTab_World(scale); break;
                 case 3: DrawTab_Interface(scale); break;
                 case 4: DrawTab_Match(scale, &s_iMapLaunchMode); break;
-                case 5: DrawTab_Abilities(scale, &s_iWaitingForAbilityBind); break;
-                case 6: DrawTab_Maps(scale, &s_iMapLaunchMode); break;
-                case 7: DrawTab_Skins(scale, &s_bWaitingForInspectBind); break;
-                case 8: DrawTab_Settings(scale, g_flFps, &g_bWaitingForBind, &s_bWaitingForTPKey, &s_bWaitingForXRayKey, &s_bWaitingForSwapKey, &s_bWaitingForInspectBind); break;
+                case 5: DrawTab_WeaponsBots(scale); break;
+                case 6: DrawTab_Abilities(scale, &s_iWaitingForAbilityBind); break;
+                case 7: DrawTab_Maps(scale, &s_iMapLaunchMode); break;
+                case 8: DrawTab_Skins(scale, &s_bWaitingForInspectBind); break;
+                case 9: DrawTab_Settings(scale, g_flFps, &g_bWaitingForBind, &s_bWaitingForTPKey, &s_bWaitingForXRayKey, &s_bWaitingForSwapKey, &s_bWaitingForInspectBind); break;
                 default: break;
                 }
             }

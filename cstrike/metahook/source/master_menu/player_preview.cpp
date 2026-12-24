@@ -1223,7 +1223,6 @@ void PlayerPreview_Init(void)
 
 void PlayerPreview_Shutdown(void)
 {
-	PlayerPreview_SaveConfig();
 	g_PreviewPlayerModel.Cleanup();
 	g_PreviewWeaponModel.Cleanup();
 }

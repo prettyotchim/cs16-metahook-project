@@ -11,12 +11,20 @@
 #include <float.h>
 #include <string>
 
+enum SkinCollectionType
+{
+    SKIN_COL_VALORANT = 0,
+    SKIN_COL_CSGO     = 1,
+    SKIN_COL_DEFAULT  = 2  // Shown at bottom of every collection tab
+};
+
 struct CustomSkinItem
 {
     const char* name;
     const char* name_en;
     const char* skinId;
     const char* mdlPath;
+    SkinCollectionType collection;
 };
 
 enum WeaponGroupType
@@ -32,83 +40,108 @@ struct WeaponSkinCategory
     const char* categoryName_en;
     const char* weaponId;
     int skinCount;
-    CustomSkinItem skins[16];
+    CustomSkinItem skins[32];
     WeaponGroupType group;
 };
 
 static const WeaponSkinCategory s_WeaponCategories[] = {
     // Knives
     {
-        "Нож", "Knife", "knife", 7,
+        "Нож", "Knife", "knife", 18,
         {
-            { "Karambit Champions", "Karambit Champions", "champions", "models/custom_skins/knife/champions/v_knife.mdl" },
-            { "Butterfly Knife", "Butterfly Knife", "butterfly2", "models/custom_skins/knife/butterfly2/v_knife.mdl" },
-            { "Katana", "Katana", "katana", "models/custom_skins/knife/katana/v_knife.mdl" },
-            { "Oni Katana", "Oni Katana", "onikatana", "models/custom_skins/knife/onikatana/v_knife.mdl" },
-            { "Anarchia", "Anarchia", "anarchia", "models/custom_skins/knife/anarchia/v_knife.mdl" },
-            { "Xenohunter", "Xenohunter", "xenohunter", "models/custom_skins/knife/xenohunter/v_knife.mdl" },
-            { "Default Knife", "Default Knife", "default", "models/v_knife.mdl" }
+            // Valorant
+            { "Karambit Champions", "Karambit Champions", "champions", "models/custom_skins/knife/champions/v_knife.mdl", SKIN_COL_VALORANT },
+            { "Butterfly Knife", "Butterfly Knife", "butterfly2", "models/custom_skins/knife/butterfly2/v_knife.mdl", SKIN_COL_VALORANT },
+            { "Katana", "Katana", "katana", "models/custom_skins/knife/katana/v_knife.mdl", SKIN_COL_VALORANT },
+            { "Oni Katana", "Oni Katana", "onikatana", "models/custom_skins/knife/onikatana/v_knife.mdl", SKIN_COL_VALORANT },
+            { "Anarchia", "Anarchia", "anarchia", "models/custom_skins/knife/anarchia/v_knife.mdl", SKIN_COL_VALORANT },
+            { "Xenohunter", "Xenohunter", "xenohunter", "models/custom_skins/knife/xenohunter/v_knife.mdl", SKIN_COL_VALORANT },
+            // CS:GO
+            { "Karambit | Gamma Doppler", "Karambit | Gamma Doppler", "csgo_kara_gamma", "models/custom_skins/knife/csgo_kara_gamma/v_knife.mdl", SKIN_COL_CSGO },
+            { "Karambit | Doppler Black Purple", "Karambit | Doppler Black Purple", "csgo_kara_purple", "models/custom_skins/knife/csgo_kara_purple/v_knife.mdl", SKIN_COL_CSGO },
+            { "Butterfly | Lore Next Gen", "Butterfly | Lore Next Gen", "csgo_bfly_lore", "models/custom_skins/knife/csgo_bfly_lore/v_knife.mdl", SKIN_COL_CSGO },
+            { "M9 Bayonet | Ruby", "M9 Bayonet | Ruby", "csgo_m9_ruby", "models/custom_skins/knife/csgo_m9_ruby/v_knife.mdl", SKIN_COL_CSGO },
+            { "M9 Bayonet | Doppler Sapphire", "M9 Bayonet | Doppler Sapphire", "csgo_m9_sapphire", "models/custom_skins/knife/csgo_m9_sapphire/v_knife.mdl", SKIN_COL_CSGO },
+            { "M9 Bayonet | King Snake", "M9 Bayonet | King Snake", "csgo_m9_ksnake", "models/custom_skins/knife/csgo_m9_ksnake/v_knife.mdl", SKIN_COL_CSGO },
+            { "M9 Bayonet | Classic (CT)", "M9 Bayonet | Classic (CT)", "csgo_m9_ct", "models/custom_skins/knife/csgo_m9_ct/v_knife.mdl", SKIN_COL_CSGO },
+            { "M9 Bayonet | Classic (T)", "M9 Bayonet | Classic (T)", "csgo_m9_t", "models/custom_skins/knife/csgo_m9_t/v_knife.mdl", SKIN_COL_CSGO },
+            { "M9 Bayonet | Trollface", "M9 Bayonet | Trollface", "csgo_m9_troll", "models/custom_skins/knife/csgo_m9_troll/v_knife.mdl", SKIN_COL_CSGO },
+            { "Bayonet | Black Waves", "Bayonet | Black Waves", "csgo_bayonet_bwaves", "models/custom_skins/knife/csgo_bayonet_bwaves/v_knife.mdl", SKIN_COL_CSGO },
+            { "Nomad | Fade", "Nomad | Fade", "csgo_nomad_fade", "models/custom_skins/knife/csgo_nomad_fade/v_knife.mdl", SKIN_COL_CSGO },
+            // Default
+            { "Default Knife", "Default Knife", "default", "models/v_knife.mdl", SKIN_COL_DEFAULT }
         },
         WEAPON_GROUP_KNIVES
     },
     // Rifles / Snipers / Shotguns
     {
-        "AK-47", "AK-47", "ak47", 11,
+        "AK-47", "AK-47", "ak47", 13,
         {
-            { "Gaia Vandal («Древо жизни»)", "Gaia Vandal (Tree of Life)", "gaia", "models/custom_skins/ak47/gaia/v_ak47.mdl" },
-            { "RGX 11z Pro Blue (Синий)", "RGX 11z Pro Blue", "rgx/variant/blue", "models/custom_skins/ak47/rgx/variant/blue/v_ak47.mdl" },
-            { "RGX 11z Pro Green (Зеленый)", "RGX 11z Pro Green", "rgx/variant/green", "models/custom_skins/ak47/rgx/variant/green/v_ak47.mdl" },
-            { "RGX 11z Pro Red (Красный)", "RGX 11z Pro Red", "rgx/variant/red", "models/custom_skins/ak47/rgx/variant/red/v_ak47.mdl" },
-            { "RGX 11z Pro Yellow (Желтый)", "RGX 11z Pro Yellow", "rgx/variant/yellow", "models/custom_skins/ak47/rgx/variant/yellow/v_ak47.mdl" },
-            { "Primordium Vandal (Стандарт)", "Primordium Vandal (Default)", "primordium", "models/custom_skins/ak47/primordium/v_ak47.mdl" },
-            { "Primordium Cobalt (Синий)", "Primordium Cobalt (Blue)", "primordium/variant/cobalt", "models/custom_skins/ak47/primordium/variant/cobalt/v_ak47.mdl" },
-            { "Primordium Gold (Золотой)", "Primordium Gold", "primordium/variant/gold", "models/custom_skins/ak47/primordium/variant/gold/v_ak47.mdl" },
-            { "Primordium Venom (Ядовитый)", "Primordium Venom", "primordium/variant/venom", "models/custom_skins/ak47/primordium/variant/venom/v_ak47.mdl" },
-            { "Dragon", "Dragon", "dragon", "models/custom_skins/ak47/dragon/v_ak47.mdl" },
-            { "Дефолтный AK-47", "Default AK-47", "default", "models/v_ak47.mdl" }
+            // Valorant
+            { "Gaia Vandal («Древо жизни»)", "Gaia Vandal (Tree of Life)", "gaia", "models/custom_skins/ak47/gaia/v_ak47.mdl", SKIN_COL_VALORANT },
+            { "RGX 11z Pro Blue (Синий)", "RGX 11z Pro Blue", "rgx/variant/blue", "models/custom_skins/ak47/rgx/variant/blue/v_ak47.mdl", SKIN_COL_VALORANT },
+            { "RGX 11z Pro Green (Зеленый)", "RGX 11z Pro Green", "rgx/variant/green", "models/custom_skins/ak47/rgx/variant/green/v_ak47.mdl", SKIN_COL_VALORANT },
+            { "RGX 11z Pro Red (Красный)", "RGX 11z Pro Red", "rgx/variant/red", "models/custom_skins/ak47/rgx/variant/red/v_ak47.mdl", SKIN_COL_VALORANT },
+            { "RGX 11z Pro Yellow (Желтый)", "RGX 11z Pro Yellow", "rgx/variant/yellow", "models/custom_skins/ak47/rgx/variant/yellow/v_ak47.mdl", SKIN_COL_VALORANT },
+            { "Primordium Vandal (Стандарт)", "Primordium Vandal (Default)", "primordium", "models/custom_skins/ak47/primordium/v_ak47.mdl", SKIN_COL_VALORANT },
+            { "Primordium Cobalt (Синий)", "Primordium Cobalt (Blue)", "primordium/variant/cobalt", "models/custom_skins/ak47/primordium/variant/cobalt/v_ak47.mdl", SKIN_COL_VALORANT },
+            { "Primordium Gold (Золотой)", "Primordium Gold", "primordium/variant/gold", "models/custom_skins/ak47/primordium/variant/gold/v_ak47.mdl", SKIN_COL_VALORANT },
+            { "Primordium Venom (Ядовитый)", "Primordium Venom", "primordium/variant/venom", "models/custom_skins/ak47/primordium/variant/venom/v_ak47.mdl", SKIN_COL_VALORANT },
+            { "Dragon", "Dragon", "dragon", "models/custom_skins/ak47/dragon/v_ak47.mdl", SKIN_COL_VALORANT },
+            // CS:GO
+            { "AK-47 | Point Disarray", "AK-47 | Point Disarray", "csgo_point_disarray", "models/custom_skins/ak47/csgo_point_disarray/v_ak47.mdl", SKIN_COL_CSGO },
+            { "AK-47 | Silver Dragon (CF)", "AK-47 | Silver Dragon (CF)", "csgo_silver_dragon", "models/custom_skins/ak47/csgo_silver_dragon/v_ak47.mdl", SKIN_COL_CSGO },
+            // Default
+            { "Дефолтный AK-47", "Default AK-47", "default", "models/v_ak47.mdl", SKIN_COL_DEFAULT }
         },
         WEAPON_GROUP_RIFLES
     },
     {
-        "M4A1", "M4A1", "m4a1", 5,
+        "M4A1", "M4A1", "m4a1", 8,
         {
-            { "Reaver Default (Жнец Стандарт)", "Reaver Default", "reaver/variant/default", "models/custom_skins/m4a1/reaver/variant/default/v_m4a1.mdl" },
-            { "Reaver Black (Жнец Тёмный)", "Reaver Black", "reaver/variant/black", "models/custom_skins/m4a1/reaver/variant/black/v_m4a1.mdl" },
-            { "Reaver Red (Жнец Красный)", "Reaver Red", "reaver/variant/red", "models/custom_skins/m4a1/reaver/variant/red/v_m4a1.mdl" },
-            { "Reaver White (Жнец Белый)", "Reaver White", "reaver/variant/white", "models/custom_skins/m4a1/reaver/variant/white/v_m4a1.mdl" },
-            { "Дефолтный M4A1", "Default M4A1", "default", "models/v_m4a1.mdl" }
+            // Valorant
+            { "Reaver Default (Жнец Стандарт)", "Reaver Default", "reaver/variant/default", "models/custom_skins/m4a1/reaver/variant/default/v_m4a1.mdl", SKIN_COL_VALORANT },
+            { "Reaver Black (Жнец Тёмный)", "Reaver Black", "reaver/variant/black", "models/custom_skins/m4a1/reaver/variant/black/v_m4a1.mdl", SKIN_COL_VALORANT },
+            { "Reaver Red (Жнец Красный)", "Reaver Red", "reaver/variant/red", "models/custom_skins/m4a1/reaver/variant/red/v_m4a1.mdl", SKIN_COL_VALORANT },
+            { "Reaver White (Жнец Белый)", "Reaver White", "reaver/variant/white", "models/custom_skins/m4a1/reaver/variant/white/v_m4a1.mdl", SKIN_COL_VALORANT },
+            // CS:GO
+            { "M4A1-S | Blue Phosphor", "M4A1-S | Blue Phosphor", "csgo_blue_phosphor", "models/custom_skins/m4a1/csgo_blue_phosphor/v_m4a1.mdl", SKIN_COL_CSGO },
+            { "M4A1-S | Hyper Beast", "M4A1-S | Hyper Beast", "csgo_hyper_beast", "models/custom_skins/m4a1/csgo_hyper_beast/v_m4a1.mdl", SKIN_COL_CSGO },
+            { "M4A4 | Dragon King", "M4A4 | Dragon King", "csgo_dragon_king", "models/custom_skins/m4a1/csgo_dragon_king/v_m4a1.mdl", SKIN_COL_CSGO },
+            // Default
+            { "Дефолтный M4A1", "Default M4A1", "default", "models/v_m4a1.mdl", SKIN_COL_DEFAULT }
         },
         WEAPON_GROUP_RIFLES
     },
     {
         "FAMAS", "FAMAS", "famas", 2,
         {
-            { "Custom FAMAS", "Custom FAMAS", "custom", "models/custom_skins/famas/custom/v_famas.mdl" },
-            { "Дефолтный FAMAS", "Default FAMAS", "default", "models/v_famas.mdl" }
+            { "Custom FAMAS", "Custom FAMAS", "custom", "models/custom_skins/famas/custom/v_famas.mdl", SKIN_COL_VALORANT },
+            { "Дефолтный FAMAS", "Default FAMAS", "default", "models/v_famas.mdl", SKIN_COL_DEFAULT }
         },
         WEAPON_GROUP_RIFLES
     },
     {
         "Scout", "Scout", "scout", 2,
         {
-            { "Custom Scout", "Custom Scout", "custom", "models/custom_skins/scout/custom/v_scout.mdl" },
-            { "Дефолтный Scout", "Default Scout", "default", "models/v_scout.mdl" }
+            { "Custom Scout", "Custom Scout", "custom", "models/custom_skins/scout/custom/v_scout.mdl", SKIN_COL_VALORANT },
+            { "Дефолтный Scout", "Default Scout", "default", "models/v_scout.mdl", SKIN_COL_DEFAULT }
         },
         WEAPON_GROUP_RIFLES
     },
     {
         "AWP", "AWP", "awp", 2,
         {
-            { "Custom AWP", "Custom AWP", "custom", "models/custom_skins/awp/custom/v_awp.mdl" },
-            { "Дефолтный AWP", "Default AWP", "default", "models/v_awp.mdl" }
+            { "Custom AWP", "Custom AWP", "custom", "models/custom_skins/awp/custom/v_awp.mdl", SKIN_COL_VALORANT },
+            { "Дефолтный AWP", "Default AWP", "default", "models/v_awp.mdl", SKIN_COL_DEFAULT }
         },
         WEAPON_GROUP_RIFLES
     },
     {
         "M3 Super90", "M3 Super90", "m3", 2,
         {
-            { "Bucky", "Bucky", "bucky", "models/custom_skins/m3/bucky/v_m3.mdl" },
-            { "Дефолтный M3 Super90", "Default M3 Super90", "default", "models/v_m3.mdl" }
+            { "Bucky", "Bucky", "bucky", "models/custom_skins/m3/bucky/v_m3.mdl", SKIN_COL_VALORANT },
+            { "Дефолтный M3 Super90", "Default M3 Super90", "default", "models/v_m3.mdl", SKIN_COL_DEFAULT }
         },
         WEAPON_GROUP_RIFLES
     },
@@ -116,25 +149,25 @@ static const WeaponSkinCategory s_WeaponCategories[] = {
     {
         "Desert Eagle", "Desert Eagle", "deagle", 2,
         {
-            { "Custom Desert Eagle", "Custom Desert Eagle", "custom", "models/custom_skins/deagle/custom/v_deagle.mdl" },
-            { "Дефолтный Desert Eagle", "Default Desert Eagle", "default", "models/v_deagle.mdl" }
+            { "Custom Desert Eagle", "Custom Desert Eagle", "custom", "models/custom_skins/deagle/custom/v_deagle.mdl", SKIN_COL_VALORANT },
+            { "Дефолтный Desert Eagle", "Default Desert Eagle", "default", "models/v_deagle.mdl", SKIN_COL_DEFAULT }
         },
         WEAPON_GROUP_PISTOLS
     },
     {
         "USP", "USP", "usp", 3,
         {
-            { "Reaver Ghost (Жнец)", "Reaver Ghost", "reaver", "models/custom_skins/usp/reaver/v_usp.mdl" },
-            { "Custom USP", "Custom USP", "custom", "models/custom_skins/usp/custom/v_usp.mdl" },
-            { "Дефолтный USP", "Default USP", "default", "models/v_usp.mdl" }
+            { "Reaver Ghost (Жнец)", "Reaver Ghost", "reaver", "models/custom_skins/usp/reaver/v_usp.mdl", SKIN_COL_VALORANT },
+            { "Custom USP", "Custom USP", "custom", "models/custom_skins/usp/custom/v_usp.mdl", SKIN_COL_VALORANT },
+            { "Дефолтный USP", "Default USP", "default", "models/v_usp.mdl", SKIN_COL_DEFAULT }
         },
         WEAPON_GROUP_PISTOLS
     },
     {
         "Glock-18", "Glock-18", "glock18", 2,
         {
-            { "Custom Glock-18", "Custom Glock-18", "custom", "models/custom_skins/glock18/custom/v_glock18.mdl" },
-            { "Дефолтный Glock-18", "Default Glock-18", "default", "models/v_glock18.mdl" }
+            { "Custom Glock-18", "Custom Glock-18", "custom", "models/custom_skins/glock18/custom/v_glock18.mdl", SKIN_COL_VALORANT },
+            { "Дефолтный Glock-18", "Default Glock-18", "default", "models/v_glock18.mdl", SKIN_COL_DEFAULT }
         },
         WEAPON_GROUP_PISTOLS
     }
@@ -146,7 +179,207 @@ static float s_flModelPitch = 0.0f;
 static float s_flModelZoom = 1.0f;
 static bool  s_bViewportHovered = false;
 
-static void EquipWeaponSkin(const char* wpnId, const char* sId, bool bAutoKill)
+static int CountSkinsInCollection(const WeaponSkinCategory& cat, int col)
+{
+    int count = 0;
+    for (int i = 0; i < cat.skinCount; ++i)
+    {
+        if ((int)cat.skins[i].collection == col)
+            ++count;
+    }
+    return count;
+}
+
+static int FindFirstSkinInCollection(const WeaponSkinCategory& cat, int col)
+{
+    for (int i = 0; i < cat.skinCount; ++i)
+    {
+        if ((int)cat.skins[i].collection == col)
+            return i;
+    }
+    for (int i = 0; i < cat.skinCount; ++i)
+    {
+        if (cat.skins[i].collection == SKIN_COL_DEFAULT)
+            return i;
+    }
+    return 0;
+}
+
+static int FindEquippedCollection(const WeaponSkinCategory& cat, const char* equippedId)
+{
+    if (!equippedId || !equippedId[0] || strcmp(equippedId, "default") == 0)
+        return -1;
+    for (int i = 0; i < cat.skinCount; ++i)
+    {
+        if (strcmp(cat.skins[i].skinId, equippedId) == 0)
+        {
+            if (cat.skins[i].collection == SKIN_COL_VALORANT || cat.skins[i].collection == SKIN_COL_CSGO)
+                return (int)cat.skins[i].collection;
+            return -1;
+        }
+    }
+    return -1;
+}
+
+static int GroupToSlotBit(int group)
+{
+    if (group == WEAPON_GROUP_RIFLES)  return 1;
+    if (group == WEAPON_GROUP_PISTOLS) return 2;
+    return 4; // WEAPON_GROUP_KNIVES
+}
+
+static bool IsGroupRotating(int group)
+{
+    int bit = GroupToSlotBit(group);
+    bool bDep = g_MasterSettings.auto_deploy_skins && ((g_MasterSettings.skin_rot_deploy_slots & bit) != 0);
+    bool bKill = g_MasterSettings.auto_kill_skins && ((g_MasterSettings.skin_rot_kill_slots & bit) != 0);
+    return (bDep || bKill);
+}
+
+static void EnsureAllPoolsInitialized(void)
+{
+    for (int w = 0; w < s_NumWeaponCategories; ++w)
+    {
+        const WeaponSkinCategory& cat = s_WeaponCategories[w];
+        if (!MasterMenu_IsSkinPoolConfigured(cat.weaponId))
+        {
+            const char* customIds[32];
+            int customCount = 0;
+            for (int i = 0; i < cat.skinCount && customCount < 32; ++i)
+            {
+                if (cat.skins[i].collection != SKIN_COL_DEFAULT)
+                    customIds[customCount++] = cat.skins[i].skinId;
+            }
+            MasterMenu_InitSkinPool(cat.weaponId, customIds, customCount);
+        }
+    }
+}
+
+static int CountPoolSkinsInCollection(const WeaponSkinCategory& cat, int col)
+{
+    int count = 0;
+    for (int i = 0; i < cat.skinCount; ++i)
+    {
+        if ((int)cat.skins[i].collection == col &&
+            MasterMenu_IsSkinInPool(cat.weaponId, cat.skins[i].skinId))
+            ++count;
+    }
+    return count;
+}
+
+static int CountPoolSkinsForCategory(const WeaponSkinCategory& cat)
+{
+    int count = 0;
+    for (int i = 0; i < cat.skinCount; ++i)
+    {
+        if (MasterMenu_IsSkinInPool(cat.weaponId, cat.skins[i].skinId))
+            ++count;
+    }
+    return count;
+}
+
+static void DrawPoolCheckbox(ImDrawList* dl, const ImVec2& minPos, float boxSize, int state, const ImVec4& accentCol, const TacPalette& p, float scale)
+{
+    // state: 0 = off, 1 = on (check), 2 = mixed (dash)
+    ImVec2 maxPos(minPos.x + boxSize, minPos.y + boxSize);
+    float rounding = 3.0f * scale;
+    if (state == 1)
+    {
+        dl->AddRectFilled(minPos, maxPos, ImGui::GetColorU32(accentCol), rounding);
+        dl->AddRect(minPos, maxPos, ImGui::GetColorU32(accentCol), rounding, 0, 1.0f);
+        ImU32 fgCol = MasterTheme_IsDark() ? IM_COL32(16, 18, 22, 255) : IM_COL32(255, 255, 255, 255);
+        ImVec2 a(minPos.x + boxSize * 0.22f, minPos.y + boxSize * 0.52f);
+        ImVec2 b(minPos.x + boxSize * 0.43f, minPos.y + boxSize * 0.74f);
+        ImVec2 c(minPos.x + boxSize * 0.78f, minPos.y + boxSize * 0.28f);
+        dl->AddLine(a, b, fgCol, ImMax(1.5f, 1.8f * scale));
+        dl->AddLine(b, c, fgCol, ImMax(1.5f, 1.8f * scale));
+    }
+    else if (state == 2)
+    {
+        ImVec4 bg = ImVec4(accentCol.x, accentCol.y, accentCol.z, 0.22f);
+        dl->AddRectFilled(minPos, maxPos, ImGui::GetColorU32(bg), rounding);
+        dl->AddRect(minPos, maxPos, ImGui::GetColorU32(accentCol), rounding, 0, 1.25f);
+        float yMid = (minPos.y + maxPos.y) * 0.5f;
+        dl->AddLine(ImVec2(minPos.x + boxSize * 0.24f, yMid),
+                    ImVec2(maxPos.x - boxSize * 0.24f, yMid),
+                    ImGui::GetColorU32(accentCol), ImMax(1.5f, 1.8f * scale));
+    }
+    else
+    {
+        dl->AddRectFilled(minPos, maxPos, ImGui::GetColorU32(p.Well), rounding);
+        dl->AddRect(minPos, maxPos, ImGui::GetColorU32(p.BorderInk), rounding, 0, 1.15f);
+    }
+}
+
+static bool DrawSlotPillsRow(const char* idPrefix, const char* rowLabel, int* pMask, float rowW, float rowH,
+                             const TacPalette& p, ImFont* regFont, ImFont* boldFont, float scale)
+{
+    bool changed = false;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImVec2 rowStart = ImGui::GetCursorScreenPos();
+
+    float lblW = 58.0f * scale;
+    float gap = 5.0f * scale;
+    float pillsAvailW = ImMax(30.0f, rowW - lblW - gap);
+    float pillGap = 5.0f * scale;
+    float pillW = floorf((pillsAvailW - pillGap * 2.0f) / 3.0f);
+
+    float lblFontSize = ImMin(regFont->FontSize, 12.0f * scale);
+    Tac_DrawTruncatedText(dl, regFont, lblFontSize,
+                          ImVec2(rowStart.x, rowStart.y + (rowH - lblFontSize) * 0.5f),
+                          lblW - 2.0f * scale, ImGui::GetColorU32(p.InkSoft), rowLabel, nullptr);
+
+    const char* slotNames[3] = {
+        Loc("Винтовки", "Rifles"),
+        Loc("Пистолеты", "Pistols"),
+        Loc("Нож", "Knife")
+    };
+    const int slotBits[3] = { 1, 2, 4 };
+
+    ImGui::PushID(idPrefix);
+    for (int i = 0; i < 3; ++i)
+    {
+        float px = rowStart.x + lblW + gap + (float)i * (pillW + pillGap);
+        float pw = (i == 2) ? ImMax(10.0f, (rowStart.x + rowW) - px) : pillW;
+        ImVec2 pMin(px, rowStart.y);
+        ImVec2 pMax(px + pw, rowStart.y + rowH);
+
+        ImGui::SetCursorScreenPos(pMin);
+        ImGui::PushID(i);
+        bool clicked = ImGui::InvisibleButton("##slot_pill", ImVec2(pw, rowH));
+        bool hovered = ImGui::IsItemHovered();
+        ImGui::PopID();
+
+        bool isOn = ((*pMask) & slotBits[i]) != 0;
+        ImVec4 bgCol = isOn ? p.Accent : (hovered ? p.PanelHi : p.Well);
+        ImVec4 bdCol = isOn ? p.Accent : (hovered ? p.Accent : p.LineSoft);
+        ImVec4 fgCol = isOn ? p.AccentText : (hovered ? p.Ink : p.Muted);
+
+        dl->AddRectFilled(pMin, pMax, ImGui::GetColorU32(bgCol), 3.0f * scale);
+        dl->AddRect(pMin, pMax, ImGui::GetColorU32(bdCol), 3.0f * scale, 0, 1.0f);
+
+        ImFont* fnt = isOn ? boldFont : regFont;
+        float fSize = ImMin(fnt->FontSize, 11.5f * scale);
+        ImVec2 tSz = fnt->CalcTextSizeA(fSize, FLT_MAX, 0.0f, slotNames[i]);
+        float tx = pMin.x + ImMax(4.0f * scale, (pw - tSz.x) * 0.5f);
+        float ty = pMin.y + (rowH - fSize) * 0.5f;
+        Tac_DrawTruncatedText(dl, fnt, fSize, ImVec2(tx, ty), pw - 6.0f * scale, ImGui::GetColorU32(fgCol), slotNames[i], nullptr);
+
+        if (clicked)
+        {
+            MasterMenu_PlayClickSFX();
+            *pMask ^= slotBits[i];
+            changed = true;
+        }
+    }
+    ImGui::PopID();
+
+    ImGui::SetCursorScreenPos(ImVec2(rowStart.x, rowStart.y + rowH));
+    ImGui::Dummy(ImVec2(0.0f, 0.0f));
+    return changed;
+}
+
+static void EquipWeaponSkin(const char* wpnId, const char* sId)
 {
     if (!wpnId || !wpnId[0])
         return;
@@ -161,9 +394,28 @@ static void EquipWeaponSkin(const char* wpnId, const char* sId, bool bAutoKill)
 
     MasterMenu_SetEquippedSkin(wpnId, safeId);
     MasterMenu_SaveConfig();
+}
 
-    if (bAutoKill)
-        ExecCmd("kill");
+static void SelectWeaponCategory(int nextCat, int& catIdx, int& skinIdx, int& colIdx)
+{
+    catIdx = nextCat;
+    const WeaponSkinCategory& cat = s_WeaponCategories[catIdx];
+
+    // If current collection has no skins for this weapon, fall back to Valorant
+    if (CountSkinsInCollection(cat, colIdx) == 0)
+    {
+        int altCol = (colIdx == SKIN_COL_VALORANT) ? SKIN_COL_CSGO : SKIN_COL_VALORANT;
+        if (CountSkinsInCollection(cat, altCol) > 0)
+            colIdx = altCol;
+        else
+            colIdx = SKIN_COL_VALORANT;
+    }
+
+    skinIdx = FindFirstSkinInCollection(cat, colIdx);
+    g_MasterSettings.selected_skin_cat = catIdx;
+    g_MasterSettings.selected_skin_idx = skinIdx;
+    g_MasterSettings.selected_skin_collection = colIdx;
+    MasterMenu_MarkDirty(true);
 }
 
 void DrawTab_Skins(float scale, bool* pbWaitingInspectBind)
@@ -184,11 +436,20 @@ void DrawTab_Skins(float scale, bool* pbWaitingInspectBind)
 
     bool& bAutoDeploy = g_MasterSettings.auto_deploy_skins;
     bool& bAutoKill = g_MasterSettings.auto_kill_skins;
+    bool bAnyRotationOn = (bAutoDeploy || bAutoKill);
+
+    if (bAnyRotationOn)
+        EnsureAllPoolsInitialized();
 
     int catIdx = g_MasterSettings.selected_skin_cat;
     if (catIdx < 0 || catIdx >= s_NumWeaponCategories)
         catIdx = 0;
     g_MasterSettings.selected_skin_cat = catIdx;
+
+    int colIdx = g_MasterSettings.selected_skin_collection;
+    if (colIdx != SKIN_COL_VALORANT && colIdx != SKIN_COL_CSGO)
+        colIdx = SKIN_COL_VALORANT;
+    g_MasterSettings.selected_skin_collection = colIdx;
 
     int skinIdx = g_MasterSettings.selected_skin_idx;
     if (skinIdx < 0 || skinIdx >= s_WeaponCategories[catIdx].skinCount)
@@ -200,7 +461,7 @@ void DrawTab_Skins(float scale, bool* pbWaitingInspectBind)
     // -------------------------------------------------------------------------
     if (Tac_BeginModuleCard("skins_cat", Loc("КАТАЛОГ СКИНОВ", "SKIN CATALOG"), leftW, availH, ImGuiWindowFlags_NoScrollbar))
     {
-        // 1. Group Bar (Rifles | Pistols | Knives)
+        // 1. Level 1 Group Bar (Rifles | Pistols | Knives)
         int activeGroup = (int)s_WeaponCategories[catIdx].group;
         const char* groupNames[3] = {
             Loc("Винтовки", "Rifles"),
@@ -214,19 +475,13 @@ void DrawTab_Skins(float scale, bool* pbWaitingInspectBind)
             {
                 if (s_WeaponCategories[w].group == (WeaponGroupType)activeGroup)
                 {
-                    catIdx = w;
-                    skinIdx = 0;
-                    g_MasterSettings.selected_skin_cat = w;
-                    g_MasterSettings.selected_skin_idx = 0;
-                    MasterMenu_MarkDirty(true);
-                    if (bAutoDeploy)
-                        EquipWeaponSkin(s_WeaponCategories[w].weaponId, s_WeaponCategories[w].skins[0].skinId, bAutoKill);
+                    SelectWeaponCategory(w, catIdx, skinIdx, colIdx);
                     break;
                 }
             }
         }
 
-        // 2. Horizontal Weapon Chips (skipped for Knives so all height goes to knife skins)
+        // 2. Level 2 Horizontal Weapon Chips (skipped for Knives so all height goes to knife skins)
         if (activeGroup != WEAPON_GROUP_KNIVES)
         {
             const char* chipNames[8] = { nullptr };
@@ -263,30 +518,42 @@ void DrawTab_Skins(float scale, bool* pbWaitingInspectBind)
                     int nextCat = chipCatIndices[activeChipIdx];
                     if (nextCat != catIdx)
                     {
-                        catIdx = nextCat;
-                        skinIdx = 0;
-                        g_MasterSettings.selected_skin_cat = nextCat;
-                        g_MasterSettings.selected_skin_idx = 0;
-                        MasterMenu_MarkDirty(true);
-                        if (bAutoDeploy)
-                            EquipWeaponSkin(s_WeaponCategories[nextCat].weaponId, s_WeaponCategories[nextCat].skins[0].skinId, bAutoKill);
+                        SelectWeaponCategory(nextCat, catIdx, skinIdx, colIdx);
                     }
                 }
 
-                // Draw subtle Accent dot on chips that have a non-default skin equipped
+                // Draw pool count badge (when rotation is active for this slot) or equipped Accent dot
                 ImDrawList* dl = ImGui::GetWindowDrawList();
+                bool bGroupRot = IsGroupRotating(activeGroup);
                 for (int c = 0; c < chipCount; ++c)
                 {
-                    const char* eq = MasterMenu_GetEquippedSkin(s_WeaponCategories[chipCatIndices[c]].weaponId);
-                    if (eq && eq[0] && strcmp(eq, "default") != 0)
+                    const WeaponSkinCategory& chipCat = s_WeaponCategories[chipCatIndices[c]];
+                    int col = c % cols;
+                    int row = c / cols;
+                    float x1 = gridStart.x + (float)col * (chipW + chipGap) + chipW;
+                    float y0 = gridStart.y + (float)row * (chipH + itemSpY);
+
+                    if (bGroupRot)
                     {
-                        int col = c % cols;
-                        int row = c / cols;
-                        float x1 = gridStart.x + (float)col * (chipW + chipGap) + chipW;
-                        float y0 = gridStart.y + (float)row * (chipH + itemSpY);
-                        ImVec2 dotCenter(x1 - 6.0f * scale, y0 + 6.0f * scale);
-                        ImVec4 dotCol = (c == activeChipIdx) ? p.AccentText : p.Accent;
-                        dl->AddCircleFilled(dotCenter, 2.8f * scale, ImGui::GetColorU32(dotCol));
+                        int poolCnt = CountPoolSkinsForCategory(chipCat);
+                        char pBuf[16];
+                        snprintf(pBuf, sizeof(pBuf), "%d", poolCnt);
+                        float pSize = ImMin(monoBold->FontSize, 10.0f * scale);
+                        ImVec2 pSz = monoBold->CalcTextSizeA(pSize, FLT_MAX, 0.0f, pBuf);
+                        ImVec4 numCol = (c == activeChipIdx) ? p.AccentText : ((poolCnt >= 2) ? p.Accent : p.Muted);
+                        dl->AddText(monoBold, pSize,
+                                    ImVec2(x1 - pSz.x - 5.0f * scale, y0 + 3.0f * scale),
+                                    ImGui::GetColorU32(numCol), pBuf);
+                    }
+                    else
+                    {
+                        const char* eq = MasterMenu_GetEquippedSkin(chipCat.weaponId);
+                        if (eq && eq[0] && strcmp(eq, "default") != 0)
+                        {
+                            ImVec2 dotCenter(x1 - 6.0f * scale, y0 + 6.0f * scale);
+                            ImVec4 dotCol = (c == activeChipIdx) ? p.AccentText : p.Accent;
+                            dl->AddCircleFilled(dotCenter, 2.8f * scale, ImGui::GetColorU32(dotCol));
+                        }
                     }
                 }
             }
@@ -296,160 +563,461 @@ void DrawTab_Skins(float scale, bool* pbWaitingInspectBind)
         const WeaponSkinCategory& activeCat = s_WeaponCategories[catIdx];
         if (skinIdx < 0 || skinIdx >= activeCat.skinCount)
         {
-            skinIdx = 0;
-            g_MasterSettings.selected_skin_idx = 0;
+            skinIdx = FindFirstSkinInCollection(activeCat, colIdx);
+            g_MasterSettings.selected_skin_idx = skinIdx;
         }
-        const CustomSkinItem& curSkin = activeCat.skins[skinIdx];
         const char* equippedForCat = MasterMenu_GetEquippedSkin(activeCat.weaponId);
+        int equippedCol = FindEquippedCollection(activeCat, equippedForCat);
+        int countVal = CountSkinsInCollection(activeCat, SKIN_COL_VALORANT);
+        int countCsgo = CountSkinsInCollection(activeCat, SKIN_COL_CSGO);
+        bool bActiveCatRotating = IsGroupRotating((int)activeCat.group);
+        int poolCountVal = bActiveCatRotating ? CountPoolSkinsInCollection(activeCat, SKIN_COL_VALORANT) : 0;
+        int poolCountCsgo = bActiveCatRotating ? CountPoolSkinsInCollection(activeCat, SKIN_COL_CSGO) : 0;
+        int poolTotalCat = bActiveCatRotating ? CountPoolSkinsForCategory(activeCat) : 0;
 
         // 3. Dynamic Pinned Footer Height Calculation (never clips!)
         float insideW = ImMax(1.0f, ImGui::GetContentRegionAvail().x);
         float insideH = ImMax(1.0f, ImGui::GetContentRegionAvail().y);
         float itemSpY = ImGui::GetStyle().ItemSpacing.y;
 
-        bool twoColToggles = (insideW >= 320.0f * scale);
+        bool twoColToggles = (insideW >= 360.0f * scale);
         float toggleH = 26.0f * scale;
-        float togglesH = twoColToggles ? toggleH : (toggleH * 2.0f + itemSpY);
-        float divGap = 9.0f * scale;
-        float ctaGap = 9.0f * scale;
+        float togglesH = twoColToggles ? toggleH : (toggleH * 2.0f + 4.0f * scale);
+
+        int slotRowCount = (bAutoDeploy ? 1 : 0) + (bAutoKill ? 1 : 0);
+        float rotGap = 6.0f * scale;
+        float slotRowH = 24.0f * scale;
+        float slotRowSp = 4.0f * scale;
+        float orderRowH = 24.0f * scale;
+        float rotExtraH = 0.0f;
+        if (slotRowCount > 0)
+        {
+            rotExtraH = rotGap + (float)slotRowCount * slotRowH + (float)(slotRowCount - 1) * slotRowSp + rotGap + orderRowH;
+        }
+
+        float divGap = 8.0f * scale;
+        float ctaGap = 8.0f * scale;
         float ctaH = 34.0f * scale;
         float footerBottomPad = 4.0f * scale;
-        float footerH = divGap + togglesH + ctaGap + ctaH + footerBottomPad;
+        float footerH = divGap + togglesH + rotExtraH + ctaGap + ctaH + footerBottomPad;
 
-        float listH = ImMax(60.0f * scale, insideH - footerH - itemSpY);
+        float listBoxH = ImMax(110.0f * scale, insideH - footerH - itemSpY);
 
-        // 4. Dedicated Scrollable Skin List
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(6.0f * scale, 6.0f * scale));
-        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(6.0f * scale, 5.0f * scale));
+        // 4. Recessed Skin Container with Level 3 Collection Sub-Tabs pinned at top
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 0.0f));
         ImGui::PushStyleColor(ImGuiCol_ChildBg, p.Well);
         ImGui::PushStyleColor(ImGuiCol_Border, p.BorderInk);
 
-        if (ImGui::BeginChild("SkinListScroll", ImVec2(-1.0f, listH), ImGuiChildFlags_Borders, 0))
+        if (ImGui::BeginChild("SkinPanelWell", ImVec2(-1.0f, listBoxH), ImGuiChildFlags_Borders, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse))
         {
-            ImDrawList* ldl = ImGui::GetWindowDrawList();
-            float rowH = 30.0f * scale;
+            ImDrawList* wdl = ImGui::GetWindowDrawList();
+            ImVec2 wellPos = ImGui::GetWindowPos();
+            float wellW = ImGui::GetWindowWidth();
+            float subTabH = 30.0f * scale;
 
-            for (int v = 0; v < activeCat.skinCount; ++v)
+            // Collection sub-tab accents (Valorant = Accent red/green, CS:GO = Tactical Gold/Amber)
+            ImVec4 colAccent[2] = {
+                p.Accent,
+                MasterTheme_IsDark() ? ImVec4(1.00f, 0.69f, 0.13f, 1.0f) : ImVec4(0.78f, 0.45f, 0.00f, 1.0f)
+            };
+            const char* colLabels[2] = { "VALORANT", "CS:GO" };
+            int colCounts[2] = { countVal, countCsgo };
+            int colPoolCounts[2] = { poolCountVal, poolCountCsgo };
+
+            // Header bar background
+            ImVec4 stripBg = MasterTheme_IsDark()
+                ? ImVec4(p.Well.x * 0.72f, p.Well.y * 0.72f, p.Well.z * 0.72f, 1.0f)
+                : ImVec4(p.Well.x * 0.90f, p.Well.y * 0.90f, p.Well.z * 0.90f, 1.0f);
+            wdl->AddRectFilled(wellPos, ImVec2(wellPos.x + wellW, wellPos.y + subTabH), ImGui::GetColorU32(stripBg));
+
+            float tabW = floorf(wellW * 0.5f);
+            for (int t = 0; t < 2; ++t)
             {
-                const CustomSkinItem& item = activeCat.skins[v];
-                float rowW = ImMax(1.0f, ImGui::GetContentRegionAvail().x);
-                ImVec2 rPos = ImGui::GetCursorScreenPos();
+                float tx0 = wellPos.x + (t == 0 ? 0.0f : tabW);
+                float tw = (t == 0) ? tabW : (wellW - tabW);
+                bool isActive = (colIdx == t);
+                bool hasEquippedHere = (equippedCol == t);
+                bool isEmpty = (colCounts[t] == 0);
 
-                ImGui::PushID(v);
-                bool clicked = ImGui::InvisibleButton("##skin_row", ImVec2(rowW, rowH));
+                ImGui::SetCursorScreenPos(ImVec2(tx0, wellPos.y));
+                ImGui::PushID(1000 + t);
+                bool clicked = ImGui::InvisibleButton("##col_subtab", ImVec2(tw, subTabH));
                 bool hovered = ImGui::IsItemHovered();
-                bool dblClicked = hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
-
-                bool isSelected = (skinIdx == v);
-                bool isEquipped = (equippedForCat && equippedForCat[0])
-                                      ? (strcmp(equippedForCat, item.skinId) == 0)
-                                      : (strcmp(item.skinId, "default") == 0);
-
-                ImVec4 rowBg = isSelected ? p.HeaderBg : (hovered ? p.PanelHi : p.Panel);
-                ImVec4 rowBorder = isSelected ? p.Accent : (hovered ? p.Accent : p.LineSoft);
-                ImVec4 rowText = isSelected ? p.HeaderText : (hovered ? p.Ink : p.InkSoft);
-
-                ldl->AddRectFilled(rPos, ImVec2(rPos.x + rowW, rPos.y + rowH), ImGui::GetColorU32(rowBg));
-                if (isSelected)
-                {
-                    ldl->AddRectFilled(rPos, ImVec2(rPos.x + 3.5f * scale, rPos.y + rowH), ImGui::GetColorU32(p.Accent));
-                }
-                ldl->AddRect(rPos, ImVec2(rPos.x + rowW, rPos.y + rowH), ImGui::GetColorU32(rowBorder), 0.0f, 0, isSelected ? 1.5f : 1.0f);
-
-                float rightReserve = 10.0f * scale;
-                if (isEquipped)
-                {
-                    const char* badgeTxt = Loc("НАДЕТ", "EQUIPPED");
-                    float badgeFontSize = ImMin(monoBold->FontSize, 11.5f * scale);
-                    ImVec2 bSz = monoBold->CalcTextSizeA(badgeFontSize, FLT_MAX, 0.0f, badgeTxt);
-                    float bPadX = 6.0f * scale;
-                    float bW = bSz.x + bPadX * 2.0f;
-                    float bH = 18.0f * scale;
-                    float bX = rPos.x + rowW - 8.0f * scale - bW;
-                    float bY = rPos.y + (rowH - bH) * 0.5f;
-
-                    ImVec4 badgeBg = p.Success;
-                    ImVec4 badgeFg = MasterTheme_IsDark() ? ImVec4(0.031f, 0.071f, 0.039f, 1.0f) : ImVec4(1.0f, 1.0f, 1.0f, 1.0f);
-                    ldl->AddRectFilled(ImVec2(bX, bY), ImVec2(bX + bW, bY + bH), ImGui::GetColorU32(badgeBg));
-                    ldl->AddText(monoBold, badgeFontSize,
-                                 ImVec2(bX + bPadX, bY + (bH - badgeFontSize) * 0.5f),
-                                 ImGui::GetColorU32(badgeFg), badgeTxt);
-                    rightReserve = (rPos.x + rowW) - bX + 8.0f * scale;
-                }
-
-                const char* skinName = Loc(item.name, item.name_en);
-                ImFont* nameFont = isSelected ? boldFont : regFont;
-                float textX = rPos.x + 10.0f * scale;
-                float textY = rPos.y + (rowH - nameFont->FontSize) * 0.5f;
-                float maxTextW = ImMax(0.0f, (rPos.x + rowW - rightReserve) - textX);
-
-                bool truncated = false;
-                Tac_DrawTruncatedText(ldl, nameFont, nameFont->FontSize,
-                                      ImVec2(textX, textY), maxTextW,
-                                      ImGui::GetColorU32(rowText), skinName, &truncated);
-                if (truncated && hovered)
-                {
-                    ImGui::BeginTooltip();
-                    ImGui::TextUnformatted(skinName);
-                    ImGui::EndTooltip();
-                }
-
-                if (dblClicked)
-                {
-                    skinIdx = v;
-                    g_MasterSettings.selected_skin_idx = v;
-                    EquipWeaponSkin(activeCat.weaponId, item.skinId, bAutoKill);
-                }
-                else if (clicked)
-                {
-                    skinIdx = v;
-                    g_MasterSettings.selected_skin_idx = v;
-                    MasterMenu_MarkDirty(true);
-                    if (bAutoDeploy)
-                        EquipWeaponSkin(activeCat.weaponId, item.skinId, bAutoKill);
-                }
-
                 ImGui::PopID();
+
+                if (isActive)
+                {
+                    wdl->AddRectFilled(ImVec2(tx0, wellPos.y), ImVec2(tx0 + tw, wellPos.y + subTabH), ImGui::GetColorU32(p.Panel));
+                    // Crisp colored bottom indicator bar
+                    wdl->AddRectFilled(ImVec2(tx0, wellPos.y + subTabH - 2.5f * scale),
+                                       ImVec2(tx0 + tw, wellPos.y + subTabH),
+                                       ImGui::GetColorU32(colAccent[t]));
+                }
+                else if (hovered)
+                {
+                    wdl->AddRectFilled(ImVec2(tx0, wellPos.y), ImVec2(tx0 + tw, wellPos.y + subTabH),
+                                       ImGui::GetColorU32(ImVec4(p.PanelHi.x, p.PanelHi.y, p.PanelHi.z, 0.55f)));
+                }
+
+                // Vertical divider between the two tabs
+                if (t == 1)
+                {
+                    wdl->AddLine(ImVec2(tx0, wellPos.y + 5.0f * scale),
+                                 ImVec2(tx0, wellPos.y + subTabH - 5.0f * scale),
+                                 ImGui::GetColorU32(p.BorderInk), 1.0f);
+                }
+
+                // Label + count badge centered horizontally
+                char countTxt[24];
+                if (bActiveCatRotating)
+                    snprintf(countTxt, sizeof(countTxt), "%d/%d", colPoolCounts[t], colCounts[t]);
+                else
+                    snprintf(countTxt, sizeof(countTxt), "%d", colCounts[t]);
+                float lblSize = ImMin(monoBold->FontSize, 12.0f * scale);
+                float cntSize = ImMin(monoBold->FontSize, 10.5f * scale);
+                ImVec2 lblSz = monoBold->CalcTextSizeA(lblSize, FLT_MAX, 0.0f, colLabels[t]);
+                ImVec2 cntSz = monoBold->CalcTextSizeA(cntSize, FLT_MAX, 0.0f, countTxt);
+
+                float dotReserve = hasEquippedHere ? (10.0f * scale) : 0.0f;
+                float badgePadX = 5.0f * scale;
+                float badgeW = cntSz.x + badgePadX * 2.0f;
+                float badgeH = 16.0f * scale;
+                float innerGap = 6.0f * scale;
+                float totalW = dotReserve + lblSz.x + innerGap + badgeW;
+                float startX = tx0 + (tw - totalW) * 0.5f;
+
+                if (hasEquippedHere)
+                {
+                    ImVec2 dC(startX + 3.0f * scale, wellPos.y + subTabH * 0.5f);
+                    wdl->AddCircleFilled(dC, 3.0f * scale, ImGui::GetColorU32(p.Success));
+                    startX += dotReserve;
+                }
+
+                ImVec4 txtCol = isActive ? p.Ink : (isEmpty ? p.Muted : (hovered ? p.Ink : p.InkSoft));
+                wdl->AddText(monoBold, lblSize,
+                             ImVec2(startX, wellPos.y + (subTabH - lblSize) * 0.5f - (isActive ? 1.0f * scale : 0.0f)),
+                             ImGui::GetColorU32(txtCol), colLabels[t]);
+
+                float bx = startX + lblSz.x + innerGap;
+                float by = wellPos.y + (subTabH - badgeH) * 0.5f - (isActive ? 1.0f * scale : 0.0f);
+                ImVec4 badgeBg = isActive ? colAccent[t] : p.LineSoft;
+                ImVec4 badgeFg = isActive
+                    ? ((t == 1 && MasterTheme_IsDark()) ? ImVec4(0.08f, 0.06f, 0.02f, 1.0f) : ImVec4(1.0f, 1.0f, 1.0f, 1.0f))
+                    : (isEmpty ? p.Muted : p.InkSoft);
+                wdl->AddRectFilled(ImVec2(bx, by), ImVec2(bx + badgeW, by + badgeH), ImGui::GetColorU32(badgeBg), 2.0f * scale);
+                wdl->AddText(monoBold, cntSize,
+                             ImVec2(bx + badgePadX, by + (badgeH - cntSize) * 0.5f),
+                             ImGui::GetColorU32(badgeFg), countTxt);
+
+                if (clicked && colIdx != t)
+                {
+                    MasterMenu_PlayClickSFX();
+                    colIdx = t;
+                    g_MasterSettings.selected_skin_collection = t;
+                    // Select first skin belonging to the new collection (or keep current if it's default)
+                    int nextIdx = FindFirstSkinInCollection(activeCat, t);
+                    skinIdx = nextIdx;
+                    g_MasterSettings.selected_skin_idx = nextIdx;
+                    MasterMenu_MarkDirty(true);
+                }
             }
+
+            // Bottom border of sub-tab strip
+            wdl->AddLine(ImVec2(wellPos.x, wellPos.y + subTabH),
+                         ImVec2(wellPos.x + wellW, wellPos.y + subTabH),
+                         ImGui::GetColorU32(p.BorderInk), 1.0f);
+
+            // Contextual "Select all" pool toolbar (visible only when rotation is active for this slot)
+            float poolBarH = bActiveCatRotating ? (28.0f * scale) : 0.0f;
+            if (bActiveCatRotating)
+            {
+                float barY = wellPos.y + subTabH;
+                ImVec4 barBg = MasterTheme_IsDark()
+                    ? ImVec4(p.Panel.x * 0.92f, p.Panel.y * 0.92f, p.Panel.z * 0.92f, 1.0f)
+                    : ImVec4(p.Panel.x * 0.98f, p.Panel.y * 0.98f, p.Panel.z * 0.98f, 1.0f);
+                wdl->AddRectFilled(ImVec2(wellPos.x, barY), ImVec2(wellPos.x + wellW, barY + poolBarH), ImGui::GetColorU32(barBg));
+
+                int visTotal = colCounts[colIdx];
+                int visChecked = colPoolCounts[colIdx];
+                int triState = 0; // 0=none, 1=all, 2=some
+                if (visTotal > 0 && visChecked == visTotal) triState = 1;
+                else if (visChecked > 0) triState = 2;
+
+                char poolTotalTxt[32];
+                snprintf(poolTotalTxt, sizeof(poolTotalTxt), Loc("Пул: %d", "Pool: %d"), poolTotalCat);
+                float cntFontSize = ImMin(monoBold->FontSize, 11.0f * scale);
+                ImVec2 ptSz = monoBold->CalcTextSizeA(cntFontSize, FLT_MAX, 0.0f, poolTotalTxt);
+                float rightPad = 10.0f * scale;
+                float ptX = wellPos.x + wellW - rightPad - ptSz.x;
+
+                const char* selAllLbl = (colIdx == SKIN_COL_CSGO)
+                    ? Loc("Выбрать все (CS:GO)", "Select all (CS:GO)")
+                    : Loc("Выбрать все (Valorant)", "Select all (Valorant)");
+                float btnW = ImMax(40.0f * scale, ptX - wellPos.x - 10.0f * scale);
+
+                ImGui::SetCursorScreenPos(ImVec2(wellPos.x, barY));
+                ImGui::PushID(2050);
+                bool selAllClicked = (visTotal > 0) && ImGui::InvisibleButton("##select_all_pool", ImVec2(btnW, poolBarH));
+                bool selAllHovered = (visTotal > 0) && ImGui::IsItemHovered();
+                ImGui::PopID();
+
+                if (selAllHovered)
+                {
+                    wdl->AddRectFilled(ImVec2(wellPos.x + 2.0f * scale, barY + 2.0f * scale),
+                                       ImVec2(wellPos.x + btnW, barY + poolBarH - 2.0f * scale),
+                                       ImGui::GetColorU32(ImVec4(p.PanelHi.x, p.PanelHi.y, p.PanelHi.z, 0.65f)), 2.0f * scale);
+                }
+
+                float cbSize = 14.0f * scale;
+                ImVec2 cbMin(wellPos.x + 10.0f * scale, barY + (poolBarH - cbSize) * 0.5f);
+                DrawPoolCheckbox(wdl, cbMin, cbSize, triState, colAccent[colIdx], p, scale);
+
+                float lblFontSize = ImMin(regFont->FontSize, 11.5f * scale);
+                ImVec4 lblCol = (visTotal == 0) ? p.Muted : (selAllHovered ? p.Ink : p.InkSoft);
+                Tac_DrawTruncatedText(wdl, regFont, lblFontSize,
+                                      ImVec2(cbMin.x + cbSize + 7.0f * scale, barY + (poolBarH - lblFontSize) * 0.5f),
+                                      ImMax(10.0f, btnW - (cbSize + 20.0f * scale)),
+                                      ImGui::GetColorU32(lblCol), selAllLbl, nullptr);
+
+                wdl->AddText(monoBold, cntFontSize,
+                             ImVec2(ptX, barY + (poolBarH - cntFontSize) * 0.5f),
+                             ImGui::GetColorU32(poolTotalCat >= 2 ? p.Accent : p.Muted), poolTotalTxt);
+
+                wdl->AddLine(ImVec2(wellPos.x, barY + poolBarH),
+                             ImVec2(wellPos.x + wellW, barY + poolBarH),
+                             ImGui::GetColorU32(p.BorderInk), 1.0f);
+
+                if (selAllClicked)
+                {
+                    MasterMenu_PlayClickSFX();
+                    const char* colIds[32];
+                    int colIdCount = 0;
+                    for (int v = 0; v < activeCat.skinCount && colIdCount < 32; ++v)
+                    {
+                        if ((int)activeCat.skins[v].collection == colIdx)
+                            colIds[colIdCount++] = activeCat.skins[v].skinId;
+                    }
+                    bool targetInPool = (triState != 1);
+                    MasterMenu_SetSkinPoolBulk(activeCat.weaponId, colIds, colIdCount, targetInPool);
+                    MasterMenu_SendSkinPool(activeCat.weaponId);
+                    MasterMenu_MarkDirty(false);
+                }
+            }
+
+            // Scrollable skin items below the pinned sub-tab strip (and optional pool toolbar)
+            float scrollH = ImMax(40.0f * scale, listBoxH - subTabH - poolBarH);
+            ImGui::SetCursorScreenPos(ImVec2(wellPos.x, wellPos.y + subTabH + poolBarH));
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(6.0f * scale, 6.0f * scale));
+            ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(6.0f * scale, 5.0f * scale));
+            ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));
+
+            if (ImGui::BeginChild("SkinItemsScroll", ImVec2(wellW, scrollH), ImGuiChildFlags_None, 0))
+            {
+                ImDrawList* ldl = ImGui::GetWindowDrawList();
+                float rowH = 30.0f * scale;
+                int shownCustomCount = 0;
+
+                // Show custom skins matching the active collection first, then Default at bottom
+                for (int pass = 0; pass < 2; ++pass)
+                {
+                    // After pass 0, if zero custom skins exist for this collection, show a crisp empty note
+                    if (pass == 1 && shownCustomCount == 0)
+                    {
+                        const char* emptyTxt = (colIdx == SKIN_COL_CSGO)
+                            ? Loc("CS:GO скинов для этого оружия пока нет", "No CS:GO skins for this weapon yet")
+                            : Loc("Valorant скинов для этого оружия пока нет", "No Valorant skins for this weapon yet");
+                        float eW = ImMax(1.0f, ImGui::GetContentRegionAvail().x);
+                        float eH = 38.0f * scale;
+                        ImVec2 ePos = ImGui::GetCursorScreenPos();
+                        ldl->AddRect(ePos, ImVec2(ePos.x + eW, ePos.y + eH), ImGui::GetColorU32(p.LineSoft), 0.0f, 0, 1.0f);
+                        ImVec2 eSz = regFont->CalcTextSizeA(regFont->FontSize, FLT_MAX, 0.0f, emptyTxt);
+                        Tac_DrawTruncatedText(ldl, regFont, regFont->FontSize,
+                                              ImVec2(ePos.x + ImMax(8.0f * scale, (eW - eSz.x) * 0.5f), ePos.y + (eH - regFont->FontSize) * 0.5f),
+                                              eW - 16.0f * scale, ImGui::GetColorU32(p.Muted), emptyTxt, nullptr);
+                        ImGui::Dummy(ImVec2(eW, eH));
+                    }
+
+                    for (int v = 0; v < activeCat.skinCount; ++v)
+                    {
+                        const CustomSkinItem& item = activeCat.skins[v];
+                        bool isDefaultItem = (item.collection == SKIN_COL_DEFAULT);
+                        if (pass == 0 && (isDefaultItem || (int)item.collection != colIdx))
+                            continue;
+                        if (pass == 1 && !isDefaultItem)
+                            continue;
+                        if (pass == 0)
+                            ++shownCustomCount;
+
+                        float rowW = ImMax(1.0f, ImGui::GetContentRegionAvail().x);
+                        ImVec2 rPos = ImGui::GetCursorScreenPos();
+
+                        ImGui::PushID(v);
+                        bool clicked = ImGui::InvisibleButton("##skin_row", ImVec2(rowW, rowH));
+                        bool hovered = ImGui::IsItemHovered();
+                        bool dblClicked = hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
+
+                        bool isSelected = (skinIdx == v);
+                        bool isEquipped = (equippedForCat && equippedForCat[0])
+                                              ? (strcmp(equippedForCat, item.skinId) == 0)
+                                              : (strcmp(item.skinId, "default") == 0);
+                        bool isInPool = bActiveCatRotating && MasterMenu_IsSkinInPool(activeCat.weaponId, item.skinId);
+
+                        ImVec4 barAccent = isDefaultItem ? p.Muted : colAccent[colIdx];
+                        ImVec4 rowBg = isSelected ? p.HeaderBg : (hovered ? p.PanelHi : p.Panel);
+                        ImVec4 rowBorder = isSelected ? barAccent : (hovered ? barAccent : p.LineSoft);
+                        ImVec4 rowText = isSelected
+                            ? p.HeaderText
+                            : (bActiveCatRotating && !isInPool ? p.Muted : (hovered ? p.Ink : p.InkSoft));
+
+                        ldl->AddRectFilled(rPos, ImVec2(rPos.x + rowW, rPos.y + rowH), ImGui::GetColorU32(rowBg));
+                        if (isSelected)
+                        {
+                            ldl->AddRectFilled(rPos, ImVec2(rPos.x + 3.5f * scale, rPos.y + rowH), ImGui::GetColorU32(barAccent));
+                        }
+                        ldl->AddRect(rPos, ImVec2(rPos.x + rowW, rPos.y + rowH), ImGui::GetColorU32(rowBorder), 0.0f, 0, isSelected ? 1.5f : 1.0f);
+
+                        float textX = rPos.x + 10.0f * scale;
+                        if (bActiveCatRotating)
+                        {
+                            float cbSize = 14.0f * scale;
+                            ImVec2 cbMin(rPos.x + 9.0f * scale, rPos.y + (rowH - cbSize) * 0.5f);
+                            DrawPoolCheckbox(ldl, cbMin, cbSize, isInPool ? 1 : 0, barAccent, p, scale);
+                            textX = cbMin.x + cbSize + 8.0f * scale;
+                        }
+
+                        float rightReserve = 10.0f * scale;
+                        if (isEquipped)
+                        {
+                            const char* badgeTxt = Loc("НАДЕТ", "EQUIPPED");
+                            float badgeFontSize = ImMin(monoBold->FontSize, 11.5f * scale);
+                            ImVec2 bSz = monoBold->CalcTextSizeA(badgeFontSize, FLT_MAX, 0.0f, badgeTxt);
+                            float bPadX = 6.0f * scale;
+                            float bW = bSz.x + bPadX * 2.0f;
+                            float bH = 18.0f * scale;
+                            float bX = rPos.x + rowW - 8.0f * scale - bW;
+                            float bY = rPos.y + (rowH - bH) * 0.5f;
+
+                            ImVec4 badgeBg = p.Success;
+                            ImVec4 badgeFg = MasterTheme_IsDark() ? ImVec4(0.031f, 0.071f, 0.039f, 1.0f) : ImVec4(1.0f, 1.0f, 1.0f, 1.0f);
+                            ldl->AddRectFilled(ImVec2(bX, bY), ImVec2(bX + bW, bY + bH), ImGui::GetColorU32(badgeBg));
+                            ldl->AddText(monoBold, badgeFontSize,
+                                         ImVec2(bX + bPadX, bY + (bH - badgeFontSize) * 0.5f),
+                                         ImGui::GetColorU32(badgeFg), badgeTxt);
+                            rightReserve = (rPos.x + rowW) - bX + 8.0f * scale;
+                        }
+
+                        const char* skinName = Loc(item.name, item.name_en);
+                        ImFont* nameFont = isSelected ? boldFont : regFont;
+                        float textY = rPos.y + (rowH - nameFont->FontSize) * 0.5f;
+                        float maxTextW = ImMax(0.0f, (rPos.x + rowW - rightReserve) - textX);
+
+                        bool truncated = false;
+                        Tac_DrawTruncatedText(ldl, nameFont, nameFont->FontSize,
+                                              ImVec2(textX, textY), maxTextW,
+                                              ImGui::GetColorU32(rowText), skinName, &truncated);
+                        if (truncated && hovered)
+                        {
+                            ImGui::BeginTooltip();
+                            ImGui::TextUnformatted(skinName);
+                            ImGui::EndTooltip();
+                        }
+
+                        if (bActiveCatRotating)
+                        {
+                            // In rotation mode: click anywhere on the card to toggle pool membership + preview in 3D
+                            if (clicked)
+                            {
+                                MasterMenu_PlayClickSFX();
+                                skinIdx = v;
+                                g_MasterSettings.selected_skin_idx = v;
+                                MasterMenu_SetSkinInPool(activeCat.weaponId, item.skinId, !isInPool);
+                                MasterMenu_SendSkinPool(activeCat.weaponId);
+                                MasterMenu_MarkDirty(false);
+                            }
+                        }
+                        else
+                        {
+                            if (dblClicked)
+                            {
+                                MasterMenu_PlayClickSFX();
+                                skinIdx = v;
+                                g_MasterSettings.selected_skin_idx = v;
+                                EquipWeaponSkin(activeCat.weaponId, item.skinId);
+                            }
+                            else if (clicked)
+                            {
+                                MasterMenu_PlayClickSFX();
+                                skinIdx = v;
+                                g_MasterSettings.selected_skin_idx = v;
+                                MasterMenu_MarkDirty(true);
+                            }
+                        }
+
+                        ImGui::PopID();
+                    }
+                }
+            }
+            ImGui::EndChild();
+            ImGui::PopStyleColor(1);
+            ImGui::PopStyleVar(2);
         }
         ImGui::EndChild();
         ImGui::PopStyleColor(2);
         ImGui::PopStyleVar(2);
 
-        // 5. Pinned Always-Visible Footer
+        // Refresh selected skin ref for footer CTA button
+        const CustomSkinItem& curSkin = activeCat.skins[skinIdx];
+
+        // 5. Pinned Always-Visible Footer (exact original location, clear names + expandable slots/order)
         ImDrawList* fdl = ImGui::GetWindowDrawList();
         ImVec2 divPos = ImGui::GetCursorScreenPos();
         float divY = divPos.y + 3.0f * scale;
         fdl->AddRectFilled(ImVec2(divPos.x, divY), ImVec2(divPos.x + insideW, divY + 1.5f), ImGui::GetColorU32(p.LineSoft));
-        ImGui::SetCursorScreenPos(ImVec2(divPos.x, divPos.y + divGap));
 
+        float curY = divPos.y + divGap;
+        ImGui::SetCursorScreenPos(ImVec2(divPos.x, curY));
+
+        bool bRotConfigChanged = false;
         if (twoColToggles)
         {
             ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(5.0f * scale, 0.0f));
             if (ImGui::BeginTable("##SkinsFooterToggles", 2, ImGuiTableFlags_NoPadOuterX | ImGuiTableFlags_SizingStretchSame))
             {
                 ImGui::TableNextColumn();
-                if (Tac_Toggle(Loc("Авто-выдача", "Auto-equip"), &bAutoDeploy))
+                if (Tac_Toggle(Loc("При смене оружия", "Swap on switch"), &bAutoDeploy))
                 {
-                    ExecCmd(bAutoDeploy ? "amx_skin_autodeploy 1" : "amx_skin_autodeploy 0");
-                    MasterMenu_MarkDirty(true);
+                    if (bAutoDeploy)
+                    {
+                        if (g_MasterSettings.skin_rot_deploy_slots == 0)
+                            g_MasterSettings.skin_rot_deploy_slots = 7;
+                        EnsureAllPoolsInitialized();
+                        MasterMenu_SendAllSkinPools();
+                    }
+                    bRotConfigChanged = true;
                 }
                 if (ImGui::IsItemHovered())
                 {
-                    ImGui::SetTooltip("%s", Loc("Автоматически выдавать скин при выборе в списке",
-                                                "Automatically equip skin on selection"));
+                    ImGui::SetTooltip("%s", Loc("Динамически менять скин при переключении/доставании оружия",
+                                                "Dynamically rotate skin when switching/drawing a weapon"));
                 }
 
                 ImGui::TableNextColumn();
-                if (Tac_Toggle(Loc("Авто-респавн", "Auto-kill"), &bAutoKill))
+                if (Tac_Toggle(Loc("После килла", "Swap on kill"), &bAutoKill))
                 {
-                    ExecCmd(bAutoKill ? "amx_skin_autokill 1" : "amx_skin_autokill 0");
-                    MasterMenu_MarkDirty(true);
+                    if (bAutoKill)
+                    {
+                        if (g_MasterSettings.skin_rot_kill_slots == 0)
+                            g_MasterSettings.skin_rot_kill_slots = 7;
+                        EnsureAllPoolsInitialized();
+                        MasterMenu_SendAllSkinPools();
+                    }
+                    bRotConfigChanged = true;
                 }
                 if (ImGui::IsItemHovered())
                 {
-                    ImGui::SetTooltip("%s", Loc("Мгновенный респавн (kill) для немедленной смены модели",
-                                                "Instant respawn (kill) to apply model immediately"));
+                    ImGui::SetTooltip("%s", Loc("Динамически менять скин сразу после убийства врага",
+                                                "Dynamically rotate skin immediately after getting a kill"));
                 }
                 ImGui::EndTable();
             }
@@ -457,22 +1025,109 @@ void DrawTab_Skins(float scale, bool* pbWaitingInspectBind)
         }
         else
         {
-            if (Tac_Toggle(Loc("Авто-выдача", "Auto-equip"), &bAutoDeploy))
+            if (Tac_Toggle(Loc("При смене оружия", "Swap on switch"), &bAutoDeploy))
             {
-                ExecCmd(bAutoDeploy ? "amx_skin_autodeploy 1" : "amx_skin_autodeploy 0");
-                MasterMenu_MarkDirty(true);
+                if (bAutoDeploy)
+                {
+                    if (g_MasterSettings.skin_rot_deploy_slots == 0)
+                        g_MasterSettings.skin_rot_deploy_slots = 7;
+                    EnsureAllPoolsInitialized();
+                    MasterMenu_SendAllSkinPools();
+                }
+                bRotConfigChanged = true;
             }
-            if (Tac_Toggle(Loc("Авто-респавн", "Auto-kill"), &bAutoKill))
+            curY += toggleH + 4.0f * scale;
+            ImGui::SetCursorScreenPos(ImVec2(divPos.x, curY));
+            if (Tac_Toggle(Loc("После килла", "Swap on kill"), &bAutoKill))
             {
-                ExecCmd(bAutoKill ? "amx_skin_autokill 1" : "amx_skin_autokill 0");
-                MasterMenu_MarkDirty(true);
+                if (bAutoKill)
+                {
+                    if (g_MasterSettings.skin_rot_kill_slots == 0)
+                        g_MasterSettings.skin_rot_kill_slots = 7;
+                    EnsureAllPoolsInitialized();
+                    MasterMenu_SendAllSkinPools();
+                }
+                bRotConfigChanged = true;
             }
         }
+        curY += toggleH;
 
-        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + ctaGap - itemSpY);
+        // Expandable slot selector & rotation order (appears right below the toggles when either is ON)
+        if (bAutoDeploy || bAutoKill)
+        {
+            curY += rotGap;
+            bool bothOn = (bAutoDeploy && bAutoKill);
+
+            if (bAutoDeploy)
+            {
+                ImGui::SetCursorScreenPos(ImVec2(divPos.x, curY));
+                const char* lbl = bothOn ? Loc("Смена:", "Switch:") : Loc("Слоты:", "Slots:");
+                if (DrawSlotPillsRow("rot_dep_slots", lbl, &g_MasterSettings.skin_rot_deploy_slots,
+                                     insideW, slotRowH, p, regFont, boldFont, scale))
+                {
+                    bRotConfigChanged = true;
+                }
+                curY += slotRowH;
+                if (bothOn)
+                    curY += slotRowSp;
+            }
+
+            if (bAutoKill)
+            {
+                ImGui::SetCursorScreenPos(ImVec2(divPos.x, curY));
+                const char* lbl = bothOn ? Loc("Килл:", "Kill:") : Loc("Слоты:", "Slots:");
+                if (DrawSlotPillsRow("rot_kill_slots", lbl, &g_MasterSettings.skin_rot_kill_slots,
+                                     insideW, slotRowH, p, regFont, boldFont, scale))
+                {
+                    bRotConfigChanged = true;
+                }
+                curY += slotRowH;
+            }
+
+            curY += rotGap;
+            ImGui::SetCursorScreenPos(ImVec2(divPos.x, curY));
+            float ordLblW = 58.0f * scale;
+            float ordGap = 5.0f * scale;
+            float ordFontSz = ImMin(regFont->FontSize, 12.0f * scale);
+            Tac_DrawTruncatedText(fdl, regFont, ordFontSz,
+                                  ImVec2(divPos.x, curY + (orderRowH - ordFontSz) * 0.5f),
+                                  ordLblW - 2.0f * scale, ImGui::GetColorU32(p.InkSoft),
+                                  Loc("Порядок:", "Order:"), nullptr);
+            ImGui::SetCursorScreenPos(ImVec2(divPos.x + ordLblW + ordGap, curY));
+            ImGui::PushItemWidth(ImMax(80.0f * scale, insideW - ordLblW - ordGap));
+            const char* orderItems[2] = {
+                Loc("По кругу", "In order"),
+                Loc("Рандом", "Random")
+            };
+            // Constrain Tac_Segmented width via temporary child frame so it fits inline cleanly
+            float segW = ImMax(80.0f * scale, insideW - ordLblW - ordGap);
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+            ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+            if (ImGui::BeginChild("##rot_order_box", ImVec2(segW, orderRowH), ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse))
+            {
+                if (Tac_Segmented("##skin_rot_order", &g_MasterSettings.skin_rot_order, orderItems, 2, orderRowH / scale))
+                {
+                    bRotConfigChanged = true;
+                }
+            }
+            ImGui::EndChild();
+            ImGui::PopStyleColor();
+            ImGui::PopStyleVar();
+            ImGui::PopItemWidth();
+            curY += orderRowH;
+        }
+
+        if (bRotConfigChanged)
+        {
+            MasterMenu_SendSkinRotationConfig();
+            MasterMenu_MarkDirty(true);
+        }
+
+        curY += ctaGap;
+        ImGui::SetCursorScreenPos(ImVec2(divPos.x, curY));
         if (Tac_Button(Loc("Экипировать скин", "Equip Skin"), ImVec2(-1.0f, ctaH), TAC_BTN_PRIMARY))
         {
-            EquipWeaponSkin(activeCat.weaponId, curSkin.skinId, bAutoKill);
+            EquipWeaponSkin(activeCat.weaponId, curSkin.skinId);
         }
     }
     Tac_EndModuleCard();

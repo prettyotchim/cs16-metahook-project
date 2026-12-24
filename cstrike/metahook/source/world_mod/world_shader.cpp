@@ -1,8 +1,14 @@
 #include <metahook.h>
 #include <cvardef.h>
+#include <cl_entity.h>
+#include <com_model.h>
+#include <const.h>
 #include "plugins.h"
 #include "world_shader.h"
 #include "world_mod.h"
+#include "world_postfx.h"
+#include "world_water.h"
+#include "world_weather.h"
 #include "gl_framework.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -62,16 +68,46 @@ static GLuint g_uiSkyMaskTex = 0;
 static GLuint g_uiSkyMaskFBO = 0;
 static int g_iSceneW = 0;
 static int g_iSceneH = 0;
+static int g_iNativeScreenW = 0;
+static int g_iNativeScreenH = 0;
 static bool g_bSceneFBOActive = false;
+static bool s_bSceneHDR = false;
+static bool s_bSceneDepthStencil = false;
 
-// Downscale FBO & Textures for optional user downscaling
+// Dedicated Half-Res Motion Blur FBO & Texture
+static GLuint g_uiMBHalfFBO = 0;
+static GLuint g_uiMBHalfColorTex = 0;
+static int g_iMBHalfW = 0;
+static int g_iMBHalfH = 0;
+static bool g_bMBHalfHDR = false;
+
+// Downscale FBO & Textures for optional / 3K user downscaling
 static GLuint g_uiDownscaleFBO = 0;
 static GLuint g_uiDownscaleColorTex = 0;
 static int g_iDownscaleW = 0;
 static int g_iDownscaleH = 0;
+static bool g_bDownscaleHDR = false;
 
 static GLuint g_uiChromeEnvTex = 0;
 
+static float g_matView[16] = {
+    1.0f, 0.0f, 0.0f, 0.0f,
+    0.0f, 1.0f, 0.0f, 0.0f,
+    0.0f, 0.0f, 1.0f, 0.0f,
+    0.0f, 0.0f, 0.0f, 1.0f
+};
+static float g_matInvView[16] = {
+    1.0f, 0.0f, 0.0f, 0.0f,
+    0.0f, 1.0f, 0.0f, 0.0f,
+    0.0f, 0.0f, 1.0f, 0.0f,
+    0.0f, 0.0f, 0.0f, 1.0f
+};
+static float g_matViewProj[16] = {
+    1.0f, 0.0f, 0.0f, 0.0f,
+    0.0f, 1.0f, 0.0f, 0.0f,
+    0.0f, 0.0f, 1.0f, 0.0f,
+    0.0f, 0.0f, 0.0f, 1.0f
+};
 static float g_matInvViewProj[16] = {
     1.0f, 0.0f, 0.0f, 0.0f,
     0.0f, 1.0f, 0.0f, 0.0f,
@@ -79,12 +115,53 @@ static float g_matInvViewProj[16] = {
     0.0f, 0.0f, 0.0f, 1.0f
 };
 static bool g_bCameraMatrixCaptured = false;
+static bool g_bHasAnalyticalView = false;
 static float g_vecCameraPos[3] = { 0.0f, 0.0f, 0.0f };
 static unsigned int g_uRenderFrameIndex = 0;
+static bool g_bSkyDrawnThisFrame = false;
+
+// Internal FBO Registry (prevents Hook_glDrawBuffer/ReadBuffer & CaptureEngineFramebuffers interference)
+#define MAX_INTERNAL_FBOS 64
+static GLuint g_InternalFBOs[MAX_INTERNAL_FBOS] = { 0 };
+static int g_NumInternalFBOs = 0;
+
+void WorldShader_RegisterInternalFBO(GLuint fbo)
+{
+    if (fbo == 0)
+        return;
+    for (int i = 0; i < g_NumInternalFBOs; i++)
+    {
+        if (g_InternalFBOs[i] == fbo)
+            return;
+    }
+    if (g_NumInternalFBOs < MAX_INTERNAL_FBOS)
+    {
+        g_InternalFBOs[g_NumInternalFBOs++] = fbo;
+    }
+}
+
+void WorldShader_UnregisterInternalFBO(GLuint fbo)
+{
+    if (fbo == 0)
+        return;
+    for (int i = 0; i < g_NumInternalFBOs; i++)
+    {
+        if (g_InternalFBOs[i] == fbo)
+        {
+            g_InternalFBOs[i] = g_InternalFBOs[g_NumInternalFBOs - 1];
+            g_InternalFBOs[g_NumInternalFBOs - 1] = 0;
+            g_NumInternalFBOs--;
+            return;
+        }
+    }
+}
 
 // HL25 / Engine FBO State Preservation (prevents overwriting s_BackBufferFBO / s_MSAAFBO)
 static void (APIENTRY *g_pfnOrig_glDrawBuffer)(GLenum mode) = NULL;
 static void (APIENTRY *g_pfnOrig_glReadBuffer)(GLenum mode) = NULL;
+static void (APIENTRY *g_pfnOrig_glViewport)(GLint x, GLint y, GLsizei width, GLsizei height) = NULL;
+static bool s_bInternalViewportCall = false;
+static bool s_bInternalBufferCall = false;
 static GLuint g_uiPrevDrawFBO = 0;
 static GLuint g_uiPrevReadFBO = 0;
 static GLenum g_ePrevDrawBuffer = GL_BACK;
@@ -95,7 +172,14 @@ static bool IsInternalFBO(GLuint fbo)
 {
     if (fbo == 0)
         return false;
-    return (fbo == g_uiSceneFBO || fbo == g_uiScenePingPongFBO || fbo == g_uiSkyMaskFBO || fbo == g_uiDownscaleFBO);
+    if (fbo == g_uiSceneFBO || fbo == g_uiScenePingPongFBO || fbo == g_uiSkyMaskFBO || fbo == g_uiDownscaleFBO || fbo == g_uiMBHalfFBO)
+        return true;
+    for (int i = 0; i < g_NumInternalFBOs; i++)
+    {
+        if (g_InternalFBOs[i] == fbo)
+            return true;
+    }
+    return false;
 }
 
 static GLenum GetValidDrawBufferForFBO(GLuint fbo, GLenum savedBuf)
@@ -141,6 +225,7 @@ static void BindFramebufferPair(GLuint drawFBO, GLuint readFBO)
 
 static void SetDrawAndReadBuffers(GLenum drawBuf, GLenum readBuf)
 {
+    s_bInternalBufferCall = true;
     if (g_pfnOrig_glDrawBuffer)
         g_pfnOrig_glDrawBuffer(drawBuf);
     else
@@ -150,6 +235,17 @@ static void SetDrawAndReadBuffers(GLenum drawBuf, GLenum readBuf)
         g_pfnOrig_glReadBuffer(readBuf);
     else
         glReadBuffer(readBuf);
+    s_bInternalBufferCall = false;
+}
+
+static void WorldShader_SetViewportRaw(GLint x, GLint y, GLsizei width, GLsizei height)
+{
+    s_bInternalViewportCall = true;
+    if (g_pfnOrig_glViewport)
+        g_pfnOrig_glViewport(x, y, width, height);
+    else
+        glViewport(x, y, width, height);
+    s_bInternalViewportCall = false;
 }
 
 static void CaptureEngineFramebuffers(void)
@@ -224,10 +320,14 @@ static void PresentPassthroughTextureToTarget(GLuint texId, int screenW, int scr
     SetDrawAndReadBuffers(targetDrawBuf, targetReadBuf);
 
     if (texId == 0 || screenW <= 0 || screenH <= 0)
+    {
+        if (screenW > 0 && screenH > 0)
+            WorldShader_SetViewportRaw(0, 0, screenW, screenH);
         return;
+    }
 
     glPushAttrib(GL_ALL_ATTRIB_BITS);
-    glViewport(0, 0, screenW, screenH);
+    WorldShader_SetViewportRaw(0, 0, screenW, screenH);
     glMatrixMode(GL_PROJECTION);
     glPushMatrix();
     glLoadIdentity();
@@ -270,6 +370,7 @@ static void PresentPassthroughTextureToTarget(GLuint texId, int screenW, int scr
     glMatrixMode(GL_MODELVIEW);
     glPopMatrix();
     glPopAttrib();
+    WorldShader_SetViewportRaw(0, 0, screenW, screenH);
 }
 
 static double GetHighPrecisionTimeSec(void)
@@ -285,7 +386,7 @@ static double GetHighPrecisionTimeSec(void)
 // Protected GL Buffer Hooks for FBO redirect
 static void APIENTRY Hook_glDrawBuffer(GLenum mode)
 {
-    if (g_bSceneFBOActive && (mode == GL_BACK || mode == GL_FRONT))
+    if (!s_bInternalBufferCall && g_bSceneFBOActive && (mode == GL_BACK || mode == GL_FRONT))
     {
         if (g_pfnOrig_glDrawBuffer)
             g_pfnOrig_glDrawBuffer(GL_COLOR_ATTACHMENT0);
@@ -301,7 +402,7 @@ static void APIENTRY Hook_glDrawBuffer(GLenum mode)
 
 static void APIENTRY Hook_glReadBuffer(GLenum mode)
 {
-    if (g_bSceneFBOActive && (mode == GL_BACK || mode == GL_FRONT))
+    if (!s_bInternalBufferCall && g_bSceneFBOActive && (mode == GL_BACK || mode == GL_FRONT))
     {
         if (g_pfnOrig_glReadBuffer)
             g_pfnOrig_glReadBuffer(GL_COLOR_ATTACHMENT0);
@@ -315,20 +416,116 @@ static void APIENTRY Hook_glReadBuffer(GLenum mode)
         glReadBuffer(mode);
 }
 
+static void APIENTRY Hook_glViewport(GLint x, GLint y, GLsizei width, GLsizei height)
+{
+    if (!s_bInternalViewportCall &&
+        g_bSceneFBOActive && g_uiSceneFBO != 0 &&
+        g_iSceneW > 0 && g_iSceneH > 0 &&
+        g_iNativeScreenW > 0 && g_iNativeScreenH > 0 &&
+        (g_iSceneW != g_iNativeScreenW || g_iSceneH != g_iNativeScreenH))
+    {
+        GLint drawFbo = 0;
+        glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &drawFbo);
+        if ((GLuint)drawFbo == g_uiSceneFBO)
+        {
+            float sx = (float)g_iSceneW / (float)g_iNativeScreenW;
+            float sy = (float)g_iSceneH / (float)g_iNativeScreenH;
+            x = (GLint)(x * sx + 0.5f);
+            y = (GLint)(y * sy + 0.5f);
+            width = (GLsizei)(width * sx + 0.5f);
+            height = (GLsizei)(height * sy + 0.5f);
+            if (width < 1) width = 1;
+            if (height < 1) height = 1;
+        }
+    }
+
+    if (g_pfnOrig_glViewport)
+        g_pfnOrig_glViewport(x, y, width, height);
+    else
+        glViewport(x, y, width, height);
+}
+
+// Hook for GoldSrc R_DrawBrushModel (hw.dll RVA 0x249960) to stencil-tag opaque BSP brush entities (bit 0x04)
+typedef void (__cdecl *PFN_R_DrawBrushModel)(cl_entity_t* e);
+static PFN_R_DrawBrushModel g_pfnOrig_R_DrawBrushModel = NULL;
+
+static void __cdecl Hook_R_DrawBrushModel(cl_entity_t* e)
+{
+    if (!g_pfnOrig_R_DrawBrushModel)
+        return;
+
+    bool bTagBrush = (g_bSceneFBOActive &&
+                      g_Settings.master_enable &&
+                      g_Settings.props_chrome_enable &&
+                      g_Settings.chrome_apply_brushes &&
+                      s_bSceneDepthStencil &&
+                      e != NULL);
+
+    if (bTagBrush)
+    {
+        int rm = e->curstate.rendermode;
+        if (rm == kRenderTransTexture || rm == kRenderTransAdd || rm == kRenderGlow)
+        {
+            bTagBrush = false;
+        }
+        else if (e->curstate.skin == CONTENTS_WATER || e->curstate.skin == CONTENTS_SLIME || e->curstate.skin == CONTENTS_LAVA)
+        {
+            bTagBrush = false;
+        }
+        else if (e->model && e->model->nummodelsurfaces > 0 && e->model->surfaces)
+        {
+            bool allTurb = true;
+            int start = e->model->firstmodelsurface;
+            int count = e->model->nummodelsurfaces;
+            if (start >= 0 && start + count <= e->model->numsurfaces)
+            {
+                for (int s = 0; s < count; ++s)
+                {
+                    if ((e->model->surfaces[start + s].flags & 0x10) == 0) // SURF_DRAWTURB
+                    {
+                        allTurb = false;
+                        break;
+                    }
+                }
+                if (allTurb)
+                    bTagBrush = false;
+            }
+        }
+    }
+
+    if (bTagBrush)
+    {
+        glPushAttrib(GL_ENABLE_BIT | GL_STENCIL_BUFFER_BIT);
+        glEnable(GL_STENCIL_TEST);
+        glStencilMask(0x04);
+        glStencilFunc(GL_ALWAYS, 0x04, 0x04);
+        glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
+        g_pfnOrig_R_DrawBrushModel(e);
+        glPopAttrib();
+    }
+    else
+    {
+        g_pfnOrig_R_DrawBrushModel(e);
+    }
+}
+
 // Forward declarations for deterministic skybox rendering & segmentation
 static void UpdateSkyAnimation(void);
 static void RenderCustomSkyInHook(void);
 static void ResolveSkyMaskFromStencil(int width, int height);
 
-// Hook for GoldSrc R_DrawSkyBox
-static void (*g_pfnOrig_R_DrawSkyBox)(void) = NULL;
+// Hook for GoldSrc R_DrawSkyChain (hw.dll RVA 0x2513c0)
+typedef void (__cdecl *PFN_R_DrawSkyChain)(void* s);
+static PFN_R_DrawSkyChain g_pfnOrig_R_DrawSkyChain = NULL;
 
-static void Hook_R_DrawSkyBox(void)
+static void __cdecl Hook_R_DrawSkyChain(void* s)
 {
+    g_bSkyDrawnThisFrame = true;
+
     if (!g_Settings.master_enable)
     {
-        if (g_pfnOrig_R_DrawSkyBox)
-            g_pfnOrig_R_DrawSkyBox();
+        if (g_pfnOrig_R_DrawSkyChain)
+            g_pfnOrig_R_DrawSkyChain(s);
         return;
     }
 
@@ -344,38 +541,33 @@ static void Hook_R_DrawSkyBox(void)
 
         if (WorldShader_HasCustomSky() && g_bSceneFBOActive && g_uiSceneFBO != 0)
         {
-            // Direct Custom Skybox Rendering:
-            // Renders panoramic 360 / celestial dome / cylindrical sky directly into Scene FBO!
-            // Depth test GL_EQUAL with z = 1.0f guarantees only pristine clear sky pixels are drawn.
-            // Distant walls (depth < 1.0f) are 100% protected and never painted over.
-            // Stencil buffer is tagged with 1 on every sky pixel.
-            // Authority sky mask resolve is performed in WorldShader_ExecutePostProcess after entity occlusion!
+            // Direct Custom Skybox Rendering into Scene FBO with stencil bit 0x01
             RenderCustomSkyInHook();
             return;
         }
     }
 
-    if (g_pfnOrig_R_DrawSkyBox)
+    if (g_pfnOrig_R_DrawSkyChain)
     {
         if (g_bSceneFBOActive && g_uiSceneFBO != 0)
         {
             glPushAttrib(GL_ALL_ATTRIB_BITS);
 
-            // Stencil Buffer Tagging: tag stencil = 1 for all default skybox pixels
+            // Stencil Buffer Tagging: tag bit 0x01 cleanly (preserves water bit 0x02)
             glEnable(GL_STENCIL_TEST);
-            glStencilFunc(GL_ALWAYS, 1, 0xFF);
+            glStencilFunc(GL_ALWAYS, 1, 0x01);
             glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
-            glStencilMask(0xFF);
+            glStencilMask(0x01);
 
             glDepthMask(GL_FALSE);
-            g_pfnOrig_R_DrawSkyBox();
+            g_pfnOrig_R_DrawSkyChain(s);
 
             glPopAttrib();
             glDisable(GL_STENCIL_TEST);
         }
         else
         {
-            g_pfnOrig_R_DrawSkyBox();
+            g_pfnOrig_R_DrawSkyChain(s);
         }
     }
 }
@@ -427,6 +619,50 @@ static GLint u_loc_fast_fogExcludeSky = -1;
 static GLint u_loc_fast_fogHeightEnable = -1;
 static GLint u_loc_fast_fogHeightStart = -1;
 static GLint u_loc_fast_fogHeightEnd = -1;
+static GLint u_loc_fast_lastStand = -1;
+static GLint u_loc_fast_viewProj = -1;
+static GLint u_loc_fast_sunDir = -1;
+static GLint u_loc_fast_gtaoTex = -1;
+static GLint u_loc_fast_bloomTex = -1;
+static GLint u_loc_fast_godRaysTex = -1;
+static GLint u_loc_fast_gtaoEnable = -1;
+static GLint u_loc_fast_gtaoIntensity = -1;
+static GLint u_loc_fast_bloomEnable = -1;
+static GLint u_loc_fast_bloomIntensity = -1;
+static GLint u_loc_fast_godraysEnable = -1;
+static GLint u_loc_fast_godraysIntensity = -1;
+static GLint u_loc_fast_puddlesEnable = -1;
+static GLint u_loc_fast_puddleCoverage = -1;
+static GLint u_loc_fast_puddleReflect = -1;
+static GLint u_loc_fast_puddleRain = -1;
+static GLint u_loc_fast_procSkyEnable = -1;
+static GLint u_loc_fast_hasSky = -1;
+static GLint u_loc_fast_skyCloudCov = -1;
+static GLint u_loc_fast_skyCloudSpeed = -1;
+static GLint u_loc_fast_chromeEnable = -1;
+static GLint u_loc_fast_chromeBrushesEnable = -1;
+static GLint u_loc_fast_chromeWorldEnable = -1;
+static GLint u_loc_fast_chromeIntensity = -1;
+static GLint u_loc_fast_chromeFresnel = -1;
+static GLint u_loc_fast_chromeStyle = -1;
+static GLint u_loc_fast_chromeTint = -1;
+static GLint u_loc_fast_roofMapTex = -1;
+static GLint u_loc_fast_weatherMode = -1;
+static GLint u_loc_fast_weatherIntensity = -1;
+static GLint u_loc_fast_weatherCamExposure = -1;
+static GLint u_loc_fast_weatherLightning = -1;
+static GLint u_loc_fast_weatherLightningDir = -1;
+static GLint u_loc_fast_weatherLensDrops = -1;
+static GLint u_loc_fast_weatherLensStrength = -1;
+static GLint u_loc_fast_weatherSnowCover = -1;
+static GLint u_loc_fast_weatherSnowAmount = -1;
+static GLint u_loc_fast_weatherAtmosphere = -1;
+static GLint u_loc_fast_roofOriginXY = -1;
+static GLint u_loc_fast_roofInvSize = -1;
+static GLint u_loc_fast_weatherRoofClip = -1;
+static GLint u_loc_fast_weatherStormMix = -1;
+static GLint u_loc_fast_weatherWetness = -1;
+static GLint u_loc_fast_weatherCloudTime = -1;
 
 // Direct Custom Skybox GPU Program
 static GLuint g_uiCustomSkyProgram = 0;
@@ -490,6 +726,52 @@ static GLint u_loc_grid_fogExcludeSky = -1;
 static GLint u_loc_grid_fogHeightEnable = -1;
 static GLint u_loc_grid_fogHeightStart = -1;
 static GLint u_loc_grid_fogHeightEnd = -1;
+static GLint u_loc_grid_lastStand = -1;
+static GLint u_loc_grid_viewProj = -1;
+static GLint u_loc_grid_sunDir = -1;
+static GLint u_loc_grid_gtaoTex = -1;
+static GLint u_loc_grid_bloomTex = -1;
+static GLint u_loc_grid_godRaysTex = -1;
+static GLint u_loc_grid_gtaoEnable = -1;
+static GLint u_loc_grid_gtaoIntensity = -1;
+static GLint u_loc_grid_bloomEnable = -1;
+static GLint u_loc_grid_bloomIntensity = -1;
+static GLint u_loc_grid_godraysEnable = -1;
+static GLint u_loc_grid_godraysIntensity = -1;
+static GLint u_loc_grid_puddlesEnable = -1;
+static GLint u_loc_grid_puddleCoverage = -1;
+static GLint u_loc_grid_puddleReflect = -1;
+static GLint u_loc_grid_puddleRain = -1;
+static GLint u_loc_grid_procSkyEnable = -1;
+static GLint u_loc_grid_hasSky = -1;
+static GLint u_loc_grid_skyCloudCov = -1;
+static GLint u_loc_grid_skyCloudSpeed = -1;
+static GLint u_loc_grid_chromeEnable = -1;
+static GLint u_loc_grid_chromeBrushesEnable = -1;
+static GLint u_loc_grid_chromeWorldEnable = -1;
+static GLint u_loc_grid_chromeIntensity = -1;
+static GLint u_loc_grid_chromeFresnel = -1;
+static GLint u_loc_grid_chromeStyle = -1;
+static GLint u_loc_grid_chromeTint = -1;
+static GLint u_loc_grid_roofMapTex = -1;
+static GLint u_loc_grid_weatherMode = -1;
+static GLint u_loc_grid_weatherIntensity = -1;
+static GLint u_loc_grid_weatherCamExposure = -1;
+static GLint u_loc_grid_weatherLightning = -1;
+static GLint u_loc_grid_weatherLightningDir = -1;
+static GLint u_loc_grid_weatherLensDrops = -1;
+static GLint u_loc_grid_weatherLensStrength = -1;
+static GLint u_loc_grid_weatherSnowCover = -1;
+static GLint u_loc_grid_weatherSnowAmount = -1;
+static GLint u_loc_grid_weatherAtmosphere = -1;
+static GLint u_loc_grid_roofOriginXY = -1;
+static GLint u_loc_grid_roofInvSize = -1;
+static GLint u_loc_grid_weatherRoofClip = -1;
+static GLint u_loc_grid_weatherStormMix = -1;
+static GLint u_loc_grid_weatherWetness = -1;
+static GLint u_loc_grid_weatherCloudTime = -1;
+
+static float s_flLastStandIntensity = 0.0f;
 
 // Custom Skybox Texture & Animation State
 #define MAX_SKY_FRAMES 128
@@ -517,6 +799,7 @@ static GLint g_iPrevProgram = 0;
 // Program 4: Zero-Copy Pipelined Camera Motion Blur Shader
 static GLuint g_uiMotionBlurProgram = 0;
 static GLint u_loc_mb_screenTex = -1;
+static GLint u_loc_mb_depthTex = -1;
 static GLint u_loc_mb_blurVec = -1;
 static GLint u_loc_mb_rollVel = -1;
 static GLint u_loc_mb_forwardVel = -1;
@@ -524,6 +807,7 @@ static GLint u_loc_mb_centerFocus = -1;
 static GLint u_loc_mb_aspect = -1;
 static GLint u_loc_mb_frameSeed = -1;
 static GLint u_loc_mb_samples = -1;
+static GLint u_loc_mb_halfResOutput = -1;
 
 // Program 5: Atmospheric GPU Particles Shader
 static GLuint g_uiParticleProgram = 0;
@@ -554,6 +838,8 @@ static cvar_t* g_pCvarMBStrength = NULL;
 static cvar_t* g_pCvarMBCenterFocus = NULL;
 static cvar_t* g_pCvarMBDeadzone = NULL;
 static cvar_t* g_pCvarMBSamples = NULL;
+static cvar_t* g_pCvarMBHalfRes = NULL;
+static cvar_t* g_pCvarMBKeepWeapon = NULL;
 static cvar_t* g_pCvarMBMovement = NULL;
 
 static float g_flMBBlurVecX = 0.0f;
@@ -1068,6 +1354,31 @@ static void BuildAnalyticalInvViewProj(const struct ref_params_s* pparams, int w
 
     float sx = 1.0f;
     float sy = aspect;
+    {
+        static cvar_t* s_pCvarDefaultFov = NULL;
+        static cvar_t* s_pCvarWideYfov = NULL;
+        if (!s_pCvarDefaultFov && gEngfuncs.pfnGetCvarPointer)
+            s_pCvarDefaultFov = gEngfuncs.pfnGetCvarPointer("default_fov");
+        if (!s_pCvarWideYfov && gEngfuncs.pfnGetCvarPointer)
+            s_pCvarWideYfov = gEngfuncs.pfnGetCvarPointer("gl_widescreen_yfov");
+
+        float fovDeg = (s_pCvarDefaultFov && s_pCvarDefaultFov->value > 1.0f) ? s_pCvarDefaultFov->value : 90.0f;
+        if (fovDeg < 10.0f) fovDeg = 10.0f;
+        if (fovDeg > 170.0f) fovDeg = 170.0f;
+
+        const float deg2rad = 3.14159265358979323846f / 180.0f;
+        float tanHalfH = tanf(fovDeg * 0.5f * deg2rad);
+        bool wideYfov = (s_pCvarWideYfov && s_pCvarWideYfov->value != 0.0f);
+        if (wideYfov)
+        {
+            tanHalfH *= (aspect / (4.0f / 3.0f));
+        }
+        if (tanHalfH > 1e-4f)
+        {
+            sx = 1.0f / tanHalfH;
+            sy = sx * aspect;
+        }
+    }
     float P[16] = {
         sx,   0.0f, 0.0f,                                    0.0f,
         0.0f, sy,   0.0f,                                    0.0f,
@@ -1077,7 +1388,11 @@ static void BuildAnalyticalInvViewProj(const struct ref_params_s* pparams, int w
 
     float VP[16];
     Matrix4_Multiply(P, V, VP);
+    memcpy(g_matView, V, sizeof(g_matView));
+    Matrix4_Invert(V, g_matInvView);
+    memcpy(g_matViewProj, VP, sizeof(g_matViewProj));
     Matrix4_Invert(VP, outInv);
+    g_bHasAnalyticalView = true;
 
     g_vecCameraPos[0] = ox;
     g_vecCameraPos[1] = oy;
@@ -1270,9 +1585,47 @@ bool WorldShader_LoadCustomSky(const char* szPath)
     return true;
 }
 
+static bool IsScenePipelineActive(bool* outPostProcess = NULL, bool* outParticles = NULL, bool* outMB = NULL, bool* outLastStand = NULL)
+{
+    bool anyLightingActive = g_Settings.master_enable && (g_Settings.night_enable || g_Settings.sunset_enable || g_Settings.asphalt_enable);
+    bool anyGradingActive = g_Settings.master_enable && g_Settings.grading_enable;
+    bool gridActive = g_Settings.master_enable && g_Settings.neon_grid_enable;
+    bool fogActive = g_Settings.master_enable && g_Settings.fog_enable;
+    bool waterActive = g_Settings.master_enable && g_Settings.water;
+    bool gtaoActive = g_Settings.master_enable && g_Settings.gtao;
+    bool bloomActive = g_Settings.master_enable && g_Settings.bloom;
+    bool godraysActive = g_Settings.master_enable && g_Settings.godrays;
+    bool puddlesActive = g_Settings.master_enable && g_Settings.puddles;
+    bool procSkyActive = g_Settings.master_enable && g_Settings.proc_sky;
+    bool customSkyActive = g_Settings.master_enable && g_Settings.custom_sky_enable;
+    bool particleActive = g_Settings.master_enable && g_Settings.particle_enable;
+    bool weatherActive = g_Settings.master_enable && (g_Settings.weather_mode > WEATHER_OFF || g_Settings.weather_dynamic);
+    bool worldChromeActive = g_Settings.master_enable && g_Settings.props_chrome_enable &&
+                             (g_Settings.chrome_apply_brushes || g_Settings.chrome_apply_world);
+    bool skyActive = g_Settings.master_enable && (customSkyActive || procSkyActive || godraysActive || weatherActive ||
+                     (g_Settings.sky_exclude_grading && (anyLightingActive || anyGradingActive || fogActive)));
+    bool mbActive = WorldShader_IsMotionBlurEnabled();
+    bool lastStandActive = (s_flLastStandIntensity > 0.001f);
+
+    bool postProcessActive = (g_Settings.master_enable &&
+        (anyLightingActive || anyGradingActive || gridActive || skyActive || fogActive ||
+         waterActive || gtaoActive || bloomActive || godraysActive || puddlesActive ||
+         procSkyActive || customSkyActive || worldChromeActive || weatherActive)) || lastStandActive;
+
+    bool sceneActive = postProcessActive || particleActive || mbActive;
+    if (sceneActive && g_Settings.backend_mode == BACKEND_HARDWARE_RAMP && !mbActive && !lastStandActive)
+        sceneActive = false;
+
+    if (outPostProcess) *outPostProcess = postProcessActive;
+    if (outParticles) *outParticles = particleActive;
+    if (outMB) *outMB = mbActive;
+    if (outLastStand) *outLastStand = lastStandActive;
+    return sceneActive;
+}
+
 void WorldShader_CaptureCameraMatrices(void)
 {
-    if (!g_Settings.master_enable || (!g_Settings.neon_grid_enable && !g_Settings.fog_enable && !g_Settings.custom_sky_enable && !g_Settings.sky_exclude_grading && !g_Settings.particle_enable))
+    if (!IsScenePipelineActive())
         return;
 
     float matMV[16], matProj[16], matVP[16], matInv[16];
@@ -1281,6 +1634,9 @@ void WorldShader_CaptureCameraMatrices(void)
     Matrix4_Multiply(matProj, matMV, matVP);
     if (Matrix4_Invert(matVP, matInv))
     {
+        memcpy(g_matView, matMV, sizeof(g_matView));
+        Matrix4_Invert(matMV, g_matInvView);
+        memcpy(g_matViewProj, matVP, sizeof(g_matViewProj));
         memcpy(g_matInvViewProj, matInv, sizeof(g_matInvViewProj));
         g_bCameraMatrixCaptured = true;
 
@@ -1296,6 +1652,149 @@ void WorldShader_SetCameraPos(float x, float y, float z)
     g_vecCameraPos[0] = x;
     g_vecCameraPos[1] = y;
     g_vecCameraPos[2] = z;
+}
+
+void WorldShader_GetSunDirection(float outDir[3])
+{
+    if (!outDir)
+        return;
+    float elevDeg = g_Settings.sky_sun_elev;
+    float azimDeg = g_Settings.sky_sun_azim;
+    WorldWeather_GetEffectiveSun(&elevDeg, &azimDeg);
+    if (elevDeg < 5.0f) elevDeg = 5.0f;
+    if (elevDeg > 85.0f) elevDeg = 85.0f;
+
+    const float deg2rad = 3.14159265358979323846f / 180.0f;
+    float elev = elevDeg * deg2rad;
+    float azim = azimDeg * deg2rad;
+
+    float cosE = cosf(elev);
+    float x = cosE * cosf(azim);
+    float y = cosE * sinf(azim);
+    float z = sinf(elev);
+    float len = sqrtf(x * x + y * y + z * z);
+    if (len > 1e-6f)
+    {
+        outDir[0] = x / len;
+        outDir[1] = y / len;
+        outDir[2] = z / len;
+    }
+    else
+    {
+        outDir[0] = 0.6f;
+        outDir[1] = 0.5f;
+        outDir[2] = 0.62f;
+    }
+}
+
+void WorldShader_GetCameraPos(float outPos[3])
+{
+    if (!outPos) return;
+    outPos[0] = g_vecCameraPos[0];
+    outPos[1] = g_vecCameraPos[1];
+    outPos[2] = g_vecCameraPos[2];
+}
+
+void WorldShader_GetViewMatrix(float outMat[16])
+{
+    if (outMat) memcpy(outMat, g_matView, sizeof(g_matView));
+}
+
+void WorldShader_GetInvViewMatrix(float outMat[16])
+{
+    if (outMat) memcpy(outMat, g_matInvView, sizeof(g_matInvView));
+}
+
+void WorldShader_GetViewProjMatrix(float outMat[16])
+{
+    if (outMat) memcpy(outMat, g_matViewProj, sizeof(g_matViewProj));
+}
+
+void WorldShader_GetInvViewProjMatrix(float outMat[16])
+{
+    if (outMat) memcpy(outMat, g_matInvViewProj, sizeof(g_matInvViewProj));
+}
+
+bool WorldShader_IsCameraMatrixCaptured(void)
+{
+    return g_bCameraMatrixCaptured;
+}
+
+void WorldShader_EnsureCameraMatricesFromCurrentProj(void)
+{
+    if (g_bCameraMatrixCaptured)
+        return;
+
+    float matV[16], matProj[16], matVP[16], matInv[16];
+    glGetFloatv(GL_PROJECTION_MATRIX, matProj);
+    if (g_bHasAnalyticalView)
+    {
+        memcpy(matV, g_matView, sizeof(matV));
+    }
+    else
+    {
+        glGetFloatv(GL_MODELVIEW_MATRIX, matV);
+    }
+
+    Matrix4_Multiply(matProj, matV, matVP);
+    if (Matrix4_Invert(matVP, matInv))
+    {
+        memcpy(g_matView, matV, sizeof(g_matView));
+        Matrix4_Invert(matV, g_matInvView);
+        memcpy(g_matViewProj, matVP, sizeof(g_matViewProj));
+        memcpy(g_matInvViewProj, matInv, sizeof(g_matInvViewProj));
+        g_bCameraMatrixCaptured = true;
+    }
+}
+
+GLuint WorldShader_GetSceneFBO(void)
+{
+    return g_uiSceneFBO;
+}
+
+GLuint WorldShader_GetSceneColorTex(void)
+{
+    return g_uiSceneColorTex;
+}
+
+GLuint WorldShader_GetSceneDepthTex(void)
+{
+    return g_uiSceneDepthTex;
+}
+
+GLuint WorldShader_GetSkyMaskTex(void)
+{
+    return g_uiSkyMaskTex;
+}
+
+int WorldShader_GetSceneWidth(void)
+{
+    return g_iSceneW;
+}
+
+int WorldShader_GetSceneHeight(void)
+{
+    return g_iSceneH;
+}
+
+bool WorldShader_IsSceneHDR(void)
+{
+    return s_bSceneHDR;
+}
+
+bool WorldShader_IsSceneDepthStencil(void)
+{
+    return s_bSceneDepthStencil;
+}
+
+unsigned int WorldShader_GetRenderFrameIndex(void)
+{
+    return g_uRenderFrameIndex;
+}
+
+bool WorldShader_HasSkyDrawnThisFrame(void)
+{
+    return g_bSkyDrawnThisFrame;
 }
 
 static void UpdateSkyAnimation(void)
@@ -1354,7 +1853,7 @@ static void RenderCustomSkyInHook(void)
     glPushAttrib(GL_ALL_ATTRIB_BITS);
 
     pglBindFramebuffer(GL_FRAMEBUFFER, g_uiSceneFBO);
-    glViewport(0, 0, g_iSceneW, g_iSceneH);
+    WorldShader_SetViewportRaw(0, 0, g_iSceneW, g_iSceneH);
 
     glMatrixMode(GL_PROJECTION); glPushMatrix(); glLoadIdentity();
     glMatrixMode(GL_MODELVIEW); glPushMatrix(); glLoadIdentity();
@@ -1365,11 +1864,11 @@ static void RenderCustomSkyInHook(void)
     glDepthFunc(GL_LEQUAL);
     glDepthMask(GL_FALSE);
 
-    // Stencil tagging: write 1 to stencil for all custom sky pixels
+    // Stencil tagging: write bit 0x01 for all custom sky pixels (preserves water bit 0x02)
     glEnable(GL_STENCIL_TEST);
-    glStencilFunc(GL_ALWAYS, 1, 0xFF);
+    glStencilFunc(GL_ALWAYS, 1, 0x01);
     glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
-    glStencilMask(0xFF);
+    glStencilMask(0x01);
 
     glDisable(GL_BLEND);
     glDisable(GL_ALPHA_TEST);
@@ -1426,7 +1925,7 @@ static void ResolveSkyMaskFromStencil(int width, int height)
     glPushAttrib(GL_ALL_ATTRIB_BITS);
 
     pglBindFramebuffer(GL_FRAMEBUFFER, g_uiSkyMaskFBO);
-    glViewport(0, 0, width, height);
+    WorldShader_SetViewportRaw(0, 0, width, height);
 
     glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
     glClear(GL_COLOR_BUFFER_BIT);
@@ -1434,11 +1933,11 @@ static void ResolveSkyMaskFromStencil(int width, int height)
     glMatrixMode(GL_PROJECTION); glPushMatrix(); glLoadIdentity();
     glMatrixMode(GL_MODELVIEW); glPushMatrix(); glLoadIdentity();
 
-    // Depth test GL_EQUAL with z = 1.0f:
+    // Pass 1: Sky (stencil bit 0x01 -> R channel)
+    // Depth test GL_LEQUAL with z_ndc = 0.9976f (depth = 0.9988f):
     // Since g_uiSkyMaskFBO shares g_uiSceneDepthTex with g_uiSceneFBO,
-    // only fragments where depth is STILL 1.0 (unoccluded sky) AND stencil == 1 will pass!
-    // Any foreground model or weapon drawn over the sky has depth < 1.0 and fails the test,
-    // leaving the mask at 0.0 (world).
+    // both untouched far depth (1.0) and HL25 skybox cube depth (0.9990..0.99986) pass,
+    // while foreground models/weapons/walls (depth < 0.9988) fail!
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LEQUAL);
     glDepthMask(GL_FALSE);
@@ -1446,9 +1945,16 @@ static void ResolveSkyMaskFromStencil(int width, int height)
     glDisable(GL_ALPHA_TEST);
     glDisable(GL_CULL_FACE);
 
-    glEnable(GL_STENCIL_TEST);
-    glStencilFunc(GL_EQUAL, 1, 0xFF); // ONLY where stencil == 1 (sky pixels)
-    glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
+    if (s_bSceneDepthStencil)
+    {
+        glEnable(GL_STENCIL_TEST);
+        glStencilFunc(GL_EQUAL, 0x01, 0x01);
+        glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
+    }
+    else
+    {
+        glDisable(GL_STENCIL_TEST);
+    }
 
     if (pglActiveTexture)
         pglActiveTexture(GL_TEXTURE0);
@@ -1458,18 +1964,62 @@ static void ResolveSkyMaskFromStencil(int width, int height)
     if (pglUseProgram)
         pglUseProgram(0);
 
-    glColor4f(1.0f, 1.0f, 1.0f, 1.0f); // White = sky
+    glColorMask(GL_TRUE, GL_FALSE, GL_FALSE, GL_FALSE);
+    glColor4f(1.0f, 0.0f, 0.0f, 0.0f);
     glBegin(GL_QUADS);
-    glVertex3f(-1.0f, -1.0f, 1.0f);
-    glVertex3f( 1.0f, -1.0f, 1.0f);
-    glVertex3f( 1.0f,  1.0f, 1.0f);
-    glVertex3f(-1.0f,  1.0f, 1.0f);
+    glVertex3f(-1.0f, -1.0f, 0.9976f);
+    glVertex3f( 1.0f, -1.0f, 0.9976f);
+    glVertex3f( 1.0f,  1.0f, 0.9976f);
+    glVertex3f(-1.0f,  1.0f, 0.9976f);
     glEnd();
+
+    // Foreground masks (MUST disable depth test since foreground depth < 0.9988)
+    if (s_bSceneDepthStencil)
+    {
+        glDisable(GL_DEPTH_TEST);
+        glEnable(GL_STENCIL_TEST);
+        glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
+
+        // Pass 2: BSP Brush Entities (stencil bit 0x04 -> G channel)
+        glColorMask(GL_FALSE, GL_TRUE, GL_FALSE, GL_FALSE);
+        glStencilFunc(GL_EQUAL, 0x04, 0x04);
+        glColor4f(0.0f, 1.0f, 0.0f, 0.0f);
+        glBegin(GL_QUADS);
+        glVertex3f(-1.0f, -1.0f, 0.0f);
+        glVertex3f( 1.0f, -1.0f, 0.0f);
+        glVertex3f( 1.0f,  1.0f, 0.0f);
+        glVertex3f(-1.0f,  1.0f, 0.0f);
+        glEnd();
+
+        // Pass 3: ViewModel (stencil bit 0x08 -> B channel)
+        glColorMask(GL_FALSE, GL_FALSE, GL_TRUE, GL_FALSE);
+        glStencilFunc(GL_EQUAL, 0x08, 0x08);
+        glColor4f(0.0f, 0.0f, 1.0f, 0.0f);
+        glBegin(GL_QUADS);
+        glVertex3f(-1.0f, -1.0f, 0.0f);
+        glVertex3f( 1.0f, -1.0f, 0.0f);
+        glVertex3f( 1.0f,  1.0f, 0.0f);
+        glVertex3f(-1.0f,  1.0f, 0.0f);
+        glEnd();
+
+        // Pass 4: Water (stencil bit 0x02 -> A channel)
+        glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_TRUE);
+        glStencilFunc(GL_EQUAL, 0x02, 0x02);
+        glColor4f(0.0f, 0.0f, 0.0f, 1.0f);
+        glBegin(GL_QUADS);
+        glVertex3f(-1.0f, -1.0f, 0.0f);
+        glVertex3f( 1.0f, -1.0f, 0.0f);
+        glVertex3f( 1.0f,  1.0f, 0.0f);
+        glVertex3f(-1.0f,  1.0f, 0.0f);
+        glEnd();
+    }
+
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
 
     glMatrixMode(GL_PROJECTION); glPopMatrix();
     glMatrixMode(GL_MODELVIEW); glPopMatrix();
-    glPopAttrib();
     glDisable(GL_STENCIL_TEST);
+    glPopAttrib();
 
     // Restore Scene FBO bindings (or engine FBO if scene is no longer active)
     if (g_bSceneFBOActive && g_uiSceneFBO != 0)
@@ -1477,7 +2027,7 @@ static void ResolveSkyMaskFromStencil(int width, int height)
         pglBindFramebuffer(GL_FRAMEBUFFER, g_uiSceneFBO);
         glDrawBuffer(GL_COLOR_ATTACHMENT0);
         glReadBuffer(GL_COLOR_ATTACHMENT0);
-        glViewport(0, 0, width, height);
+        WorldShader_SetViewportRaw(0, 0, width, height);
     }
     else
     {
@@ -1561,14 +2111,19 @@ static const char* g_szPostProcessVS =
     "    gl_Position = gl_ModelViewProjectionMatrix * gl_Vertex;\n"
     "}\n";
 
-// Program 1: Fast Post-Process Fragment Shader
+// Program 1: Fast Post-Process Fragment Shader (Includes ProcSky, Wet Floor SSR, PostFX, Fog, Lighting, Grading)
 static const char* g_szFastPostProcessFS =
     "#version 120\n"
     "uniform sampler2D u_screenTex;\n"
     "uniform sampler2D u_depthTex;\n"
     "uniform sampler2D u_skyMaskTex;\n"
+    "uniform sampler2D u_gtaoTex;\n"
+    "uniform sampler2D u_bloomTex;\n"
+    "uniform sampler2D u_godRaysTex;\n"
     "uniform mat4 u_invViewProj;\n"
+    "uniform mat4 u_viewProj;\n"
     "uniform vec3 u_camPos;\n"
+    "uniform vec3 u_sunDir;\n"
     "uniform sampler2D u_skyTex;\n"
     "uniform int u_customSkyEnable;\n"
     "uniform int u_skyExcludeGrading;\n"
@@ -1579,6 +2134,49 @@ static const char* g_szFastPostProcessFS =
     "uniform float u_skyThreshold;\n"
     "uniform vec2 u_screenSize;\n"
     "uniform float u_time;\n"
+    "\n"
+    "uniform int u_gtaoEnable;\n"
+    "uniform float u_gtaoIntensity;\n"
+    "uniform int u_bloomEnable;\n"
+    "uniform float u_bloomIntensity;\n"
+    "uniform int u_godraysEnable;\n"
+    "uniform float u_godraysIntensity;\n"
+    "\n"
+    "uniform int u_puddlesEnable;\n"
+    "uniform float u_puddleCoverage;\n"
+    "uniform float u_puddleReflect;\n"
+    "uniform float u_puddleRain;\n"
+    "\n"
+    "uniform int u_procSkyEnable;\n"
+    "uniform int u_hasSky;\n"
+    "uniform float u_skyCloudCov;\n"
+    "uniform float u_skyCloudSpeed;\n"
+    "\n"
+    "uniform int u_chromeEnable;\n"
+    "uniform int u_chromeBrushesEnable;\n"
+    "uniform int u_chromeWorldEnable;\n"
+    "uniform float u_chromeIntensity;\n"
+    "uniform float u_chromeFresnel;\n"
+    "uniform int u_chromeStyle;\n"
+    "uniform vec3 u_chromeTint;\n"
+    "\n"
+    "uniform sampler2D u_roofMapTex;\n"
+    "uniform int u_weatherMode;\n"
+    "uniform float u_weatherIntensity;\n"
+    "uniform float u_weatherCamExposure;\n"
+    "uniform float u_weatherLightning;\n"
+    "uniform vec3 u_weatherLightningDir;\n"
+    "uniform int u_weatherLensDrops;\n"
+    "uniform float u_weatherLensStrength;\n"
+    "uniform int u_weatherSnowCover;\n"
+    "uniform float u_weatherSnowAmount;\n"
+    "uniform float u_weatherAtmosphere;\n"
+    "uniform vec2 u_roofOriginXY;\n"
+    "uniform float u_roofInvSize;\n"
+    "uniform int u_weatherRoofClip;\n"
+    "uniform float u_weatherStormMix;\n"
+    "uniform float u_weatherWetness;\n"
+    "uniform float u_weatherCloudTime;\n"
     "\n"
     "uniform int u_nightEnable;\n"
     "uniform float u_nightDarkness;\n"
@@ -1614,121 +2212,674 @@ static const char* g_szFastPostProcessFS =
     "uniform int u_fogHeightEnable;\n"
     "uniform float u_fogHeightStart;\n"
     "uniform float u_fogHeightEnd;\n"
+    "uniform float u_lastStand;\n"
     "\n"
     "varying vec2 v_uv;\n"
     "\n"
+    "float hash12(vec2 p) {\n"
+    "    vec3 p3 = fract(vec3(p.xyx) * 0.1031);\n"
+    "    p3 += dot(p3, p3.yzx + 33.33);\n"
+    "    return fract((p3.x + p3.y) * p3.z);\n"
+    "}\n"
+    "\n"
+    "vec2 hash22(vec2 p) {\n"
+    "    vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));\n"
+    "    p3 += dot(p3, p3.yzx + 33.33);\n"
+    "    return fract((p3.xx + p3.yz) * p3.zy);\n"
+    "}\n"
+    "\n"
+    "float valueNoise(vec2 p) {\n"
+    "    vec2 i = floor(p);\n"
+    "    vec2 f = fract(p);\n"
+    "    vec2 u = f * f * (3.0 - 2.0 * f);\n"
+    "    float a = hash12(i);\n"
+    "    float b = hash12(i + vec2(1.0, 0.0));\n"
+    "    float c = hash12(i + vec2(0.0, 1.0));\n"
+    "    float d = hash12(i + vec2(1.0, 1.0));\n"
+    "    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);\n"
+    "}\n"
+    "\n"
+    "float fbm4(vec2 p) {\n"
+    "    float v = 0.0;\n"
+    "    float a = 0.5;\n"
+    "    mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);\n"
+    "    for (int i = 0; i < 4; i++) {\n"
+    "        v += a * valueNoise(p);\n"
+    "        p = rot * p * 2.03 + vec2(17.1, 31.7);\n"
+    "        a *= 0.5;\n"
+    "    }\n"
+    "    return v;\n"
+    "}\n"
+    "\n"
+    "vec3 ReconstructWorldPos(vec2 uv, float d) {\n"
+    "    vec4 ndc = vec4(uv * 2.0 - 1.0, d * 2.0 - 1.0, 1.0);\n"
+    "    vec4 worldH = u_invViewProj * ndc;\n"
+    "    float invW = (abs(worldH.w) > 0.00001) ? (1.0 / worldH.w) : 1.0;\n"
+    "    return worldH.xyz * invW;\n"
+    "}\n"
+    "\n"
+    "vec3 ReconstructEdgeSafeNormal(vec2 uv, vec3 centerPos, float centerDepth) {\n"
+    "    vec2 texel = 1.0 / max(u_screenSize, vec2(1.0));\n"
+    "    float dL = texture2D(u_depthTex, clamp(uv - vec2(texel.x, 0.0), 0.001, 0.999)).r;\n"
+    "    float dR = texture2D(u_depthTex, clamp(uv + vec2(texel.x, 0.0), 0.001, 0.999)).r;\n"
+    "    float dD = texture2D(u_depthTex, clamp(uv - vec2(0.0, texel.y), 0.001, 0.999)).r;\n"
+    "    float dU = texture2D(u_depthTex, clamp(uv + vec2(0.0, texel.y), 0.001, 0.999)).r;\n"
+    "    vec3 pL = ReconstructWorldPos(uv - vec2(texel.x, 0.0), dL);\n"
+    "    vec3 pR = ReconstructWorldPos(uv + vec2(texel.x, 0.0), dR);\n"
+    "    vec3 pD = ReconstructWorldPos(uv - vec2(0.0, texel.y), dD);\n"
+    "    vec3 pU = ReconstructWorldPos(uv + vec2(0.0, texel.y), dU);\n"
+    "    vec3 ddx = (abs(dR - centerDepth) < abs(centerDepth - dL)) ? (pR - centerPos) : (centerPos - pL);\n"
+    "    vec3 ddy = (abs(dU - centerDepth) < abs(centerDepth - dD)) ? (pU - centerPos) : (centerPos - pD);\n"
+    "    vec3 n = cross(ddx, ddy);\n"
+    "    float nLen = length(n);\n"
+    "    n = (nLen > 1e-5) ? (n / nLen) : vec3(0.0, 0.0, 1.0);\n"
+    "    if (dot(n, u_camPos - centerPos) < 0.0) n = -n;\n"
+    "    return n;\n"
+    "}\n"
+    "\n"
+    "float EvalRoofCellMask(vec2 cellIdx, float wz) {\n"
+    "    vec2 uv = (clamp(cellIdx, vec2(0.0), vec2(95.0)) + vec2(0.5)) / 96.0;\n"
+    "    vec2 roof = texture2D(u_roofMapTex, uv).rg;\n"
+    "    if (roof.g < 0.5) return 0.0;\n"
+    "    if (roof.g < 1.5) return 1.0;\n"
+    "    return smoothstep(roof.r - 56.0, roof.r - 24.0, wz);\n"
+    "}\n"
+    "\n"
+    "float WeatherOutdoorMask(vec3 wpos, vec3 nrm) {\n"
+    "    if (u_weatherRoofClip == 0) return 1.0;\n"
+    "    // Offset slightly along outward surface normal so walls/crates aligned on 24u roof grid planes never Z-fight\n"
+    "    vec3 sp = wpos + vec3(nrm.xy * 10.0, nrm.z * 2.0);\n"
+    "    vec2 ruv = (sp.xy - u_roofOriginXY) * u_roofInvSize;\n"
+    "    if (ruv.x < 0.005 || ruv.x > 0.995 || ruv.y < 0.005 || ruv.y > 0.995) return 1.0;\n"
+    "    vec2 gridPos = ruv * 96.0 - vec2(0.5);\n"
+    "    vec2 baseCell = floor(gridPos);\n"
+    "    vec2 frac = clamp(gridPos - baseCell, 0.0, 1.0);\n"
+    "    vec2 f = frac * frac * (3.0 - 2.0 * frac);\n"
+    "    float m00 = EvalRoofCellMask(baseCell + vec2(0.0, 0.0), sp.z);\n"
+    "    float m10 = EvalRoofCellMask(baseCell + vec2(1.0, 0.0), sp.z);\n"
+    "    float m01 = EvalRoofCellMask(baseCell + vec2(0.0, 1.0), sp.z);\n"
+    "    float m11 = EvalRoofCellMask(baseCell + vec2(1.0, 1.0), sp.z);\n"
+    "    return mix(mix(m00, m10, f.x), mix(m01, m11, f.x), f.y);\n"
+    "}\n"
+    "\n"
+    "vec3 EvalProceduralSky(vec3 dir) {\n"
+    "    vec3 d = normalize(dir);\n"
+    "    float z = clamp(d.z, -0.2, 1.0);\n"
+    "    float horizonFactor = pow(1.0 - clamp(z, 0.0, 1.0), 3.2);\n"
+    "    float sunDot = max(dot(d, u_sunDir), 0.0);\n"
+    "    float sunElev = clamp(u_sunDir.z, 0.05, 1.0);\n"
+    "\n"
+    "    bool dynSky = (u_weatherStormMix >= 0.0);\n"
+    "    vec3 zenithCol = dynSky ? vec3(0.15, 0.34, 0.70) : vec3(0.11, 0.34, 0.78);\n"
+    "    vec3 horizonCol = dynSky ? vec3(0.55, 0.70, 0.84) : vec3(0.58, 0.76, 0.94);\n"
+    "    vec3 sunCol = dynSky ? vec3(0.96, 0.92, 0.84) : vec3(1.00, 0.94, 0.82);\n"
+    "\n"
+    "    float atm = clamp(u_weatherAtmosphere, 0.0, 1.5);\n"
+    "    float stormMix = 0.0;\n"
+    "    float snowSkyMix = 0.0;\n"
+    "    if (u_weatherStormMix >= 0.0) {\n"
+    "        stormMix = clamp(u_weatherStormMix * clamp(atm, 0.35, 1.4), 0.0, 0.98);\n"
+    "    } else if (u_weatherMode == 1) stormMix = clamp((0.42 + 0.18 * u_weatherIntensity) * clamp(atm, 0.35, 1.4), 0.0, 0.80);\n"
+    "    else if (u_weatherMode == 2) stormMix = clamp((0.82 + 0.16 * u_weatherIntensity) * clamp(atm, 0.45, 1.4), 0.0, 0.98);\n"
+    "    else if (u_weatherMode == 3) snowSkyMix = clamp((0.58 + 0.18 * u_weatherIntensity) * clamp(atm, 0.35, 1.4), 0.0, 0.88);\n"
+    "    else if (u_weatherMode == 4) snowSkyMix = clamp((0.85 + 0.12 * u_weatherIntensity) * clamp(atm, 0.45, 1.4), 0.0, 0.98);\n"
+    "\n"
+    "    float sunsetFactor = clamp(1.0 - smoothstep(0.08, 0.55, sunElev), 0.0, 1.0);\n"
+    "    if (u_sunsetEnable != 0) {\n"
+    "        sunsetFactor = max(sunsetFactor, clamp(u_sunsetWarmth, 0.35, 1.0));\n"
+    "    }\n"
+    "    float skySunScale = dynSky ? 0.62 : 1.0;\n"
+    "    zenithCol = mix(zenithCol, vec3(0.18, 0.22, 0.42), sunsetFactor * (0.75 * skySunScale));\n"
+    "    horizonCol = mix(horizonCol, dynSky ? vec3(0.90, 0.60, 0.42) : vec3(0.98, 0.52, 0.28), sunsetFactor * (0.82 * skySunScale));\n"
+    "    sunCol = mix(sunCol, dynSky ? vec3(0.98, 0.76, 0.52) : vec3(1.00, 0.68, 0.34), sunsetFactor * (0.75 * skySunScale));\n"
+    "\n"
+    "    if (stormMix > 0.01) {\n"
+    "        zenithCol = mix(zenithCol, vec3(0.042, 0.058, 0.088), stormMix);\n"
+    "        horizonCol = mix(horizonCol, vec3(0.135, 0.170, 0.225), stormMix);\n"
+    "        sunCol = mix(sunCol, vec3(0.38, 0.45, 0.56), stormMix);\n"
+    "    } else if (snowSkyMix > 0.01) {\n"
+    "        zenithCol = mix(zenithCol, vec3(0.28, 0.35, 0.45), snowSkyMix);\n"
+    "        horizonCol = mix(horizonCol, vec3(0.60, 0.67, 0.76), snowSkyMix);\n"
+    "        sunCol = mix(sunCol, vec3(0.78, 0.84, 0.92), snowSkyMix);\n"
+    "    }\n"
+    "\n"
+    "    if (u_nightEnable != 0) {\n"
+    "        float nStrength = clamp(u_nightDarkness, 0.2, 1.0);\n"
+    "        zenithCol = mix(zenithCol, u_nightTint * vec3(0.28, 0.35, 0.55), nStrength);\n"
+    "        horizonCol = mix(horizonCol, u_nightTint * vec3(0.55, 0.65, 0.85), nStrength);\n"
+    "        sunCol = mix(sunCol, vec3(0.68, 0.80, 1.00), nStrength * 0.85);\n"
+    "    }\n"
+    "\n"
+    "    vec3 sky = mix(zenithCol, horizonCol, horizonFactor);\n"
+    "    float sunAtten = clamp(1.0 - stormMix * 0.96 - snowSkyMix * 0.80, 0.02, 1.0);\n"
+    "    float mie = dynSky\n"
+    "                ? (pow(sunDot, 8.0) * 0.22 + pow(sunDot, 48.0) * 0.30)\n"
+    "                : (pow(sunDot, 8.0) * 0.42 + pow(sunDot, 48.0) * 0.55);\n"
+    "    float mieGain = dynSky ? (0.45 + 0.25 * sunsetFactor) : (0.65 + 0.55 * sunsetFactor);\n"
+    "    sky += sunCol * mie * mieGain * sunAtten;\n"
+    "\n"
+    "    float cosTheta = dot(d, u_sunDir);\n"
+    "    float sunDisc = smoothstep(0.99915, 0.99965, cosTheta);\n"
+    "    float limb = clamp((cosTheta - 0.99915) / (1.0 - 0.99915), 0.0, 1.0);\n"
+    "    float limbDark = pow(limb, 0.35);\n"
+    "    float sunIntensity = ((u_nightEnable != 0) ? 1.8 : (dynSky ? 2.4 : 4.2)) * sunAtten;\n"
+    "    sky += sunCol * sunDisc * limbDark * sunIntensity;\n"
+    "\n"
+    "    float effCloudCov = u_skyCloudCov;\n"
+    "    if (u_weatherStormMix < 0.0) {\n"
+    "        if (stormMix > 0.01) effCloudCov = max(effCloudCov, mix(0.76, 0.97, stormMix));\n"
+    "        if (snowSkyMix > 0.01) effCloudCov = max(effCloudCov, mix(0.68, 0.94, snowSkyMix));\n"
+    "    }\n"
+    "    if (d.z > 0.01 && effCloudCov > 0.01) {\n"
+    "        float planeT = 220.0 / max(d.z, 0.035);\n"
+    "        vec2 cloudUV = d.xy * planeT * 0.0024;\n"
+    "        float cloudSpeedMult = (stormMix > 0.01) ? (1.2 + stormMix * 1.9) : (1.0 + snowSkyMix * 0.9);\n"
+    "        float cloudTimeArg = (u_weatherStormMix >= 0.0) ? u_weatherCloudTime : (u_time * u_skyCloudSpeed * cloudSpeedMult);\n"
+    "        vec2 wind = vec2(0.025, 0.012) * cloudTimeArg;\n"
+    "        float c1 = fbm4(cloudUV + wind);\n"
+    "        float c2 = fbm4(cloudUV * 2.25 - wind * 1.45 + vec2(4.3, 9.1));\n"
+    "        float densityRaw = c1 * 0.62 + c2 * 0.38;\n"
+    "        float covThresh = mix(0.82, 0.22, clamp(effCloudCov, 0.0, 1.0));\n"
+    "        float cloudAlpha = smoothstep(covThresh, covThresh + 0.22, densityRaw);\n"
+    "        cloudAlpha *= smoothstep(0.01, 0.14, d.z);\n"
+    "        float silver = (pow(sunDot, 6.0) * 0.75 + pow(sunDot, 24.0) * 0.95) * sunAtten;\n"
+    "        float selfShadow = clamp(1.0 - (densityRaw - covThresh) * 1.65, 0.22, 1.0);\n"
+    "        vec3 cloudBase = mix(horizonCol * 0.85, vec3(0.95, 0.97, 1.0), 0.55);\n"
+    "        if (stormMix > 0.01) {\n"
+    "            vec3 darkStormCloud = mix(vec3(0.06, 0.08, 0.11), vec3(0.24, 0.28, 0.35), selfShadow);\n"
+    "            cloudBase = mix(cloudBase, darkStormCloud, stormMix * 0.96);\n"
+    "        } else if (snowSkyMix > 0.01) {\n"
+    "            cloudBase = mix(cloudBase, vec3(0.68, 0.74, 0.82), snowSkyMix * 0.85);\n"
+    "        }\n"
+    "        if (u_nightEnable != 0) {\n"
+    "            cloudBase = u_nightTint * 0.50;\n"
+    "        } else if ((u_sunsetEnable != 0 || dynSky) && stormMix < 0.65) {\n"
+    "            cloudBase = mix(cloudBase, dynSky ? vec3(0.92, 0.72, 0.58) : vec3(0.96, 0.62, 0.48), sunsetFactor * (dynSky ? 0.38 : 0.68) * (1.0 - stormMix));\n"
+    "        }\n"
+    "        vec3 cloudLit = cloudBase * mix(selfShadow, 1.0, stormMix * 0.5) + sunCol * silver * (0.45 + 0.55 * selfShadow);\n"
+    "        if (u_weatherLightning > 0.005) {\n"
+    "            vec3 lDir = normalize(u_weatherLightningDir);\n"
+    "            float lDot = max(dot(d, lDir), 0.0);\n"
+    "            float sheetGlow = pow(lDot, 4.0) * 1.85 + pow(lDot, 22.0) * 2.4 + 0.28;\n"
+    "            cloudLit += vec3(0.72, 0.84, 1.00) * (sheetGlow * u_weatherLightning * (0.55 + 0.45 * cloudAlpha));\n"
+    "        }\n"
+    "        sky = mix(sky, cloudLit, clamp(cloudAlpha * 0.96, 0.0, 1.0));\n"
+    "    }\n"
+    "\n"
+    "    if (u_weatherLightning > 0.06 && d.z > 0.02) {\n"
+    "        vec3 lDir = normalize(u_weatherLightningDir);\n"
+    "        float lDotSky = max(dot(d, lDir), 0.0);\n"
+    "        sky += vec3(0.65, 0.78, 1.00) * (pow(lDotSky, 10.0) * 1.35 + 0.16) * u_weatherLightning;\n"
+    "        if (lDotSky > 0.72) {\n"
+    "            vec3 lRight = normalize(cross(vec3(0.0, 0.0, 1.0), lDir));\n"
+    "            vec3 lUp = cross(lDir, lRight);\n"
+    "            float bx = dot(d - lDir, lRight);\n"
+    "            float by = dot(d - lDir, lUp);\n"
+    "            float zig = sin(by * 34.0 + floor(u_time * 3.0) * 5.7) * 0.018\n"
+    "                      + sin(by * 88.0 - floor(u_time * 3.0) * 11.3) * 0.007;\n"
+    "            float boltDist = abs(bx - zig);\n"
+    "            float boltV = smoothstep(0.32, 0.02, abs(by));\n"
+    "            float boltCore = exp(-boltDist * 320.0) * boltV;\n"
+    "            float boltHalo = exp(-boltDist * 45.0) * boltV * 0.55;\n"
+    "            float b2x = bx - (zig + max(0.0, -by - 0.02) * 0.42 + sin(by * 62.0) * 0.006);\n"
+    "            float branch = exp(-abs(b2x) * 380.0) * smoothstep(0.02, -0.04, by) * smoothstep(-0.26, -0.10, by) * 0.75;\n"
+    "            sky += vec3(0.82, 0.92, 1.00) * ((boltCore * 3.2 + boltHalo + branch * 2.2) * u_weatherLightning);\n"
+    "        }\n"
+    "    }\n"
+    "\n"
+    "    if (d.z < 0.0) {\n"
+    "        sky = mix(sky, horizonCol * 0.45, smoothstep(0.0, -0.18, d.z));\n"
+    "    }\n"
+    "    return sky;\n"
+    "}\n"
+    "\n"
     "void main() {\n"
     "    vec4 baseColor = texture2D(u_screenTex, v_uv);\n"
+    "    vec3 origTexColor = baseColor.rgb;\n"
     "    float depth = texture2D(u_depthTex, v_uv).r;\n"
-    "    float skyMask = texture2D(u_skyMaskTex, v_uv).r;\n"
+    "    vec4 skyMaskVec = texture2D(u_skyMaskTex, v_uv);\n"
+    "    float skyMask = skyMaskVec.r;\n"
     "    bool isSky = (skyMask > 0.5 || depth >= u_skyThreshold);\n"
+    "    bool isWater = (skyMaskVec.a > 0.5);\n"
+    "    bool isViewModel = (skyMaskVec.b > 0.5);\n"
+    "    bool isBrush = (skyMaskVec.g > 0.5);\n"
     "\n"
-    "    // Atmospheric Distance Fog calculation\n"
+    "    vec3 worldPos = vec3(0.0);\n"
+    "    float camDist = 0.0;\n"
+    "    bool hasWorldPos = false;\n"
+    "    if (depth >= 0.0) {\n"
+    "        vec4 ndc = vec4(v_uv * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);\n"
+    "        vec4 worldH = u_invViewProj * ndc;\n"
+    "        if (abs(worldH.w) > 0.00001) {\n"
+    "            worldPos = worldH.xyz / worldH.w;\n"
+    "            camDist = length(worldPos - u_camPos);\n"
+    "            hasWorldPos = true;\n"
+    "        }\n"
+    "    }\n"
+    "\n"
+    "    // Effect 6: Procedural Live Sky + Sun + Volumetric FBM Clouds\n"
+    "    if (isSky && u_procSkyEnable != 0) {\n"
+    "        vec3 farPos = ReconstructWorldPos(v_uv, 1.0);\n"
+    "        vec3 skyRay = farPos - u_camPos;\n"
+    "        float skyRayLen = length(skyRay);\n"
+    "        vec3 viewDir = (skyRayLen > 1e-5) ? (skyRay / skyRayLen) : vec3(1.0, 0.0, 0.2);\n"
+    "        vec3 procSkyCol = EvalProceduralSky(viewDir);\n"
+    "        if (u_customSkyEnable != 0) {\n"
+    "            baseColor.rgb = mix(baseColor.rgb, procSkyCol, 0.72);\n"
+    "        } else {\n"
+    "            baseColor.rgb = procSkyCol;\n"
+    "        }\n"
+    "    }\n"
+    "\n"
+    "    // Shared edge-safe world normal for BSP Brush/World Chrome, Wet Floor Puddles & Dynamic Snow Cover (at most 1x per pixel)\n"
+    "    bool wantWorldChrome = (!isSky && !isWater && !isViewModel && hasWorldPos && depth > 0.15 &&\n"
+    "                            u_chromeEnable != 0 &&\n"
+    "                            ((isBrush && u_chromeBrushesEnable != 0) || (!isBrush && u_chromeWorldEnable != 0)));\n"
+    "    bool dynWeather = (u_weatherStormMix >= 0.0);\n"
+    "    bool wantPuddles = (!isSky && !isWater && !isViewModel && u_puddlesEnable != 0 && hasWorldPos && depth > 0.15 &&\n"
+    "                        (!dynWeather || u_weatherWetness > 0.01));\n"
+    "    bool wantSnowCover = (!isSky && !isWater && !isViewModel && hasWorldPos && depth > 0.15 &&\n"
+    "                          u_weatherMode >= 3 && u_weatherSnowCover != 0 && u_weatherSnowAmount > 0.01);\n"
+    "    bool wantWetSheen = (!isSky && !isWater && !isViewModel && hasWorldPos && depth > 0.15 && u_weatherAtmosphere > 0.05 &&\n"
+    "                         (dynWeather ? (u_weatherWetness > 0.01) : (u_weatherMode == 1 || u_weatherMode == 2)));\n"
+    "    bool wantWeatherMask = (!isSky && !isViewModel && hasWorldPos && depth > 0.15 &&\n"
+    "                            (dynWeather ? (u_weatherStormMix > 0.01 || u_weatherWetness > 0.01) : (u_weatherMode > 0)));\n"
+    "    vec3 worldNormal = vec3(0.0, 0.0, 1.0);\n"
+    "    if (wantWorldChrome || wantPuddles || wantSnowCover || wantWetSheen || wantWeatherMask) {\n"
+    "        worldNormal = ReconstructEdgeSafeNormal(v_uv, worldPos, depth);\n"
+    "    }\n"
+    "    float cachedOutdoorMask = wantWeatherMask ? WeatherOutdoorMask(worldPos, worldNormal) : 1.0;\n"
+    "\n"
+    "    // Clean Organic Powdery Snow Cover on outdoor surfaces (ZERO square artifacts, suppresses puddle glare)\n"
+    "    float appliedSnowMask = 0.0;\n"
+    "    if (wantSnowCover) {\n"
+    "        float upSlope = smoothstep(0.56, 0.86, worldNormal.z);\n"
+    "        if (upSlope > 0.005) {\n"
+    "            float outdoor = cachedOutdoorMask;\n"
+    "            if (outdoor > 0.005) {\n"
+    "                float n1 = fbm4(worldPos.xy * 0.009);\n"
+    "                float n2 = fbm4(worldPos.xy * 0.036 + vec2(7.3, 2.9));\n"
+    "                float grain = fbm4(worldPos.xy * 0.18 + vec2(13.1, 5.4));\n"
+    "                float snowThreshold = 1.0 - clamp(u_weatherSnowAmount, 0.05, 1.0) * 0.90;\n"
+    "                float coverVal = upSlope * 0.72 + n1 * 0.34 + n2 * 0.12;\n"
+    "                float snowMask = smoothstep(snowThreshold - 0.12, snowThreshold + 0.18, coverVal) * upSlope * outdoor;\n"
+    "                snowMask = clamp(snowMask, 0.0, 0.90);\n"
+    "                if (snowMask > 0.002) {\n"
+    "                    appliedSnowMask = snowMask;\n"
+    "                    float surfLum = clamp(dot(origTexColor, vec3(0.299, 0.587, 0.114)) * 1.25, 0.18, 0.96);\n"
+    "                    vec3 shadowSnow = vec3(0.52, 0.62, 0.75);\n"
+    "                    vec3 litSnow = vec3(0.84, 0.88, 0.93);\n"
+    "                    vec3 snowCol = mix(shadowSnow, litSnow, smoothstep(0.18, 0.86, surfLum));\n"
+    "                    snowCol *= (0.50 + 0.55 * surfLum) * (0.93 + 0.11 * grain);\n"
+    "                    baseColor.rgb = mix(baseColor.rgb, clamp(snowCol, 0.0, 0.88), snowMask);\n"
+    "                }\n"
+    "            }\n"
+    "        }\n"
+    "    }\n"
+    "\n"
+    "    // Rain-Soaked Outdoor Wet Darkening & Damp Sky Fresnel Sheen (even when puddles are off!)\n"
+    "    if (wantWetSheen) {\n"
+    "        float outM = cachedOutdoorMask;\n"
+    "        if (outM > 0.005) {\n"
+    "            float atm = clamp(u_weatherAtmosphere, 0.0, 1.5);\n"
+    "            float wetBase = (dynWeather ? (clamp(u_weatherWetness, 0.0, 1.0) * 0.85) : ((u_weatherMode == 2) ? 0.85 : 0.45)) * clamp(atm, 0.25, 1.35);\n"
+    "            float wetAmt = clamp(outM * wetBase * (0.45 + 0.55 * clamp(worldNormal.z, 0.0, 1.0)), 0.0, 0.85);\n"
+    "            baseColor.rgb *= mix(1.0, 0.74, wetAmt);\n"
+    "            vec3 Vw = (camDist > 1e-3) ? ((u_camPos - worldPos) / camDist) : vec3(0.0, 0.0, 1.0);\n"
+    "            vec3 Nw = worldNormal;\n"
+    "            if (dot(Nw, Vw) < 0.0) Nw = -Nw;\n"
+    "            float fres = pow(1.0 - clamp(dot(Nw, Vw), 0.0, 1.0), 3.6);\n"
+    "            float dampGlow = fres * wetAmt * (0.16 + 0.22 * u_weatherLightning) * (1.0 - smoothstep(650.0, 1500.0, camDist));\n"
+    "            baseColor.rgb += vec3(0.42, 0.52, 0.66) * dampGlow;\n"
+    "        }\n"
+    "    }\n"
+    "\n"
+    "    // R2: BSP Brush Objects & Map Geometry Metallic Chrome\n"
+    "    if (wantWorldChrome) {\n"
+    "        vec3 V = (camDist > 1e-3) ? ((u_camPos - worldPos) / camDist) : vec3(0.0, 0.0, 1.0);\n"
+    "        vec3 N = worldNormal;\n"
+    "        if (dot(N, V) < 0.0) N = -N;\n"
+    "        vec3 R = reflect(-V, N);\n"
+    "\n"
+    "        vec3 sunDir = normalize(u_sunDir);\n"
+    "        vec3 fillDir = normalize(vec3(-0.42, 0.58, 0.70));\n"
+    "\n"
+    "        float skyGrad = clamp(R.z * 0.5 + 0.5, 0.0, 1.0);\n"
+    "        float horizonBand = pow(clamp(1.0 - abs(R.z), 0.0, 1.0), 4.5);\n"
+    "        float sunEnvSpec = pow(clamp(dot(R, sunDir), 0.0, 1.0), 24.0);\n"
+    "        float fillEnvSpec = pow(clamp(dot(R, fillDir), 0.0, 1.0), 12.0);\n"
+    "\n"
+    "        vec3 envCol = mix(vec3(0.14, 0.16, 0.20), vec3(0.76, 0.86, 0.98), skyGrad);\n"
+    "        envCol += vec3(0.95, 0.98, 1.00) * horizonBand * 0.75;\n"
+    "        envCol += vec3(1.25, 1.18, 1.05) * sunEnvSpec * 1.55;\n"
+    "        envCol += vec3(0.55, 0.65, 0.80) * fillEnvSpec * 0.65;\n"
+    "\n"
+    "        float fresnelC = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), clamp(u_chromeFresnel, 1.0, 5.0));\n"
+    "        float styleBoost = (u_chromeStyle == 4) ? 1.18 : ((u_chromeStyle == 1) ? 1.08 : 1.0);\n"
+    "        float baseLum = clamp(dot(baseColor.rgb, vec3(0.299, 0.587, 0.114)) * 1.35, 0.22, 1.15);\n"
+    "        vec3 chromeRGB = envCol * u_chromeTint * (0.42 + 0.58 * baseLum) * styleBoost + u_chromeTint * (fresnelC * 0.55);\n"
+    "\n"
+    "        if (isBrush) {\n"
+    "            vec3 litDiffuse = baseColor.rgb * clamp(0.85 + 0.35 * baseLum, 0.45, 1.25);\n"
+    "            float reflectAmt = clamp(u_chromeIntensity * (0.45 + 0.55 * fresnelC), 0.0, 0.94);\n"
+    "            baseColor.rgb = mix(litDiffuse, chromeRGB, reflectAmt);\n"
+    "        } else {\n"
+    "            float sheenAmt = clamp(u_chromeIntensity * (0.14 + 0.44 * fresnelC), 0.0, 0.55);\n"
+    "            float distFade = 1.0 - smoothstep(1400.0, 2600.0, camDist);\n"
+    "            vec3 specAdd = u_chromeTint * (sunEnvSpec * 0.45 + fillEnvSpec * 0.18) * u_chromeIntensity;\n"
+    "            baseColor.rgb = mix(baseColor.rgb, chromeRGB * (0.65 + 0.35 * baseColor.rgb), sheenAmt * distFade) + specAdd * distFade;\n"
+    "        }\n"
+    "    }\n"
+    "\n"
+    "    // Effect 5: Wet Floor / Puddles with SSR & Animated Raindrop Ripples\n"
+    "    if (wantPuddles) {\n"
+    "        float floorMask = smoothstep(0.88, 0.94, worldNormal.z);\n"
+    "        if (floorMask > 0.001) {\n"
+    "            float puddleNoise = fbm4(worldPos.xy * 0.0085);\n"
+    "            float dynWet = dynWeather ? clamp(u_weatherWetness, 0.0, 1.0) : 1.0;\n"
+    "            float effPudCov = dynWeather ? (u_puddleCoverage * smoothstep(0.0, 0.85, dynWet)) : u_puddleCoverage;\n"
+    "            float covThresh = 1.0 - clamp(effPudCov, 0.02, 0.95);\n"
+    "            float puddleFade = dynWeather ? smoothstep(0.06, 0.45, dynWet) : 1.0;\n"
+    "            float dampFade = dynWeather ? smoothstep(0.01, 0.35, dynWet) : 1.0;\n"
+    "            float puddleMask = smoothstep(covThresh - 0.05, covThresh + 0.05, puddleNoise) * floorMask * (1.0 - appliedSnowMask * 0.92) * puddleFade;\n"
+    "            float wetMask = smoothstep(covThresh - 0.16, covThresh + 0.02, puddleNoise) * floorMask * (1.0 - appliedSnowMask * 0.85) * dampFade;\n"
+    "            baseColor.rgb *= mix(1.0, 0.62, wetMask);\n"
+    "\n"
+    "            if (puddleMask > 0.001) {\n"
+    "                vec2 rippleNormal = vec2(0.0);\n"
+    "                if (u_puddleRain > 0.01) {\n"
+    "                    vec2 rUV = worldPos.xy * 0.055;\n"
+    "                    vec2 cell = floor(rUV);\n"
+    "                    vec2 loc = fract(rUV);\n"
+    "                    for (int ry = -1; ry <= 1; ry++) {\n"
+    "                        for (int rx = -1; rx <= 1; rx++) {\n"
+    "                            vec2 nb = vec2(float(rx), float(ry));\n"
+    "                            vec2 rnd = hash22(cell + nb);\n"
+    "                            vec2 center = nb + 0.15 + 0.70 * rnd;\n"
+    "                            vec2 diff = loc - center;\n"
+    "                            float dist = length(diff);\n"
+    "                            float tPhase = fract(u_time * 1.15 + rnd.x * 7.13 + rnd.y * 3.71);\n"
+    "                            float rad = tPhase * 1.15;\n"
+    "                            float ring = exp(-abs(dist - rad) * 14.0) * (1.0 - tPhase);\n"
+    "                            float wave = sin((dist - rad) * 34.0) * ring;\n"
+    "                            vec2 dir2 = (dist > 0.001) ? (diff / dist) : vec2(0.0);\n"
+    "                            rippleNormal += dir2 * wave;\n"
+    "                        }\n"
+    "                    }\n"
+    "                    rippleNormal *= (0.18 * u_puddleRain * puddleMask);\n"
+    "                }\n"
+    "\n"
+    "                vec3 puddleN = normalize(vec3(rippleNormal.x, rippleNormal.y, 1.0));\n"
+    "                vec3 V = (camDist > 1e-3) ? ((worldPos - u_camPos) / camDist) : vec3(0.0, 0.0, -1.0);\n"
+    "                vec3 R = reflect(V, puddleN);\n"
+    "                vec3 hitCol = vec3(0.0);\n"
+    "                float hitEdgeW = 0.0;\n"
+    "                bool hitGeom = false;\n"
+    "                bool hitSky = false;\n"
+    "                float stepSize = 18.0;\n"
+    "                for (int s = 1; s <= 20; s++) {\n"
+    "                    float tDist = float(s) * stepSize + float(s * s) * 1.4;\n"
+    "                    vec3 rayPos = worldPos + R * tDist;\n"
+    "                    vec4 clipP = u_viewProj * vec4(rayPos, 1.0);\n"
+    "                    if (clipP.w <= 0.01) break;\n"
+    "                    vec3 ndcP = clipP.xyz / clipP.w;\n"
+    "                    vec2 sUV = ndcP.xy * 0.5 + 0.5;\n"
+    "                    float sDepth = ndcP.z * 0.5 + 0.5;\n"
+    "                    if (sUV.x < 0.002 || sUV.x > 0.998 || sUV.y < 0.002 || sUV.y > 0.998) break;\n"
+    "                    if (sDepth < 0.0 || sDepth > 1.0) break;\n"
+    "                    float sceneD = texture2D(u_depthTex, sUV).r;\n"
+    "                    if (sceneD >= u_skyThreshold || texture2D(u_skyMaskTex, sUV).r > 0.5) {\n"
+    "                        hitSky = true;\n"
+    "                    } else if (sDepth > sceneD && (sDepth - sceneD) < 0.018) {\n"
+    "                        vec2 edgeD = min(sUV, 1.0 - sUV);\n"
+    "                        hitEdgeW = smoothstep(0.004, 0.08, min(edgeD.x, edgeD.y));\n"
+    "                        hitCol = texture2D(u_screenTex, sUV).rgb;\n"
+    "                        hitGeom = true;\n"
+    "                        break;\n"
+    "                    }\n"
+    "                }\n"
+    "\n"
+    "                float floorLum = dot(origTexColor, vec3(0.299, 0.587, 0.114));\n"
+    "                float skyVis = 0.0;\n"
+    "                if (u_hasSky != 0) {\n"
+    "                    skyVis = hitSky ? 1.0 : (smoothstep(0.30, 0.65, floorLum) * 0.45);\n"
+    "                }\n"
+    "                vec3 ambientFallback = origTexColor * 0.55 + vec3(floorLum * 0.18);\n"
+    "                vec3 skyFallback = EvalProceduralSky(R) * mix(0.28, 0.85, clamp(floorLum * 1.4, 0.0, 1.0));\n"
+    "                vec3 envFallback = mix(ambientFallback, skyFallback, skyVis);\n"
+    "                vec3 reflCol = hitGeom ? mix(envFallback, hitCol, hitEdgeW) : envFallback;\n"
+    "                float missAtten = hitGeom ? mix(0.25, 1.0, hitEdgeW) : mix(0.18, 0.85, skyVis);\n"
+    "\n"
+    "                float fresnel = 0.02 + 0.98 * pow(1.0 - max(dot(puddleN, -V), 0.0), 5.0);\n"
+    "                float effPudRefl = dynWeather ? (u_puddleReflect * smoothstep(0.06, 0.72, dynWet)) : u_puddleReflect;\n"
+    "                float reflWeight = clamp(puddleMask * fresnel * effPudRefl * missAtten, 0.0, dynWeather ? 0.72 : 0.90);\n"
+    "                baseColor.rgb = mix(baseColor.rgb, reflCol, reflWeight);\n"
+    "            }\n"
+    "        }\n"
+    "    }\n"
+    "\n"
+    "    // Effect 2: GTAO Contact Shadows (applied to surface BEFORE HDR Bloom)\n"
+    "    if (!isSky && u_gtaoEnable != 0) {\n"
+    "        float gtao = texture2D(u_gtaoTex, v_uv).r;\n"
+    "        float aoFactor = clamp(1.0 - (1.0 - gtao) * u_gtaoIntensity, 0.0, 1.0);\n"
+    "        baseColor.rgb *= aoFactor;\n"
+    "    }\n"
+    "\n"
+    "    // Effects 3 & 4: Dual Kawase HDR Bloom + Volumetric God Rays\n"
+    "    if (u_bloomEnable != 0) {\n"
+    "        baseColor.rgb += texture2D(u_bloomTex, v_uv).rgb * u_bloomIntensity;\n"
+    "    }\n"
+    "    if (u_godraysEnable != 0) {\n"
+    "        float wRayAtten = (u_weatherStormMix >= 0.0)\n"
+    "                          ? mix(1.0, 0.08, smoothstep(0.05, 0.88, u_weatherStormMix))\n"
+    "                          : ((u_weatherMode == 2 || u_weatherMode == 4) ? 0.10 : ((u_weatherMode == 1 || u_weatherMode == 3) ? 0.38 : 1.0));\n"
+    "        baseColor.rgb += texture2D(u_godRaysTex, v_uv).rgb * (u_godraysIntensity * wRayAtten);\n"
+    "    }\n"
+    "\n"
+    "    // Soft highlight tone-rolloff for HDR peaks above 0.95\n"
+    "    vec3 overBright = max(baseColor.rgb - vec3(0.95), vec3(0.0));\n"
+    "    baseColor.rgb = min(baseColor.rgb, vec3(0.95)) + overBright / (vec3(1.0) + overBright * 1.25);\n"
+    "\n"
+    "    // Atmospheric Distance Fog calculation (harmonizes with active weather sky & storm/winter haze)\n"
     "    float fogFactor = 0.0;\n"
+    "    vec3 effFogColor = u_fogColor;\n"
+    "    if (u_weatherAtmosphere > 0.02) {\n"
+    "        if (dynWeather) {\n"
+    "            float sm = clamp(u_weatherStormMix, 0.0, 1.0);\n"
+    "            vec3 clearMist = mix(u_fogColor, vec3(0.64, 0.71, 0.80), 0.44);\n"
+    "            vec3 wFogCol = mix(clearMist, vec3(0.12, 0.16, 0.22), sm);\n"
+    "            effFogColor = mix(u_fogColor, wFogCol, clamp((0.40 + 0.55 * sm) * u_weatherAtmosphere, 0.0, 0.95));\n"
+    "        } else if (!dynWeather && u_weatherMode > 0) {\n"
+    "            vec3 wFogCol = (u_weatherMode == 2) ? vec3(0.12, 0.16, 0.22) :\n"
+    "                           ((u_weatherMode == 1) ? vec3(0.24, 0.29, 0.36) :\n"
+    "                           ((u_weatherMode == 4) ? vec3(0.64, 0.70, 0.78) : vec3(0.56, 0.63, 0.72)));\n"
+    "            effFogColor = mix(u_fogColor, wFogCol, clamp(0.82 * u_weatherAtmosphere, 0.0, 0.95));\n"
+    "        }\n"
+    "    }\n"
     "    if (u_fogEnable != 0) {\n"
     "        if (isSky) {\n"
     "            if (u_fogExcludeSky == 0) {\n"
     "                fogFactor = clamp(u_fogDensity, 0.0, 1.0);\n"
+    "                if (dynWeather) fogFactor *= mix(1.0, 0.14, clamp(u_weatherStormMix, 0.0, 1.0));\n"
+    "                else if (u_weatherMode > 0) fogFactor *= 0.14;\n"
     "            }\n"
-    "        } else if (depth >= 0.0) {\n"
-    "            vec4 ndc = vec4(v_uv * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);\n"
-    "            vec4 worldH = u_invViewProj * ndc;\n"
-    "            if (abs(worldH.w) > 0.00001) {\n"
-    "                vec3 worldPos = worldH.xyz / worldH.w;\n"
-    "                float camDist = length(worldPos - u_camPos);\n"
-    "                float span = max(16.0, abs(u_fogEnd - u_fogStart));\n"
-    "                float d = max(0.0, camDist - u_fogStart) / span;\n"
+    "        } else if (hasWorldPos) {\n"
+    "            float span = max(16.0, abs(u_fogEnd - u_fogStart));\n"
+    "            float d = max(0.0, camDist - u_fogStart) / span;\n"
     "\n"
-    "                if (u_fogCurve == 0) {\n"
-    "                    fogFactor = (1.0 - exp(-(d * 2.0) * (d * 2.0))) * u_fogDensity;\n"
-    "                } else if (u_fogCurve == 1) {\n"
-    "                    fogFactor = clamp(d, 0.0, 1.0) * u_fogDensity;\n"
-    "                } else {\n"
-    "                    fogFactor = (1.0 - exp(-d * 2.5)) * u_fogDensity;\n"
-    "                }\n"
-    "\n"
-    "                if (u_fogHeightEnable != 0) {\n"
-    "                    float hSpan = max(16.0, abs(u_fogHeightEnd - u_fogHeightStart));\n"
-    "                    float hNorm = clamp((u_fogHeightEnd - worldPos.z) / hSpan, 0.0, 1.0);\n"
-    "                    float hFactor = smoothstep(0.0, 1.0, hNorm);\n"
-    "                    fogFactor *= hFactor;\n"
-    "                }\n"
-    "\n"
-    "                fogFactor = clamp(fogFactor, 0.0, 1.0);\n"
+    "            if (u_fogCurve == 0) {\n"
+    "                fogFactor = (1.0 - exp(-(d * 2.0) * (d * 2.0))) * u_fogDensity;\n"
+    "            } else if (u_fogCurve == 1) {\n"
+    "                fogFactor = clamp(d, 0.0, 1.0) * u_fogDensity;\n"
+    "            } else {\n"
+    "                fogFactor = (1.0 - exp(-d * 2.5)) * u_fogDensity;\n"
     "            }\n"
+    "\n"
+    "            if (u_fogHeightEnable != 0) {\n"
+    "                float hSpan = max(16.0, abs(u_fogHeightEnd - u_fogHeightStart));\n"
+    "                float hNorm = clamp((u_fogHeightEnd - worldPos.z) / hSpan, 0.0, 1.0);\n"
+    "                float hFactor = smoothstep(0.0, 1.0, hNorm);\n"
+    "                fogFactor *= hFactor;\n"
+    "            }\n"
+    "\n"
+    "            fogFactor = clamp(fogFactor, 0.0, 1.0);\n"
     "        }\n"
     "    }\n"
     "\n"
     "    // If fog is NOT excluded from world modulation, blend into baseColor BEFORE world lighting & grading\n"
     "    if (u_fogEnable != 0 && u_fogExcludeWorld == 0 && fogFactor > 0.0) {\n"
-    "        baseColor.rgb = mix(baseColor.rgb, u_fogColor, fogFactor);\n"
+    "        baseColor.rgb = mix(baseColor.rgb, effFogColor, fogFactor);\n"
     "    }\n"
     "\n"
-    "    if (isSky && u_skyExcludeGrading != 0) {\n"
-    "        if (u_fogEnable != 0 && u_fogExcludeWorld != 0 && fogFactor > 0.0) {\n"
-    "            baseColor.rgb = mix(baseColor.rgb, u_fogColor, fogFactor);\n"
+    "    if (!(isSky && u_skyExcludeGrading != 0)) {\n"
+    "        float lum = dot(baseColor.rgb, vec3(0.299, 0.587, 0.114));\n"
+    "\n"
+    "        // Deep Night Mode\n"
+    "        if (u_nightEnable != 0) {\n"
+    "            vec3 nightAmb = u_nightTint * lum * (1.0 - u_nightDarkness * 0.75);\n"
+    "            float glow = smoothstep(0.55, 0.95, lum) * u_nightGlowBoost;\n"
+    "            vec3 nightColor = mix(nightAmb, baseColor.rgb * (1.0 - u_nightDarkness * 0.45), lum * 0.5) + (baseColor.rgb * glow * 0.4);\n"
+    "            baseColor.rgb = nightColor;\n"
+    "            lum = dot(baseColor.rgb, vec3(0.299, 0.587, 0.114));\n"
     "        }\n"
-    "        gl_FragColor = vec4(clamp(baseColor.rgb, 0.0, 1.0), baseColor.a);\n"
-    "        return;\n"
-    "    }\n"
     "\n"
-    "    float lum = dot(baseColor.rgb, vec3(0.299, 0.587, 0.114));\n"
+    "        // Sunset / Golden Hour\n"
+    "        if (u_sunsetEnable != 0) {\n"
+    "            vec3 golden = baseColor.rgb * u_sunsetGolden;\n"
+    "            vec3 dusk = baseColor.rgb * u_sunsetDusk;\n"
+    "            float factor = smoothstep(0.12, 0.65, lum);\n"
+    "            vec3 sunsetColor = mix(dusk, golden, factor);\n"
+    "            baseColor.rgb = mix(baseColor.rgb, sunsetColor, u_sunsetWarmth);\n"
+    "            lum = dot(baseColor.rgb, vec3(0.299, 0.587, 0.114));\n"
+    "        }\n"
     "\n"
-    "    // Deep Night Mode\n"
-    "    if (u_nightEnable != 0) {\n"
-    "        vec3 nightAmb = u_nightTint * lum * (1.0 - u_nightDarkness * 0.75);\n"
-    "        float glow = smoothstep(0.55, 0.95, lum) * u_nightGlowBoost;\n"
-    "        vec3 nightColor = mix(nightAmb, baseColor.rgb * (1.0 - u_nightDarkness * 0.45), lum * 0.5) + (baseColor.rgb * glow * 0.4);\n"
-    "        baseColor.rgb = nightColor;\n"
-    "        lum = dot(baseColor.rgb, vec3(0.299, 0.587, 0.114));\n"
-    "    }\n"
+    "        // Asphalt / Minimalist Dark World\n"
+    "        if (u_asphaltEnable != 0) {\n"
+    "            vec3 desat = mix(baseColor.rgb, vec3(lum), u_asphaltDesat);\n"
+    "            baseColor.rgb = desat * (1.0 - u_asphaltDarkness * 0.65);\n"
+    "            lum = dot(baseColor.rgb, vec3(0.299, 0.587, 0.114));\n"
+    "        }\n"
     "\n"
-    "    // Sunset / Golden Hour\n"
-    "    if (u_sunsetEnable != 0) {\n"
-    "        vec3 golden = baseColor.rgb * u_sunsetGolden;\n"
-    "        vec3 dusk = baseColor.rgb * u_sunsetDusk;\n"
-    "        float factor = smoothstep(0.12, 0.65, lum);\n"
-    "        vec3 sunsetColor = mix(dusk, golden, factor);\n"
-    "        baseColor.rgb = mix(baseColor.rgb, sunsetColor, u_sunsetWarmth);\n"
-    "        lum = dot(baseColor.rgb, vec3(0.299, 0.587, 0.114));\n"
-    "    }\n"
+    "        // Screen Color Grading\n"
+    "        if (u_gradingEnable != 0) {\n"
+    "            baseColor.rgb *= vec3(1.0 + u_temperature * 0.22, 1.0 + u_tint * 0.12, 1.0 - u_temperature * 0.22);\n"
+    "            float curLum = dot(baseColor.rgb, vec3(0.299, 0.587, 0.114));\n"
+    "            baseColor.rgb = mix(vec3(curLum), baseColor.rgb, u_saturation);\n"
+    "            baseColor.rgb = ((baseColor.rgb - 0.5) * u_contrast + 0.5) * u_brightness;\n"
     "\n"
-    "    // Asphalt / Minimalist Dark World\n"
-    "    if (u_asphaltEnable != 0) {\n"
-    "        vec3 desat = mix(baseColor.rgb, vec3(lum), u_asphaltDesat);\n"
-    "        baseColor.rgb = desat * (1.0 - u_asphaltDarkness * 0.65);\n"
-    "        lum = dot(baseColor.rgb, vec3(0.299, 0.587, 0.114));\n"
-    "    }\n"
-    "\n"
-    "    // Screen Color Grading\n"
-    "    if (u_gradingEnable != 0) {\n"
-    "        baseColor.rgb *= vec3(1.0 + u_temperature * 0.22, 1.0 + u_tint * 0.12, 1.0 - u_temperature * 0.22);\n"
-    "        float curLum = dot(baseColor.rgb, vec3(0.299, 0.587, 0.114));\n"
-    "        baseColor.rgb = mix(vec3(curLum), baseColor.rgb, u_saturation);\n"
-    "        baseColor.rgb = ((baseColor.rgb - 0.5) * u_contrast + 0.5) * u_brightness;\n"
-    "\n"
-    "        // Sharpening: only fetch neighbors if sharpening is actually enabled\n"
-    "        if (u_sharpen > 0.01) {\n"
-    "            vec2 texel = 1.0 / u_screenSize;\n"
-    "            if (u_fastSharpen != 0) {\n"
-    "                vec3 s1 = texture2D(u_screenTex, v_uv + vec2(texel.x, texel.y)).rgb;\n"
-    "                vec3 s2 = texture2D(u_screenTex, v_uv - vec2(texel.x, texel.y)).rgb;\n"
-    "                vec3 edge = baseColor.rgb * 2.0 - (s1 + s2);\n"
-    "                baseColor.rgb += edge * (u_sharpen * 0.40);\n"
-    "            } else {\n"
-    "                vec3 up = texture2D(u_screenTex, v_uv + vec2(0.0, texel.y)).rgb;\n"
-    "                vec3 down = texture2D(u_screenTex, v_uv - vec2(0.0, texel.y)).rgb;\n"
-    "                vec3 left = texture2D(u_screenTex, v_uv - vec2(texel.x, 0.0)).rgb;\n"
-    "                vec3 right = texture2D(u_screenTex, v_uv + vec2(texel.x, 0.0)).rgb;\n"
-    "                vec3 edge = baseColor.rgb * 4.0 - (up + down + left + right);\n"
-    "                baseColor.rgb += edge * (u_sharpen * 0.45);\n"
+    "            // Sharpening: only fetch neighbors if sharpening is actually enabled (guard sky silhouette edges)\n"
+    "            if (u_sharpen > 0.01) {\n"
+    "                vec2 texel = 1.0 / u_screenSize;\n"
+    "                if (u_fastSharpen != 0) {\n"
+    "                    vec2 uv1 = v_uv + vec2(texel.x, texel.y);\n"
+    "                    vec2 uv2 = v_uv - vec2(texel.x, texel.y);\n"
+    "                    bool s1Sky = (texture2D(u_depthTex, uv1).r >= u_skyThreshold || texture2D(u_skyMaskTex, uv1).r > 0.5);\n"
+    "                    bool s2Sky = (texture2D(u_depthTex, uv2).r >= u_skyThreshold || texture2D(u_skyMaskTex, uv2).r > 0.5);\n"
+    "                    if (s1Sky == isSky && s2Sky == isSky) {\n"
+    "                        vec3 s1 = texture2D(u_screenTex, uv1).rgb;\n"
+    "                        vec3 s2 = texture2D(u_screenTex, uv2).rgb;\n"
+    "                        vec3 edge = origTexColor * 2.0 - (s1 + s2);\n"
+    "                        baseColor.rgb += edge * (u_sharpen * 0.40);\n"
+    "                    }\n"
+    "                } else {\n"
+    "                    vec2 uvU = v_uv + vec2(0.0, texel.y);\n"
+    "                    vec2 uvD = v_uv - vec2(0.0, texel.y);\n"
+    "                    vec2 uvL = v_uv - vec2(texel.x, 0.0);\n"
+    "                    vec2 uvR = v_uv + vec2(texel.x, 0.0);\n"
+    "                    bool uSky = (texture2D(u_depthTex, uvU).r >= u_skyThreshold || texture2D(u_skyMaskTex, uvU).r > 0.5);\n"
+    "                    bool dSky = (texture2D(u_depthTex, uvD).r >= u_skyThreshold || texture2D(u_skyMaskTex, uvD).r > 0.5);\n"
+    "                    bool lSky = (texture2D(u_depthTex, uvL).r >= u_skyThreshold || texture2D(u_skyMaskTex, uvL).r > 0.5);\n"
+    "                    bool rSky = (texture2D(u_depthTex, uvR).r >= u_skyThreshold || texture2D(u_skyMaskTex, uvR).r > 0.5);\n"
+    "                    if (uSky == isSky && dSky == isSky && lSky == isSky && rSky == isSky) {\n"
+    "                        vec3 up = texture2D(u_screenTex, uvU).rgb;\n"
+    "                        vec3 down = texture2D(u_screenTex, uvD).rgb;\n"
+    "                        vec3 left = texture2D(u_screenTex, uvL).rgb;\n"
+    "                        vec3 right = texture2D(u_screenTex, uvR).rgb;\n"
+    "                        vec3 edge = origTexColor * 4.0 - (up + down + left + right);\n"
+    "                        baseColor.rgb += edge * (u_sharpen * 0.45);\n"
+    "                    }\n"
+    "                }\n"
     "            }\n"
     "        }\n"
     "    }\n"
     "\n"
     "    // If fog IS excluded from world modulation, blend pure fog color AFTER all world lighting & grading\n"
     "    if (u_fogEnable != 0 && u_fogExcludeWorld != 0 && fogFactor > 0.0) {\n"
-    "        baseColor.rgb = mix(baseColor.rgb, u_fogColor, fogFactor);\n"
+    "        baseColor.rgb = mix(baseColor.rgb, effFogColor, fogFactor);\n"
+    "    }\n"
+    "\n"
+    "    // Cinematic Storm / Winter Atmosphere Mood, Lightning Illumination & Weather Distance Haze\n"
+    "    if (!isSky && (dynWeather ? (u_weatherStormMix > 0.005 || u_weatherLightning > 0.005) : (u_weatherMode > 0))) {\n"
+    "        float atm = clamp(u_weatherAtmosphere, 0.0, 1.5);\n"
+    "        float outM = cachedOutdoorMask;\n"
+    "\n"
+    "        if (!isViewModel && atm > 0.01) {\n"
+    "            float curL = dot(baseColor.rgb, vec3(0.299, 0.587, 0.114));\n"
+    "            if (dynWeather) {\n"
+    "                float s = clamp(u_weatherStormMix, 0.0, 1.0);\n"
+    "                float desatA = clamp(0.42 * s * atm, 0.0, 0.62);\n"
+    "                vec3 cooled = mix(baseColor.rgb, vec3(curL), desatA) * mix(vec3(1.0), vec3(0.74, 0.83, 0.96), s);\n"
+    "                float darkA = mix(1.0, mix(0.74, 0.56, outM), s);\n"
+    "                baseColor.rgb = mix(baseColor.rgb, cooled * darkA, clamp(s * atm, 0.0, 1.0));\n"
+    "            } else if (u_weatherMode == 1) {\n"
+    "                float desatA = clamp(0.22 * atm, 0.0, 0.40);\n"
+    "                vec3 cooled = mix(baseColor.rgb, vec3(curL), desatA) * vec3(0.86, 0.91, 0.98);\n"
+    "                float darkA = mix(0.92, 0.82, outM);\n"
+    "                baseColor.rgb = mix(baseColor.rgb, cooled * darkA, clamp(atm, 0.0, 1.0));\n"
+    "            } else if (u_weatherMode == 2) {\n"
+    "                float desatA = clamp(0.40 * atm, 0.0, 0.62);\n"
+    "                vec3 cooled = mix(baseColor.rgb, vec3(curL), desatA) * vec3(0.74, 0.83, 0.96);\n"
+    "                float darkA = mix(0.74, 0.56, outM);\n"
+    "                baseColor.rgb = mix(baseColor.rgb, cooled * darkA, clamp(atm * 0.95, 0.0, 1.15));\n"
+    "            } else if (u_weatherMode == 3) {\n"
+    "                float desatA = clamp(0.30 * atm, 0.0, 0.50);\n"
+    "                vec3 cold = mix(baseColor.rgb, vec3(curL), desatA) * vec3(0.86, 0.92, 1.02);\n"
+    "                baseColor.rgb = mix(baseColor.rgb, cold * 0.88, clamp(atm, 0.0, 1.0));\n"
+    "            } else if (u_weatherMode == 4) {\n"
+    "                float desatA = clamp(0.44 * atm, 0.0, 0.65);\n"
+    "                vec3 cold = mix(baseColor.rgb, vec3(curL), desatA) * vec3(0.84, 0.91, 1.02);\n"
+    "                baseColor.rgb = mix(baseColor.rgb, cold * 0.82, clamp(atm, 0.0, 1.0));\n"
+    "            }\n"
+    "        }\n"
+    "\n"
+    "        if (u_weatherLightning > 0.005 && !isViewModel) {\n"
+    "            baseColor.rgb += vec3(0.40, 0.48, 0.65) * (u_weatherLightning * (0.18 + 0.58 * outM));\n"
+    "        }\n"
+    "\n"
+    "        if (!isViewModel && hasWorldPos && atm > 0.01) {\n"
+    "            if (dynWeather) {\n"
+    "                float s = clamp(u_weatherStormMix, 0.0, 1.0);\n"
+    "                if (s > 0.02) {\n"
+    "                    float hazeStart = mix(420.0, 160.0, s);\n"
+    "                    float hazeEnd   = mix(3000.0, 2100.0, s);\n"
+    "                    float hazeMax   = 0.62 * smoothstep(0.08, 1.0, s);\n"
+    "                    float hd = clamp((camDist - hazeStart) / max(hazeEnd - hazeStart, 64.0), 0.0, 1.0);\n"
+    "                    float hazeF = (1.0 - exp(-hd * hd * 2.6)) * clamp(hazeMax * atm, 0.0, 0.88);\n"
+    "                    hazeF *= mix(0.55, 1.0, outM);\n"
+    "                    vec3 hazeCol = mix(vec3(0.32, 0.38, 0.46), vec3(0.13, 0.17, 0.23), s) + vec3(0.28, 0.34, 0.48) * u_weatherLightning;\n"
+    "                    baseColor.rgb = mix(baseColor.rgb, hazeCol, hazeF);\n"
+    "                }\n"
+    "            } else {\n"
+    "                float hazeStart = (u_weatherMode == 2) ? 160.0 : ((u_weatherMode == 4) ? 110.0 : 280.0);\n"
+    "                float hazeEnd   = (u_weatherMode == 2) ? 2100.0 : ((u_weatherMode == 4) ? 1450.0 : 2600.0);\n"
+    "                float hazeMax   = (u_weatherMode == 2) ? 0.62 : ((u_weatherMode == 4) ? 0.80 : ((u_weatherMode == 3) ? 0.42 : 0.32));\n"
+    "                float hd = clamp((camDist - hazeStart) / max(hazeEnd - hazeStart, 64.0), 0.0, 1.0);\n"
+    "                float hazeF = (1.0 - exp(-hd * hd * 2.6)) * clamp(hazeMax * atm, 0.0, 0.88);\n"
+    "                hazeF *= mix(0.55, 1.0, outM);\n"
+    "                vec3 hazeCol = (u_weatherMode == 2) ? (vec3(0.13, 0.17, 0.23) + vec3(0.28, 0.34, 0.48) * u_weatherLightning) :\n"
+    "                               ((u_weatherMode == 1) ? (vec3(0.24, 0.29, 0.36) + vec3(0.18, 0.22, 0.30) * u_weatherLightning) :\n"
+    "                               ((u_weatherMode == 4) ? vec3(0.66, 0.72, 0.80) : vec3(0.56, 0.63, 0.72)));\n"
+    "                baseColor.rgb = mix(baseColor.rgb, hazeCol, hazeF);\n"
+    "            }\n"
+    "        }\n"
+    "    }\n"
+    "\n"
+    "    if (u_lastStand > 0.001) {\n"
+    "        float lsLum = dot(baseColor.rgb, vec3(0.299, 0.587, 0.114));\n"
+    "        vec2 lsD = v_uv - vec2(0.5);\n"
+    "        float lsVig = smoothstep(0.16, 0.72, length(lsD));\n"
+    "        float lsDark = (1.0 - u_lastStand * 0.24) * (1.0 - lsVig * u_lastStand * 0.68);\n"
+    "        baseColor.rgb = mix(baseColor.rgb, vec3(lsLum), u_lastStand * 0.52) * lsDark;\n"
     "    }\n"
     "\n"
     "    gl_FragColor = vec4(clamp(baseColor.rgb, 0.0, 1.0), baseColor.a);\n"
@@ -1740,7 +2891,11 @@ static const char* g_szGridPostProcessFS =
     "uniform sampler2D u_screenTex;\n"
     "uniform sampler2D u_depthTex;\n"
     "uniform sampler2D u_skyMaskTex;\n"
+    "uniform sampler2D u_gtaoTex;\n"
+    "uniform sampler2D u_bloomTex;\n"
+    "uniform sampler2D u_godRaysTex;\n"
     "uniform mat4 u_invViewProj;\n"
+    "uniform mat4 u_viewProj;\n"
     "uniform vec2 u_screenSize;\n"
     "uniform float u_time;\n"
     "\n"
@@ -1751,6 +2906,7 @@ static const char* g_szGridPostProcessFS =
     "uniform float u_neonIntensity;\n"
     "uniform int u_neonExcludeSky;\n"
     "uniform vec3 u_camPos;\n"
+    "uniform vec3 u_sunDir;\n"
     "\n"
     "uniform sampler2D u_skyTex;\n"
     "uniform int u_customSkyEnable;\n"
@@ -1760,6 +2916,49 @@ static const char* g_szGridPostProcessFS =
     "uniform float u_skyBrightness;\n"
     "uniform float u_skyHorizon;\n"
     "uniform float u_skyThreshold;\n"
+    "\n"
+    "uniform int u_gtaoEnable;\n"
+    "uniform float u_gtaoIntensity;\n"
+    "uniform int u_bloomEnable;\n"
+    "uniform float u_bloomIntensity;\n"
+    "uniform int u_godraysEnable;\n"
+    "uniform float u_godraysIntensity;\n"
+    "\n"
+    "uniform int u_puddlesEnable;\n"
+    "uniform float u_puddleCoverage;\n"
+    "uniform float u_puddleReflect;\n"
+    "uniform float u_puddleRain;\n"
+    "\n"
+    "uniform int u_procSkyEnable;\n"
+    "uniform int u_hasSky;\n"
+    "uniform float u_skyCloudCov;\n"
+    "uniform float u_skyCloudSpeed;\n"
+    "\n"
+    "uniform int u_chromeEnable;\n"
+    "uniform int u_chromeBrushesEnable;\n"
+    "uniform int u_chromeWorldEnable;\n"
+    "uniform float u_chromeIntensity;\n"
+    "uniform float u_chromeFresnel;\n"
+    "uniform int u_chromeStyle;\n"
+    "uniform vec3 u_chromeTint;\n"
+    "\n"
+    "uniform sampler2D u_roofMapTex;\n"
+    "uniform int u_weatherMode;\n"
+    "uniform float u_weatherIntensity;\n"
+    "uniform float u_weatherCamExposure;\n"
+    "uniform float u_weatherLightning;\n"
+    "uniform vec3 u_weatherLightningDir;\n"
+    "uniform int u_weatherLensDrops;\n"
+    "uniform float u_weatherLensStrength;\n"
+    "uniform int u_weatherSnowCover;\n"
+    "uniform float u_weatherSnowAmount;\n"
+    "uniform float u_weatherAtmosphere;\n"
+    "uniform vec2 u_roofOriginXY;\n"
+    "uniform float u_roofInvSize;\n"
+    "uniform int u_weatherRoofClip;\n"
+    "uniform float u_weatherStormMix;\n"
+    "uniform float u_weatherWetness;\n"
+    "uniform float u_weatherCloudTime;\n"
     "\n"
     "uniform int u_nightEnable;\n"
     "uniform float u_nightDarkness;\n"
@@ -1794,16 +2993,239 @@ static const char* g_szGridPostProcessFS =
     "uniform int u_fogHeightEnable;\n"
     "uniform float u_fogHeightStart;\n"
     "uniform float u_fogHeightEnd;\n"
+    "uniform float u_lastStand;\n"
     "\n"
     "varying vec2 v_uv;\n"
     "\n"
+    "float hash12(vec2 p) {\n"
+    "    vec3 p3 = fract(vec3(p.xyx) * 0.1031);\n"
+    "    p3 += dot(p3, p3.yzx + 33.33);\n"
+    "    return fract((p3.x + p3.y) * p3.z);\n"
+    "}\n"
+    "\n"
+    "vec2 hash22(vec2 p) {\n"
+    "    vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));\n"
+    "    p3 += dot(p3, p3.yzx + 33.33);\n"
+    "    return fract((p3.xx + p3.yz) * p3.zy);\n"
+    "}\n"
+    "\n"
+    "float valueNoise(vec2 p) {\n"
+    "    vec2 i = floor(p);\n"
+    "    vec2 f = fract(p);\n"
+    "    vec2 u = f * f * (3.0 - 2.0 * f);\n"
+    "    float a = hash12(i);\n"
+    "    float b = hash12(i + vec2(1.0, 0.0));\n"
+    "    float c = hash12(i + vec2(0.0, 1.0));\n"
+    "    float d = hash12(i + vec2(1.0, 1.0));\n"
+    "    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);\n"
+    "}\n"
+    "\n"
+    "float fbm4(vec2 p) {\n"
+    "    float v = 0.0;\n"
+    "    float a = 0.5;\n"
+    "    mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);\n"
+    "    for (int i = 0; i < 4; i++) {\n"
+    "        v += a * valueNoise(p);\n"
+    "        p = rot * p * 2.03 + vec2(17.1, 31.7);\n"
+    "        a *= 0.5;\n"
+    "    }\n"
+    "    return v;\n"
+    "}\n"
+    "\n"
+    "vec3 ReconstructWorldPos(vec2 uv, float d) {\n"
+    "    vec4 ndc = vec4(uv * 2.0 - 1.0, d * 2.0 - 1.0, 1.0);\n"
+    "    vec4 worldH = u_invViewProj * ndc;\n"
+    "    float invW = (abs(worldH.w) > 0.00001) ? (1.0 / worldH.w) : 1.0;\n"
+    "    return worldH.xyz * invW;\n"
+    "}\n"
+    "\n"
+    "vec3 ReconstructEdgeSafeNormal(vec2 uv, vec3 centerPos, float centerDepth) {\n"
+    "    vec2 texel = 1.0 / max(u_screenSize, vec2(1.0));\n"
+    "    float dL = texture2D(u_depthTex, clamp(uv - vec2(texel.x, 0.0), 0.001, 0.999)).r;\n"
+    "    float dR = texture2D(u_depthTex, clamp(uv + vec2(texel.x, 0.0), 0.001, 0.999)).r;\n"
+    "    float dD = texture2D(u_depthTex, clamp(uv - vec2(0.0, texel.y), 0.001, 0.999)).r;\n"
+    "    float dU = texture2D(u_depthTex, clamp(uv + vec2(0.0, texel.y), 0.001, 0.999)).r;\n"
+    "    vec3 pL = ReconstructWorldPos(uv - vec2(texel.x, 0.0), dL);\n"
+    "    vec3 pR = ReconstructWorldPos(uv + vec2(texel.x, 0.0), dR);\n"
+    "    vec3 pD = ReconstructWorldPos(uv - vec2(0.0, texel.y), dD);\n"
+    "    vec3 pU = ReconstructWorldPos(uv + vec2(0.0, texel.y), dU);\n"
+    "    vec3 ddx = (abs(dR - centerDepth) < abs(centerDepth - dL)) ? (pR - centerPos) : (centerPos - pL);\n"
+    "    vec3 ddy = (abs(dU - centerDepth) < abs(centerDepth - dD)) ? (pU - centerPos) : (centerPos - pD);\n"
+    "    vec3 n = cross(ddx, ddy);\n"
+    "    float nLen = length(n);\n"
+    "    n = (nLen > 1e-5) ? (n / nLen) : vec3(0.0, 0.0, 1.0);\n"
+    "    if (dot(n, u_camPos - centerPos) < 0.0) n = -n;\n"
+    "    return n;\n"
+    "}\n"
+    "\n"
+    "float EvalRoofCellMask(vec2 cellIdx, float wz) {\n"
+    "    vec2 uv = (clamp(cellIdx, vec2(0.0), vec2(95.0)) + vec2(0.5)) / 96.0;\n"
+    "    vec2 roof = texture2D(u_roofMapTex, uv).rg;\n"
+    "    if (roof.g < 0.5) return 0.0;\n"
+    "    if (roof.g < 1.5) return 1.0;\n"
+    "    return smoothstep(roof.r - 56.0, roof.r - 24.0, wz);\n"
+    "}\n"
+    "\n"
+    "float WeatherOutdoorMask(vec3 wpos, vec3 nrm) {\n"
+    "    if (u_weatherRoofClip == 0) return 1.0;\n"
+    "    // Offset slightly along outward surface normal so walls/crates aligned on 24u roof grid planes never Z-fight\n"
+    "    vec3 sp = wpos + vec3(nrm.xy * 10.0, nrm.z * 2.0);\n"
+    "    vec2 ruv = (sp.xy - u_roofOriginXY) * u_roofInvSize;\n"
+    "    if (ruv.x < 0.005 || ruv.x > 0.995 || ruv.y < 0.005 || ruv.y > 0.995) return 1.0;\n"
+    "    vec2 gridPos = ruv * 96.0 - vec2(0.5);\n"
+    "    vec2 baseCell = floor(gridPos);\n"
+    "    vec2 frac = clamp(gridPos - baseCell, 0.0, 1.0);\n"
+    "    vec2 f = frac * frac * (3.0 - 2.0 * frac);\n"
+    "    float m00 = EvalRoofCellMask(baseCell + vec2(0.0, 0.0), sp.z);\n"
+    "    float m10 = EvalRoofCellMask(baseCell + vec2(1.0, 0.0), sp.z);\n"
+    "    float m01 = EvalRoofCellMask(baseCell + vec2(0.0, 1.0), sp.z);\n"
+    "    float m11 = EvalRoofCellMask(baseCell + vec2(1.0, 1.0), sp.z);\n"
+    "    return mix(mix(m00, m10, f.x), mix(m01, m11, f.x), f.y);\n"
+    "}\n"
+    "\n"
+    "vec3 EvalProceduralSky(vec3 dir) {\n"
+    "    vec3 d = normalize(dir);\n"
+    "    float z = clamp(d.z, -0.2, 1.0);\n"
+    "    float horizonFactor = pow(1.0 - clamp(z, 0.0, 1.0), 3.2);\n"
+    "    float sunDot = max(dot(d, u_sunDir), 0.0);\n"
+    "    float sunElev = clamp(u_sunDir.z, 0.05, 1.0);\n"
+    "\n"
+    "    bool dynSky = (u_weatherStormMix >= 0.0);\n"
+    "    vec3 zenithCol = dynSky ? vec3(0.15, 0.34, 0.70) : vec3(0.11, 0.34, 0.78);\n"
+    "    vec3 horizonCol = dynSky ? vec3(0.55, 0.70, 0.84) : vec3(0.58, 0.76, 0.94);\n"
+    "    vec3 sunCol = dynSky ? vec3(0.96, 0.92, 0.84) : vec3(1.00, 0.94, 0.82);\n"
+    "\n"
+    "    float atm = clamp(u_weatherAtmosphere, 0.0, 1.5);\n"
+    "    float stormMix = 0.0;\n"
+    "    float snowSkyMix = 0.0;\n"
+    "    if (u_weatherStormMix >= 0.0) {\n"
+    "        stormMix = clamp(u_weatherStormMix * clamp(atm, 0.35, 1.4), 0.0, 0.98);\n"
+    "    } else if (u_weatherMode == 1) stormMix = clamp((0.42 + 0.18 * u_weatherIntensity) * clamp(atm, 0.35, 1.4), 0.0, 0.80);\n"
+    "    else if (u_weatherMode == 2) stormMix = clamp((0.82 + 0.16 * u_weatherIntensity) * clamp(atm, 0.45, 1.4), 0.0, 0.98);\n"
+    "    else if (u_weatherMode == 3) snowSkyMix = clamp((0.58 + 0.18 * u_weatherIntensity) * clamp(atm, 0.35, 1.4), 0.0, 0.88);\n"
+    "    else if (u_weatherMode == 4) snowSkyMix = clamp((0.85 + 0.12 * u_weatherIntensity) * clamp(atm, 0.45, 1.4), 0.0, 0.98);\n"
+    "\n"
+    "    float sunsetFactor = clamp(1.0 - smoothstep(0.08, 0.55, sunElev), 0.0, 1.0);\n"
+    "    if (u_sunsetEnable != 0) {\n"
+    "        sunsetFactor = max(sunsetFactor, clamp(u_sunsetWarmth, 0.35, 1.0));\n"
+    "    }\n"
+    "    float skySunScale = dynSky ? 0.62 : 1.0;\n"
+    "    zenithCol = mix(zenithCol, vec3(0.18, 0.22, 0.42), sunsetFactor * (0.75 * skySunScale));\n"
+    "    horizonCol = mix(horizonCol, dynSky ? vec3(0.90, 0.60, 0.42) : vec3(0.98, 0.52, 0.28), sunsetFactor * (0.82 * skySunScale));\n"
+    "    sunCol = mix(sunCol, dynSky ? vec3(0.98, 0.76, 0.52) : vec3(1.00, 0.68, 0.34), sunsetFactor * (0.75 * skySunScale));\n"
+    "\n"
+    "    if (stormMix > 0.01) {\n"
+    "        zenithCol = mix(zenithCol, vec3(0.042, 0.058, 0.088), stormMix);\n"
+    "        horizonCol = mix(horizonCol, vec3(0.135, 0.170, 0.225), stormMix);\n"
+    "        sunCol = mix(sunCol, vec3(0.38, 0.45, 0.56), stormMix);\n"
+    "    } else if (snowSkyMix > 0.01) {\n"
+    "        zenithCol = mix(zenithCol, vec3(0.28, 0.35, 0.45), snowSkyMix);\n"
+    "        horizonCol = mix(horizonCol, vec3(0.60, 0.67, 0.76), snowSkyMix);\n"
+    "        sunCol = mix(sunCol, vec3(0.78, 0.84, 0.92), snowSkyMix);\n"
+    "    }\n"
+    "\n"
+    "    if (u_nightEnable != 0) {\n"
+    "        float nStrength = clamp(u_nightDarkness, 0.2, 1.0);\n"
+    "        zenithCol = mix(zenithCol, u_nightTint * vec3(0.28, 0.35, 0.55), nStrength);\n"
+    "        horizonCol = mix(horizonCol, u_nightTint * vec3(0.55, 0.65, 0.85), nStrength);\n"
+    "        sunCol = mix(sunCol, vec3(0.68, 0.80, 1.00), nStrength * 0.85);\n"
+    "    }\n"
+    "\n"
+    "    vec3 sky = mix(zenithCol, horizonCol, horizonFactor);\n"
+    "    float sunAtten = clamp(1.0 - stormMix * 0.96 - snowSkyMix * 0.80, 0.02, 1.0);\n"
+    "    float mie = dynSky\n"
+    "                ? (pow(sunDot, 8.0) * 0.22 + pow(sunDot, 48.0) * 0.30)\n"
+    "                : (pow(sunDot, 8.0) * 0.42 + pow(sunDot, 48.0) * 0.55);\n"
+    "    float mieGain = dynSky ? (0.45 + 0.25 * sunsetFactor) : (0.65 + 0.55 * sunsetFactor);\n"
+    "    sky += sunCol * mie * mieGain * sunAtten;\n"
+    "\n"
+    "    float cosTheta = dot(d, u_sunDir);\n"
+    "    float sunDisc = smoothstep(0.99915, 0.99965, cosTheta);\n"
+    "    float limb = clamp((cosTheta - 0.99915) / (1.0 - 0.99915), 0.0, 1.0);\n"
+    "    float limbDark = pow(limb, 0.35);\n"
+    "    float sunIntensity = ((u_nightEnable != 0) ? 1.8 : (dynSky ? 2.4 : 4.2)) * sunAtten;\n"
+    "    sky += sunCol * sunDisc * limbDark * sunIntensity;\n"
+    "\n"
+    "    float effCloudCov = u_skyCloudCov;\n"
+    "    if (u_weatherStormMix < 0.0) {\n"
+    "        if (stormMix > 0.01) effCloudCov = max(effCloudCov, mix(0.76, 0.97, stormMix));\n"
+    "        if (snowSkyMix > 0.01) effCloudCov = max(effCloudCov, mix(0.68, 0.94, snowSkyMix));\n"
+    "    }\n"
+    "    if (d.z > 0.01 && effCloudCov > 0.01) {\n"
+    "        float planeT = 220.0 / max(d.z, 0.035);\n"
+    "        vec2 cloudUV = d.xy * planeT * 0.0024;\n"
+    "        float cloudSpeedMult = (stormMix > 0.01) ? (1.2 + stormMix * 1.9) : (1.0 + snowSkyMix * 0.9);\n"
+    "        float cloudTimeArg = (u_weatherStormMix >= 0.0) ? u_weatherCloudTime : (u_time * u_skyCloudSpeed * cloudSpeedMult);\n"
+    "        vec2 wind = vec2(0.025, 0.012) * cloudTimeArg;\n"
+    "        float c1 = fbm4(cloudUV + wind);\n"
+    "        float c2 = fbm4(cloudUV * 2.25 - wind * 1.45 + vec2(4.3, 9.1));\n"
+    "        float densityRaw = c1 * 0.62 + c2 * 0.38;\n"
+    "        float covThresh = mix(0.82, 0.22, clamp(effCloudCov, 0.0, 1.0));\n"
+    "        float cloudAlpha = smoothstep(covThresh, covThresh + 0.22, densityRaw);\n"
+    "        cloudAlpha *= smoothstep(0.01, 0.14, d.z);\n"
+    "        float silver = (pow(sunDot, 6.0) * 0.75 + pow(sunDot, 24.0) * 0.95) * sunAtten;\n"
+    "        float selfShadow = clamp(1.0 - (densityRaw - covThresh) * 1.65, 0.22, 1.0);\n"
+    "        vec3 cloudBase = mix(horizonCol * 0.85, vec3(0.95, 0.97, 1.0), 0.55);\n"
+    "        if (stormMix > 0.01) {\n"
+    "            vec3 darkStormCloud = mix(vec3(0.06, 0.08, 0.11), vec3(0.24, 0.28, 0.35), selfShadow);\n"
+    "            cloudBase = mix(cloudBase, darkStormCloud, stormMix * 0.96);\n"
+    "        } else if (snowSkyMix > 0.01) {\n"
+    "            cloudBase = mix(cloudBase, vec3(0.68, 0.74, 0.82), snowSkyMix * 0.85);\n"
+    "        }\n"
+    "        if (u_nightEnable != 0) {\n"
+    "            cloudBase = u_nightTint * 0.50;\n"
+    "        } else if ((u_sunsetEnable != 0 || dynSky) && stormMix < 0.65) {\n"
+    "            cloudBase = mix(cloudBase, dynSky ? vec3(0.92, 0.72, 0.58) : vec3(0.96, 0.62, 0.48), sunsetFactor * (dynSky ? 0.38 : 0.68) * (1.0 - stormMix));\n"
+    "        }\n"
+    "        vec3 cloudLit = cloudBase * mix(selfShadow, 1.0, stormMix * 0.5) + sunCol * silver * (0.45 + 0.55 * selfShadow);\n"
+    "        if (u_weatherLightning > 0.005) {\n"
+    "            vec3 lDir = normalize(u_weatherLightningDir);\n"
+    "            float lDot = max(dot(d, lDir), 0.0);\n"
+    "            float sheetGlow = pow(lDot, 4.0) * 1.85 + pow(lDot, 22.0) * 2.4 + 0.28;\n"
+    "            cloudLit += vec3(0.72, 0.84, 1.00) * (sheetGlow * u_weatherLightning * (0.55 + 0.45 * cloudAlpha));\n"
+    "        }\n"
+    "        sky = mix(sky, cloudLit, clamp(cloudAlpha * 0.96, 0.0, 1.0));\n"
+    "    }\n"
+    "\n"
+    "    if (u_weatherLightning > 0.06 && d.z > 0.02) {\n"
+    "        vec3 lDir = normalize(u_weatherLightningDir);\n"
+    "        float lDotSky = max(dot(d, lDir), 0.0);\n"
+    "        sky += vec3(0.65, 0.78, 1.00) * (pow(lDotSky, 10.0) * 1.35 + 0.16) * u_weatherLightning;\n"
+    "        if (lDotSky > 0.72) {\n"
+    "            vec3 lRight = normalize(cross(vec3(0.0, 0.0, 1.0), lDir));\n"
+    "            vec3 lUp = cross(lDir, lRight);\n"
+    "            float bx = dot(d - lDir, lRight);\n"
+    "            float by = dot(d - lDir, lUp);\n"
+    "            float zig = sin(by * 34.0 + floor(u_time * 3.0) * 5.7) * 0.018\n"
+    "                      + sin(by * 88.0 - floor(u_time * 3.0) * 11.3) * 0.007;\n"
+    "            float boltDist = abs(bx - zig);\n"
+    "            float boltV = smoothstep(0.32, 0.02, abs(by));\n"
+    "            float boltCore = exp(-boltDist * 320.0) * boltV;\n"
+    "            float boltHalo = exp(-boltDist * 45.0) * boltV * 0.55;\n"
+    "            float b2x = bx - (zig + max(0.0, -by - 0.02) * 0.42 + sin(by * 62.0) * 0.006);\n"
+    "            float branch = exp(-abs(b2x) * 380.0) * smoothstep(0.02, -0.04, by) * smoothstep(-0.26, -0.10, by) * 0.75;\n"
+    "            sky += vec3(0.82, 0.92, 1.00) * ((boltCore * 3.2 + boltHalo + branch * 2.2) * u_weatherLightning);\n"
+    "        }\n"
+    "    }\n"
+    "\n"
+    "    if (d.z < 0.0) {\n"
+    "        sky = mix(sky, horizonCol * 0.45, smoothstep(0.0, -0.18, d.z));\n"
+    "    }\n"
+    "    return sky;\n"
+    "}\n"
+    "\n"
     "void main() {\n"
     "    vec4 baseColor = texture2D(u_screenTex, v_uv);\n"
+    "    vec3 origTexColor = baseColor.rgb;\n"
     "    float depth = texture2D(u_depthTex, v_uv).r;\n"
-    "    float skyMask = texture2D(u_skyMaskTex, v_uv).r;\n"
+    "    vec4 skyMaskVec = texture2D(u_skyMaskTex, v_uv);\n"
+    "    float skyMask = skyMaskVec.r;\n"
     "    bool isSky = (skyMask > 0.5 || depth >= u_skyThreshold);\n"
+    "    bool isWater = (skyMaskVec.a > 0.5);\n"
+    "    bool isViewModel = (skyMaskVec.b > 0.5);\n"
+    "    bool isBrush = (skyMaskVec.g > 0.5);\n"
     "\n"
-    "    // Single-pass world coordinate reconstruction for both Neon Grid and Atmospheric Fog\n"
+    "    // Single-pass world coordinate reconstruction for Neon Grid, Puddles, Chrome, and Atmospheric Fog\n"
     "    vec3 worldPos = vec3(0.0);\n"
     "    float camDist = 0.0;\n"
     "    bool hasWorldPos = false;\n"
@@ -1817,12 +3239,293 @@ static const char* g_szGridPostProcessFS =
     "        }\n"
     "    }\n"
     "\n"
-    "    // Atmospheric Distance Fog calculation\n"
+    "    // Effect 6: Procedural Live Sky + Sun + Volumetric FBM Clouds\n"
+    "    if (isSky && u_procSkyEnable != 0) {\n"
+    "        vec3 farPos = ReconstructWorldPos(v_uv, 1.0);\n"
+    "        vec3 skyRay = farPos - u_camPos;\n"
+    "        float skyRayLen = length(skyRay);\n"
+    "        vec3 viewDir = (skyRayLen > 1e-5) ? (skyRay / skyRayLen) : vec3(1.0, 0.0, 0.2);\n"
+    "        vec3 procSkyCol = EvalProceduralSky(viewDir);\n"
+    "        if (u_customSkyEnable != 0) {\n"
+    "            baseColor.rgb = mix(baseColor.rgb, procSkyCol, 0.72);\n"
+    "        } else {\n"
+    "            baseColor.rgb = procSkyCol;\n"
+    "        }\n"
+    "    }\n"
+    "\n"
+    "    // Shared edge-safe world normal for BSP Brush/World Chrome, Wet Floor Puddles & Dynamic Snow Cover (at most 1x per pixel)\n"
+    "    bool wantWorldChrome = (!isSky && !isWater && !isViewModel && hasWorldPos && depth > 0.15 &&\n"
+    "                            u_chromeEnable != 0 &&\n"
+    "                            ((isBrush && u_chromeBrushesEnable != 0) || (!isBrush && u_chromeWorldEnable != 0)));\n"
+    "    bool dynWeather = (u_weatherStormMix >= 0.0);\n"
+    "    bool wantPuddles = (!isSky && !isWater && !isViewModel && u_puddlesEnable != 0 && hasWorldPos && depth > 0.15 &&\n"
+    "                        (!dynWeather || u_weatherWetness > 0.01));\n"
+    "    bool wantSnowCover = (!isSky && !isWater && !isViewModel && hasWorldPos && depth > 0.15 &&\n"
+    "                          u_weatherMode >= 3 && u_weatherSnowCover != 0 && u_weatherSnowAmount > 0.01);\n"
+    "    bool wantWetSheen = (!isSky && !isWater && !isViewModel && hasWorldPos && depth > 0.15 && u_weatherAtmosphere > 0.05 &&\n"
+    "                         (dynWeather ? (u_weatherWetness > 0.01) : (u_weatherMode == 1 || u_weatherMode == 2)));\n"
+    "    bool wantWeatherMask = (!isSky && !isViewModel && hasWorldPos && depth > 0.15 &&\n"
+    "                            (dynWeather ? (u_weatherStormMix > 0.01 || u_weatherWetness > 0.01) : (u_weatherMode > 0)));\n"
+    "    vec3 worldNormal = vec3(0.0, 0.0, 1.0);\n"
+    "    if (wantWorldChrome || wantPuddles || wantSnowCover || wantWetSheen || wantWeatherMask) {\n"
+    "        worldNormal = ReconstructEdgeSafeNormal(v_uv, worldPos, depth);\n"
+    "    }\n"
+    "    float cachedOutdoorMask = wantWeatherMask ? WeatherOutdoorMask(worldPos, worldNormal) : 1.0;\n"
+    "\n"
+    "    // Clean Organic Powdery Snow Cover on outdoor surfaces (ZERO square artifacts, suppresses puddle glare)\n"
+    "    float appliedSnowMask = 0.0;\n"
+    "    if (wantSnowCover) {\n"
+    "        float upSlope = smoothstep(0.56, 0.86, worldNormal.z);\n"
+    "        if (upSlope > 0.005) {\n"
+    "            float outdoor = cachedOutdoorMask;\n"
+    "            if (outdoor > 0.005) {\n"
+    "                float n1 = fbm4(worldPos.xy * 0.009);\n"
+    "                float n2 = fbm4(worldPos.xy * 0.036 + vec2(7.3, 2.9));\n"
+    "                float grain = fbm4(worldPos.xy * 0.18 + vec2(13.1, 5.4));\n"
+    "                float snowThreshold = 1.0 - clamp(u_weatherSnowAmount, 0.05, 1.0) * 0.90;\n"
+    "                float coverVal = upSlope * 0.72 + n1 * 0.34 + n2 * 0.12;\n"
+    "                float snowMask = smoothstep(snowThreshold - 0.12, snowThreshold + 0.18, coverVal) * upSlope * outdoor;\n"
+    "                snowMask = clamp(snowMask, 0.0, 0.90);\n"
+    "                if (snowMask > 0.002) {\n"
+    "                    appliedSnowMask = snowMask;\n"
+    "                    float surfLum = clamp(dot(origTexColor, vec3(0.299, 0.587, 0.114)) * 1.25, 0.18, 0.96);\n"
+    "                    vec3 shadowSnow = vec3(0.52, 0.62, 0.75);\n"
+    "                    vec3 litSnow = vec3(0.84, 0.88, 0.93);\n"
+    "                    vec3 snowCol = mix(shadowSnow, litSnow, smoothstep(0.18, 0.86, surfLum));\n"
+    "                    snowCol *= (0.50 + 0.55 * surfLum) * (0.93 + 0.11 * grain);\n"
+    "                    baseColor.rgb = mix(baseColor.rgb, clamp(snowCol, 0.0, 0.88), snowMask);\n"
+    "                }\n"
+    "            }\n"
+    "        }\n"
+    "    }\n"
+    "\n"
+    "    // Rain-Soaked Outdoor Wet Darkening & Damp Sky Fresnel Sheen (even when puddles are off!)\n"
+    "    if (wantWetSheen) {\n"
+    "        float outM = cachedOutdoorMask;\n"
+    "        if (outM > 0.005) {\n"
+    "            float atm = clamp(u_weatherAtmosphere, 0.0, 1.5);\n"
+    "            float wetBase = (dynWeather ? (clamp(u_weatherWetness, 0.0, 1.0) * 0.85) : ((u_weatherMode == 2) ? 0.85 : 0.45)) * clamp(atm, 0.25, 1.35);\n"
+    "            float wetAmt = clamp(outM * wetBase * (0.45 + 0.55 * clamp(worldNormal.z, 0.0, 1.0)), 0.0, 0.85);\n"
+    "            baseColor.rgb *= mix(1.0, 0.74, wetAmt);\n"
+    "            vec3 Vw = (camDist > 1e-3) ? ((u_camPos - worldPos) / camDist) : vec3(0.0, 0.0, 1.0);\n"
+    "            vec3 Nw = worldNormal;\n"
+    "            if (dot(Nw, Vw) < 0.0) Nw = -Nw;\n"
+    "            float fres = pow(1.0 - clamp(dot(Nw, Vw), 0.0, 1.0), 3.6);\n"
+    "            float dampGlow = fres * wetAmt * (0.16 + 0.22 * u_weatherLightning) * (1.0 - smoothstep(650.0, 1500.0, camDist));\n"
+    "            baseColor.rgb += vec3(0.42, 0.52, 0.66) * dampGlow;\n"
+    "        }\n"
+    "    }\n"
+    "\n"
+    "    // R2: BSP Brush Objects & Map Geometry Metallic Chrome\n"
+    "    if (wantWorldChrome) {\n"
+    "        vec3 V = (camDist > 1e-3) ? ((u_camPos - worldPos) / camDist) : vec3(0.0, 0.0, 1.0);\n"
+    "        vec3 N = worldNormal;\n"
+    "        if (dot(N, V) < 0.0) N = -N;\n"
+    "        vec3 R = reflect(-V, N);\n"
+    "\n"
+    "        vec3 sunDir = normalize(u_sunDir);\n"
+    "        vec3 fillDir = normalize(vec3(-0.42, 0.58, 0.70));\n"
+    "\n"
+    "        float skyGrad = clamp(R.z * 0.5 + 0.5, 0.0, 1.0);\n"
+    "        float horizonBand = pow(clamp(1.0 - abs(R.z), 0.0, 1.0), 4.5);\n"
+    "        float sunEnvSpec = pow(clamp(dot(R, sunDir), 0.0, 1.0), 24.0);\n"
+    "        float fillEnvSpec = pow(clamp(dot(R, fillDir), 0.0, 1.0), 12.0);\n"
+    "\n"
+    "        vec3 envCol = mix(vec3(0.14, 0.16, 0.20), vec3(0.76, 0.86, 0.98), skyGrad);\n"
+    "        envCol += vec3(0.95, 0.98, 1.00) * horizonBand * 0.75;\n"
+    "        envCol += vec3(1.25, 1.18, 1.05) * sunEnvSpec * 1.55;\n"
+    "        envCol += vec3(0.55, 0.65, 0.80) * fillEnvSpec * 0.65;\n"
+    "\n"
+    "        float fresnelC = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), clamp(u_chromeFresnel, 1.0, 5.0));\n"
+    "        float styleBoost = (u_chromeStyle == 4) ? 1.18 : ((u_chromeStyle == 1) ? 1.08 : 1.0);\n"
+    "        float baseLum = clamp(dot(baseColor.rgb, vec3(0.299, 0.587, 0.114)) * 1.35, 0.22, 1.15);\n"
+    "        vec3 chromeRGB = envCol * u_chromeTint * (0.42 + 0.58 * baseLum) * styleBoost + u_chromeTint * (fresnelC * 0.55);\n"
+    "\n"
+    "        if (isBrush) {\n"
+    "            vec3 litDiffuse = baseColor.rgb * clamp(0.85 + 0.35 * baseLum, 0.45, 1.25);\n"
+    "            float reflectAmt = clamp(u_chromeIntensity * (0.45 + 0.55 * fresnelC), 0.0, 0.94);\n"
+    "            baseColor.rgb = mix(litDiffuse, chromeRGB, reflectAmt);\n"
+    "        } else {\n"
+    "            float sheenAmt = clamp(u_chromeIntensity * (0.14 + 0.44 * fresnelC), 0.0, 0.55);\n"
+    "            float distFade = 1.0 - smoothstep(1400.0, 2600.0, camDist);\n"
+    "            vec3 specAdd = u_chromeTint * (sunEnvSpec * 0.45 + fillEnvSpec * 0.18) * u_chromeIntensity;\n"
+    "            baseColor.rgb = mix(baseColor.rgb, chromeRGB * (0.65 + 0.35 * baseColor.rgb), sheenAmt * distFade) + specAdd * distFade;\n"
+    "        }\n"
+    "    }\n"
+    "\n"
+    "    // Effect 5: Wet Floor / Puddles with SSR & Animated Raindrop Ripples\n"
+    "    if (wantPuddles) {\n"
+    "        float floorMask = smoothstep(0.88, 0.94, worldNormal.z);\n"
+    "        if (floorMask > 0.001) {\n"
+    "            float puddleNoise = fbm4(worldPos.xy * 0.0085);\n"
+    "            float dynWet = dynWeather ? clamp(u_weatherWetness, 0.0, 1.0) : 1.0;\n"
+    "            float effPudCov = dynWeather ? (u_puddleCoverage * smoothstep(0.0, 0.85, dynWet)) : u_puddleCoverage;\n"
+    "            float covThresh = 1.0 - clamp(effPudCov, 0.02, 0.95);\n"
+    "            float puddleFade = dynWeather ? smoothstep(0.06, 0.45, dynWet) : 1.0;\n"
+    "            float dampFade = dynWeather ? smoothstep(0.01, 0.35, dynWet) : 1.0;\n"
+    "            float puddleMask = smoothstep(covThresh - 0.05, covThresh + 0.05, puddleNoise) * floorMask * (1.0 - appliedSnowMask * 0.92) * puddleFade;\n"
+    "            float wetMask = smoothstep(covThresh - 0.16, covThresh + 0.02, puddleNoise) * floorMask * (1.0 - appliedSnowMask * 0.85) * dampFade;\n"
+    "            baseColor.rgb *= mix(1.0, 0.62, wetMask);\n"
+    "\n"
+    "            if (puddleMask > 0.001) {\n"
+    "                vec2 rippleNormal = vec2(0.0);\n"
+    "                if (u_puddleRain > 0.01) {\n"
+    "                    vec2 rUV = worldPos.xy * 0.055;\n"
+    "                    vec2 cell = floor(rUV);\n"
+    "                    vec2 loc = fract(rUV);\n"
+    "                    for (int ry = -1; ry <= 1; ry++) {\n"
+    "                        for (int rx = -1; rx <= 1; rx++) {\n"
+    "                            vec2 nb = vec2(float(rx), float(ry));\n"
+    "                            vec2 rnd = hash22(cell + nb);\n"
+    "                            vec2 center = nb + 0.15 + 0.70 * rnd;\n"
+    "                            vec2 diff = loc - center;\n"
+    "                            float dist = length(diff);\n"
+    "                            float tPhase = fract(u_time * 1.15 + rnd.x * 7.13 + rnd.y * 3.71);\n"
+    "                            float rad = tPhase * 1.15;\n"
+    "                            float ring = exp(-abs(dist - rad) * 14.0) * (1.0 - tPhase);\n"
+    "                            float wave = sin((dist - rad) * 34.0) * ring;\n"
+    "                            vec2 dir2 = (dist > 0.001) ? (diff / dist) : vec2(0.0);\n"
+    "                            rippleNormal += dir2 * wave;\n"
+    "                        }\n"
+    "                    }\n"
+    "                    rippleNormal *= (0.18 * u_puddleRain * puddleMask);\n"
+    "                }\n"
+    "\n"
+    "                vec3 puddleN = normalize(vec3(rippleNormal.x, rippleNormal.y, 1.0));\n"
+    "                vec3 V = (camDist > 1e-3) ? ((worldPos - u_camPos) / camDist) : vec3(0.0, 0.0, -1.0);\n"
+    "                vec3 R = reflect(V, puddleN);\n"
+    "                vec3 hitCol = vec3(0.0);\n"
+    "                float hitEdgeW = 0.0;\n"
+    "                bool hitGeom = false;\n"
+    "                bool hitSky = false;\n"
+    "                float stepSize = 18.0;\n"
+    "                for (int s = 1; s <= 20; s++) {\n"
+    "                    float tDist = float(s) * stepSize + float(s * s) * 1.4;\n"
+    "                    vec3 rayPos = worldPos + R * tDist;\n"
+    "                    vec4 clipP = u_viewProj * vec4(rayPos, 1.0);\n"
+    "                    if (clipP.w <= 0.01) break;\n"
+    "                    vec3 ndcP = clipP.xyz / clipP.w;\n"
+    "                    vec2 sUV = ndcP.xy * 0.5 + 0.5;\n"
+    "                    float sDepth = ndcP.z * 0.5 + 0.5;\n"
+    "                    if (sUV.x < 0.002 || sUV.x > 0.998 || sUV.y < 0.002 || sUV.y > 0.998) break;\n"
+    "                    if (sDepth < 0.0 || sDepth > 1.0) break;\n"
+    "                    float sceneD = texture2D(u_depthTex, sUV).r;\n"
+    "                    if (sceneD >= u_skyThreshold || texture2D(u_skyMaskTex, sUV).r > 0.5) {\n"
+    "                        hitSky = true;\n"
+    "                    } else if (sDepth > sceneD && (sDepth - sceneD) < 0.018) {\n"
+    "                        vec2 edgeD = min(sUV, 1.0 - sUV);\n"
+    "                        hitEdgeW = smoothstep(0.004, 0.08, min(edgeD.x, edgeD.y));\n"
+    "                        hitCol = texture2D(u_screenTex, sUV).rgb;\n"
+    "                        hitGeom = true;\n"
+    "                        break;\n"
+    "                    }\n"
+    "                }\n"
+    "\n"
+    "                float floorLum = dot(origTexColor, vec3(0.299, 0.587, 0.114));\n"
+    "                float skyVis = 0.0;\n"
+    "                if (u_hasSky != 0) {\n"
+    "                    skyVis = hitSky ? 1.0 : (smoothstep(0.30, 0.65, floorLum) * 0.45);\n"
+    "                }\n"
+    "                vec3 ambientFallback = origTexColor * 0.55 + vec3(floorLum * 0.18);\n"
+    "                vec3 skyFallback = EvalProceduralSky(R) * mix(0.28, 0.85, clamp(floorLum * 1.4, 0.0, 1.0));\n"
+    "                vec3 envFallback = mix(ambientFallback, skyFallback, skyVis);\n"
+    "                vec3 reflCol = hitGeom ? mix(envFallback, hitCol, hitEdgeW) : envFallback;\n"
+    "                float missAtten = hitGeom ? mix(0.25, 1.0, hitEdgeW) : mix(0.18, 0.85, skyVis);\n"
+    "\n"
+    "                float fresnel = 0.02 + 0.98 * pow(1.0 - max(dot(puddleN, -V), 0.0), 5.0);\n"
+    "                float effPudRefl = dynWeather ? (u_puddleReflect * smoothstep(0.06, 0.72, dynWet)) : u_puddleReflect;\n"
+    "                float reflWeight = clamp(puddleMask * fresnel * effPudRefl * missAtten, 0.0, dynWeather ? 0.72 : 0.90);\n"
+    "                baseColor.rgb = mix(baseColor.rgb, reflCol, reflWeight);\n"
+    "            }\n"
+    "        }\n"
+    "    }\n"
+    "\n"
+    "    // Tron / Synthwave Neon Grid with tri-planar normal anti-speckle & Nyquist anti-moire\n"
+    "    if (u_neonGridEnable != 0 && depth > 0.32 && hasWorldPos) {\n"
+    "        if (u_neonExcludeSky == 0 || !isSky) {\n"
+    "            vec3 dPdx = dFdx(worldPos);\n"
+    "            vec3 dPdy = dFdy(worldPos);\n"
+    "            vec3 normal = cross(dPdx, dPdy);\n"
+    "            float lenNorm = length(normal);\n"
+    "            if (lenNorm > 1e-4) {\n"
+    "                normal /= lenNorm;\n"
+    "            } else {\n"
+    "                normal = vec3(0.0, 0.0, 1.0);\n"
+    "            }\n"
+    "\n"
+    "            vec3 absNorm = abs(normal);\n"
+    "            vec3 normalWeights = 1.0 - smoothstep(vec3(0.55), vec3(0.92), absNorm);\n"
+    "            vec3 coord = worldPos / max(u_gridSpacing, 4.0);\n"
+    "            vec3 dcoord = max(fwidth(coord), vec3(1e-5));\n"
+    "            vec3 f = abs(fract(coord - 0.5) - 0.5);\n"
+    "            vec3 lineDistPixels = f / dcoord;\n"
+    "            float halfWidth = max(u_gridLineWidth * 0.5, 0.5);\n"
+    "            vec3 lines = clamp(vec3(halfWidth + 0.5) - lineDistPixels, 0.0, 1.0);\n"
+    "            lines *= normalWeights;\n"
+    "\n"
+    "            vec3 antiMoire = 1.0 - smoothstep(vec3(0.08), vec3(0.35), dcoord);\n"
+    "            lines *= antiMoire;\n"
+    "\n"
+    "            vec3 viewRay = (camDist > 1e-3) ? ((worldPos - u_camPos) / camDist) : vec3(0.0, 0.0, 1.0);\n"
+    "            float grazing = clamp(abs(dot(normal, viewRay)) * 4.0, 0.0, 1.0);\n"
+    "            lines *= grazing;\n"
+    "\n"
+    "            float nearFade = smoothstep(14.0, 28.0, camDist);\n"
+    "            lines *= nearFade;\n"
+    "\n"
+    "            vec2 edgeDist = min(v_uv, 1.0 - v_uv);\n"
+    "            float edgeFade = smoothstep(0.0, 0.015, min(edgeDist.x, edgeDist.y));\n"
+    "            lines *= edgeFade;\n"
+    "\n"
+    "            float gridFactor = max(max(lines.x, lines.y), lines.z);\n"
+    "            baseColor.rgb += u_neonColor.rgb * (gridFactor * u_neonIntensity);\n"
+    "        }\n"
+    "    }\n"
+    "\n"
+    "    // Effect 2: GTAO Contact Shadows (applied to surface BEFORE HDR Bloom)\n"
+    "    if (!isSky && u_gtaoEnable != 0) {\n"
+    "        float gtao = texture2D(u_gtaoTex, v_uv).r;\n"
+    "        float aoFactor = clamp(1.0 - (1.0 - gtao) * u_gtaoIntensity, 0.0, 1.0);\n"
+    "        baseColor.rgb *= aoFactor;\n"
+    "    }\n"
+    "\n"
+    "    // Effects 3 & 4: Dual Kawase HDR Bloom + Volumetric God Rays\n"
+    "    if (u_bloomEnable != 0) {\n"
+    "        baseColor.rgb += texture2D(u_bloomTex, v_uv).rgb * u_bloomIntensity;\n"
+    "    }\n"
+    "    if (u_godraysEnable != 0) {\n"
+    "        float wRayAtten = (u_weatherStormMix >= 0.0)\n"
+    "                          ? mix(1.0, 0.08, smoothstep(0.05, 0.88, u_weatherStormMix))\n"
+    "                          : ((u_weatherMode == 2 || u_weatherMode == 4) ? 0.10 : ((u_weatherMode == 1 || u_weatherMode == 3) ? 0.38 : 1.0));\n"
+    "        baseColor.rgb += texture2D(u_godRaysTex, v_uv).rgb * (u_godraysIntensity * wRayAtten);\n"
+    "    }\n"
+    "\n"
+    "    // Soft highlight tone-rolloff for HDR peaks above 0.95\n"
+    "    vec3 overBright = max(baseColor.rgb - vec3(0.95), vec3(0.0));\n"
+    "    baseColor.rgb = min(baseColor.rgb, vec3(0.95)) + overBright / (vec3(1.0) + overBright * 1.25);\n"
+    "\n"
+    "    // Atmospheric Distance Fog calculation (harmonizes with active weather sky & storm/winter haze)\n"
     "    float fogFactor = 0.0;\n"
+    "    vec3 effFogColor = u_fogColor;\n"
+    "    if (u_weatherAtmosphere > 0.02) {\n"
+    "        if (dynWeather) {\n"
+    "            float sm = clamp(u_weatherStormMix, 0.0, 1.0);\n"
+    "            vec3 clearMist = mix(u_fogColor, vec3(0.64, 0.71, 0.80), 0.44);\n"
+    "            vec3 wFogCol = mix(clearMist, vec3(0.12, 0.16, 0.22), sm);\n"
+    "            effFogColor = mix(u_fogColor, wFogCol, clamp((0.40 + 0.55 * sm) * u_weatherAtmosphere, 0.0, 0.95));\n"
+    "        } else if (!dynWeather && u_weatherMode > 0) {\n"
+    "            vec3 wFogCol = (u_weatherMode == 2) ? vec3(0.12, 0.16, 0.22) :\n"
+    "                           ((u_weatherMode == 1) ? vec3(0.24, 0.29, 0.36) :\n"
+    "                           ((u_weatherMode == 4) ? vec3(0.64, 0.70, 0.78) : vec3(0.56, 0.63, 0.72)));\n"
+    "            effFogColor = mix(u_fogColor, wFogCol, clamp(0.82 * u_weatherAtmosphere, 0.0, 0.95));\n"
+    "        }\n"
+    "    }\n"
     "    if (u_fogEnable != 0) {\n"
     "        if (isSky) {\n"
     "            if (u_fogExcludeSky == 0) {\n"
     "                fogFactor = clamp(u_fogDensity, 0.0, 1.0);\n"
+    "                if (dynWeather) fogFactor *= mix(1.0, 0.14, clamp(u_weatherStormMix, 0.0, 1.0));\n"
+    "                else if (u_weatherMode > 0) fogFactor *= 0.14;\n"
     "            }\n"
     "        } else if (hasWorldPos) {\n"
     "            float span = max(16.0, abs(u_fogEnd - u_fogStart));\n"
@@ -1847,123 +3550,142 @@ static const char* g_szGridPostProcessFS =
     "        }\n"
     "    }\n"
     "\n"
-    "    // Tron / Synthwave Neon Grid with tri-planar normal anti-speckle & Nyquist anti-moire\n"
-    "    if (u_neonGridEnable != 0 && depth > 0.32 && hasWorldPos) {\n"
-    "        if (u_neonExcludeSky == 0 || !isSky) {\n"
-    "            // 1. Reconstruct geometric surface normal in world space from position derivatives\n"
-    "            vec3 dPdx = dFdx(worldPos);\n"
-    "            vec3 dPdy = dFdy(worldPos);\n"
-    "            vec3 normal = cross(dPdx, dPdy);\n"
-    "            float lenNorm = length(normal);\n"
-    "            if (lenNorm > 1e-4) {\n"
-    "                normal /= lenNorm;\n"
-    "            } else {\n"
-    "                normal = vec3(0.0, 0.0, 1.0);\n"
-    "            }\n"
-    "\n"
-    "            // 2. Smooth, continuous Tri-Planar Normal Weights:\n"
-    "            // Lines perpendicular to surface normal are fully drawn.\n"
-    "            // Lines parallel to surface normal fade smoothly to 0 as absNorm approaches 1.\n"
-    "            // This eliminates coplanar speckles while preserving angled walls and corners.\n"
-    "            vec3 absNorm = abs(normal);\n"
-    "            vec3 normalWeights = 1.0 - smoothstep(vec3(0.55), vec3(0.92), absNorm);\n"
-    "\n"
-    "            // 3. Grid coordinates & screen-space derivatives\n"
-    "            vec3 coord = worldPos / max(u_gridSpacing, 4.0);\n"
-    "            vec3 dcoord = max(fwidth(coord), vec3(1e-5));\n"
-    "\n"
-    "            // Distance to nearest grid line in grid units [0.0, 0.5]\n"
-    "            vec3 f = abs(fract(coord - 0.5) - 0.5);\n"
-    "\n"
-    "            // Distance to grid line in screen pixels\n"
-    "            vec3 lineDistPixels = f / dcoord;\n"
-    "            float halfWidth = max(u_gridLineWidth * 0.5, 0.5);\n"
-    "\n"
-    "            // Crisp, perfectly anti-aliased line profile (1 pixel smooth edge)\n"
-    "            vec3 lines = clamp(vec3(halfWidth + 0.5) - lineDistPixels, 0.0, 1.0);\n"
-    "            lines *= normalWeights;\n"
-    "\n"
-    "            // 4. Anti-Moire / Nyquist cut-off (prevents distant high-frequency noise & flickering)\n"
-    "            vec3 antiMoire = 1.0 - smoothstep(vec3(0.08), vec3(0.35), dcoord);\n"
-    "            lines *= antiMoire;\n"
-    "\n"
-    "            // 5. Grazing Angle Fade: suppresses derivative and normal blowout when facing walls at glancing angles\n"
-    "            vec3 viewRay = (camDist > 1e-3) ? ((worldPos - u_camPos) / camDist) : vec3(0.0, 0.0, 1.0);\n"
-    "            float grazing = clamp(abs(dot(normal, viewRay)) * 4.0, 0.0, 1.0);\n"
-    "            lines *= grazing;\n"
-    "\n"
-    "            // 6. Camera Proximity Cutoff: disables grid when camera is pressed directly into a corner/wall\n"
-    "            float nearFade = smoothstep(14.0, 28.0, camDist);\n"
-    "            lines *= nearFade;\n"
-    "\n"
-    "            // 7. Screen Edge Margin Fade: eliminates derivative boundary artifacts at viewport edges\n"
-    "            vec2 edgeDist = min(v_uv, 1.0 - v_uv);\n"
-    "            float edgeFade = smoothstep(0.0, 0.015, min(edgeDist.x, edgeDist.y));\n"
-    "            lines *= edgeFade;\n"
-    "\n"
-    "            float gridFactor = max(max(lines.x, lines.y), lines.z);\n"
-    "            baseColor.rgb += u_neonColor.rgb * (gridFactor * u_neonIntensity);\n"
-    "        }\n"
-    "    }\n"
-    "\n"
     "    // If fog is NOT excluded from world modulation, blend into baseColor BEFORE world lighting & grading\n"
     "    if (u_fogEnable != 0 && u_fogExcludeWorld == 0 && fogFactor > 0.0) {\n"
-    "        baseColor.rgb = mix(baseColor.rgb, u_fogColor, fogFactor);\n"
+    "        baseColor.rgb = mix(baseColor.rgb, effFogColor, fogFactor);\n"
     "    }\n"
     "\n"
-    "    if (isSky && u_skyExcludeGrading != 0) {\n"
-    "        if (u_fogEnable != 0 && u_fogExcludeWorld != 0 && fogFactor > 0.0) {\n"
-    "            baseColor.rgb = mix(baseColor.rgb, u_fogColor, fogFactor);\n"
+    "    if (!(isSky && u_skyExcludeGrading != 0)) {\n"
+    "        float lum = dot(baseColor.rgb, vec3(0.299, 0.587, 0.114));\n"
+    "\n"
+    "        if (u_nightEnable != 0) {\n"
+    "            vec3 nightAmb = u_nightTint * lum * (1.0 - u_nightDarkness * 0.75);\n"
+    "            float glow = smoothstep(0.55, 0.95, lum) * u_nightGlowBoost;\n"
+    "            vec3 nightColor = mix(nightAmb, baseColor.rgb * (1.0 - u_nightDarkness * 0.45), lum * 0.5) + (baseColor.rgb * glow * 0.4);\n"
+    "            baseColor.rgb = nightColor;\n"
+    "            lum = dot(baseColor.rgb, vec3(0.299, 0.587, 0.114));\n"
     "        }\n"
-    "        gl_FragColor = vec4(clamp(baseColor.rgb, 0.0, 1.0), baseColor.a);\n"
-    "        return;\n"
-    "    }\n"
     "\n"
-    "    float lum = dot(baseColor.rgb, vec3(0.299, 0.587, 0.114));\n"
+    "        if (u_sunsetEnable != 0) {\n"
+    "            vec3 golden = baseColor.rgb * u_sunsetGolden;\n"
+    "            vec3 dusk = baseColor.rgb * u_sunsetDusk;\n"
+    "            float factor = smoothstep(0.12, 0.65, lum);\n"
+    "            vec3 sunsetColor = mix(dusk, golden, factor);\n"
+    "            baseColor.rgb = mix(baseColor.rgb, sunsetColor, u_sunsetWarmth);\n"
+    "            lum = dot(baseColor.rgb, vec3(0.299, 0.587, 0.114));\n"
+    "        }\n"
     "\n"
-    "    if (u_nightEnable != 0) {\n"
-    "        vec3 nightAmb = u_nightTint * lum * (1.0 - u_nightDarkness * 0.75);\n"
-    "        float glow = smoothstep(0.55, 0.95, lum) * u_nightGlowBoost;\n"
-    "        vec3 nightColor = mix(nightAmb, baseColor.rgb * (1.0 - u_nightDarkness * 0.45), lum * 0.5) + (baseColor.rgb * glow * 0.4);\n"
-    "        baseColor.rgb = nightColor;\n"
-    "        lum = dot(baseColor.rgb, vec3(0.299, 0.587, 0.114));\n"
-    "    }\n"
+    "        if (u_asphaltEnable != 0) {\n"
+    "            vec3 desat = mix(baseColor.rgb, vec3(lum), u_asphaltDesat);\n"
+    "            baseColor.rgb = desat * (1.0 - u_asphaltDarkness * 0.65);\n"
+    "            lum = dot(baseColor.rgb, vec3(0.299, 0.587, 0.114));\n"
+    "        }\n"
     "\n"
-    "    if (u_sunsetEnable != 0) {\n"
-    "        vec3 golden = baseColor.rgb * u_sunsetGolden;\n"
-    "        vec3 dusk = baseColor.rgb * u_sunsetDusk;\n"
-    "        float factor = smoothstep(0.12, 0.65, lum);\n"
-    "        vec3 sunsetColor = mix(dusk, golden, factor);\n"
-    "        baseColor.rgb = mix(baseColor.rgb, sunsetColor, u_sunsetWarmth);\n"
-    "        lum = dot(baseColor.rgb, vec3(0.299, 0.587, 0.114));\n"
-    "    }\n"
+    "        if (u_gradingEnable != 0) {\n"
+    "            baseColor.rgb *= vec3(1.0 + u_temperature * 0.22, 1.0 + u_tint * 0.12, 1.0 - u_temperature * 0.22);\n"
+    "            float curLum = dot(baseColor.rgb, vec3(0.299, 0.587, 0.114));\n"
+    "            baseColor.rgb = mix(vec3(curLum), baseColor.rgb, u_saturation);\n"
+    "            baseColor.rgb = ((baseColor.rgb - 0.5) * u_contrast + 0.5) * u_brightness;\n"
     "\n"
-    "    if (u_asphaltEnable != 0) {\n"
-    "        vec3 desat = mix(baseColor.rgb, vec3(lum), u_asphaltDesat);\n"
-    "        baseColor.rgb = desat * (1.0 - u_asphaltDarkness * 0.65);\n"
-    "        lum = dot(baseColor.rgb, vec3(0.299, 0.587, 0.114));\n"
-    "    }\n"
-    "\n"
-    "    if (u_gradingEnable != 0) {\n"
-    "        baseColor.rgb *= vec3(1.0 + u_temperature * 0.22, 1.0 + u_tint * 0.12, 1.0 - u_temperature * 0.22);\n"
-    "        float curLum = dot(baseColor.rgb, vec3(0.299, 0.587, 0.114));\n"
-    "        baseColor.rgb = mix(vec3(curLum), baseColor.rgb, u_saturation);\n"
-    "        baseColor.rgb = ((baseColor.rgb - 0.5) * u_contrast + 0.5) * u_brightness;\n"
-    "\n"
-    "        if (u_sharpen > 0.01) {\n"
-    "            vec2 texel = 1.0 / u_screenSize;\n"
-    "            vec3 up = texture2D(u_screenTex, v_uv + vec2(0.0, texel.y)).rgb;\n"
-    "            vec3 down = texture2D(u_screenTex, v_uv - vec2(0.0, texel.y)).rgb;\n"
-    "            vec3 left = texture2D(u_screenTex, v_uv - vec2(texel.x, 0.0)).rgb;\n"
-    "            vec3 right = texture2D(u_screenTex, v_uv + vec2(texel.x, 0.0)).rgb;\n"
-    "            vec3 edge = baseColor.rgb * 4.0 - (up + down + left + right);\n"
-    "            baseColor.rgb += edge * (u_sharpen * 0.45);\n"
+    "            if (u_sharpen > 0.01) {\n"
+    "                vec2 texel = 1.0 / u_screenSize;\n"
+    "                vec2 uvU = v_uv + vec2(0.0, texel.y);\n"
+    "                vec2 uvD = v_uv - vec2(0.0, texel.y);\n"
+    "                vec2 uvL = v_uv - vec2(texel.x, 0.0);\n"
+    "                vec2 uvR = v_uv + vec2(texel.x, 0.0);\n"
+    "                bool uSky = (texture2D(u_depthTex, uvU).r >= u_skyThreshold || texture2D(u_skyMaskTex, uvU).r > 0.5);\n"
+    "                bool dSky = (texture2D(u_depthTex, uvD).r >= u_skyThreshold || texture2D(u_skyMaskTex, uvD).r > 0.5);\n"
+    "                bool lSky = (texture2D(u_depthTex, uvL).r >= u_skyThreshold || texture2D(u_skyMaskTex, uvL).r > 0.5);\n"
+    "                bool rSky = (texture2D(u_depthTex, uvR).r >= u_skyThreshold || texture2D(u_skyMaskTex, uvR).r > 0.5);\n"
+    "                if (uSky == isSky && dSky == isSky && lSky == isSky && rSky == isSky) {\n"
+    "                    vec3 up = texture2D(u_screenTex, uvU).rgb;\n"
+    "                    vec3 down = texture2D(u_screenTex, uvD).rgb;\n"
+    "                    vec3 left = texture2D(u_screenTex, uvL).rgb;\n"
+    "                    vec3 right = texture2D(u_screenTex, uvR).rgb;\n"
+    "                    vec3 edge = origTexColor * 4.0 - (up + down + left + right);\n"
+    "                    baseColor.rgb += edge * (u_sharpen * 0.45);\n"
+    "                }\n"
+    "            }\n"
     "        }\n"
     "    }\n"
     "\n"
     "    // If fog IS excluded from world modulation, blend pure fog color AFTER all world lighting & grading\n"
     "    if (u_fogEnable != 0 && u_fogExcludeWorld != 0 && fogFactor > 0.0) {\n"
-    "        baseColor.rgb = mix(baseColor.rgb, u_fogColor, fogFactor);\n"
+    "        baseColor.rgb = mix(baseColor.rgb, effFogColor, fogFactor);\n"
+    "    }\n"
+    "\n"
+    "    // Cinematic Storm / Winter Atmosphere Mood, Lightning Illumination & Weather Distance Haze\n"
+    "    if (!isSky && (dynWeather ? (u_weatherStormMix > 0.005 || u_weatherLightning > 0.005) : (u_weatherMode > 0))) {\n"
+    "        float atm = clamp(u_weatherAtmosphere, 0.0, 1.5);\n"
+    "        float outM = cachedOutdoorMask;\n"
+    "\n"
+    "        if (!isViewModel && atm > 0.01) {\n"
+    "            float curL = dot(baseColor.rgb, vec3(0.299, 0.587, 0.114));\n"
+    "            if (dynWeather) {\n"
+    "                float s = clamp(u_weatherStormMix, 0.0, 1.0);\n"
+    "                float desatA = clamp(0.42 * s * atm, 0.0, 0.62);\n"
+    "                vec3 cooled = mix(baseColor.rgb, vec3(curL), desatA) * mix(vec3(1.0), vec3(0.74, 0.83, 0.96), s);\n"
+    "                float darkA = mix(1.0, mix(0.74, 0.56, outM), s);\n"
+    "                baseColor.rgb = mix(baseColor.rgb, cooled * darkA, clamp(s * atm, 0.0, 1.0));\n"
+    "            } else if (u_weatherMode == 1) {\n"
+    "                float desatA = clamp(0.22 * atm, 0.0, 0.40);\n"
+    "                vec3 cooled = mix(baseColor.rgb, vec3(curL), desatA) * vec3(0.86, 0.91, 0.98);\n"
+    "                float darkA = mix(0.92, 0.82, outM);\n"
+    "                baseColor.rgb = mix(baseColor.rgb, cooled * darkA, clamp(atm, 0.0, 1.0));\n"
+    "            } else if (u_weatherMode == 2) {\n"
+    "                float desatA = clamp(0.40 * atm, 0.0, 0.62);\n"
+    "                vec3 cooled = mix(baseColor.rgb, vec3(curL), desatA) * vec3(0.74, 0.83, 0.96);\n"
+    "                float darkA = mix(0.74, 0.56, outM);\n"
+    "                baseColor.rgb = mix(baseColor.rgb, cooled * darkA, clamp(atm * 0.95, 0.0, 1.15));\n"
+    "            } else if (u_weatherMode == 3) {\n"
+    "                float desatA = clamp(0.30 * atm, 0.0, 0.50);\n"
+    "                vec3 cold = mix(baseColor.rgb, vec3(curL), desatA) * vec3(0.86, 0.92, 1.02);\n"
+    "                baseColor.rgb = mix(baseColor.rgb, cold * 0.88, clamp(atm, 0.0, 1.0));\n"
+    "            } else if (u_weatherMode == 4) {\n"
+    "                float desatA = clamp(0.44 * atm, 0.0, 0.65);\n"
+    "                vec3 cold = mix(baseColor.rgb, vec3(curL), desatA) * vec3(0.84, 0.91, 1.02);\n"
+    "                baseColor.rgb = mix(baseColor.rgb, cold * 0.82, clamp(atm, 0.0, 1.0));\n"
+    "            }\n"
+    "        }\n"
+    "\n"
+    "        if (u_weatherLightning > 0.005 && !isViewModel) {\n"
+    "            baseColor.rgb += vec3(0.40, 0.48, 0.65) * (u_weatherLightning * (0.18 + 0.58 * outM));\n"
+    "        }\n"
+    "\n"
+    "        if (!isViewModel && hasWorldPos && atm > 0.01) {\n"
+    "            if (dynWeather) {\n"
+    "                float s = clamp(u_weatherStormMix, 0.0, 1.0);\n"
+    "                if (s > 0.02) {\n"
+    "                    float hazeStart = mix(420.0, 160.0, s);\n"
+    "                    float hazeEnd   = mix(3000.0, 2100.0, s);\n"
+    "                    float hazeMax   = 0.62 * smoothstep(0.08, 1.0, s);\n"
+    "                    float hd = clamp((camDist - hazeStart) / max(hazeEnd - hazeStart, 64.0), 0.0, 1.0);\n"
+    "                    float hazeF = (1.0 - exp(-hd * hd * 2.6)) * clamp(hazeMax * atm, 0.0, 0.88);\n"
+    "                    hazeF *= mix(0.55, 1.0, outM);\n"
+    "                    vec3 hazeCol = mix(vec3(0.32, 0.38, 0.46), vec3(0.13, 0.17, 0.23), s) + vec3(0.28, 0.34, 0.48) * u_weatherLightning;\n"
+    "                    baseColor.rgb = mix(baseColor.rgb, hazeCol, hazeF);\n"
+    "                }\n"
+    "            } else {\n"
+    "                float hazeStart = (u_weatherMode == 2) ? 160.0 : ((u_weatherMode == 4) ? 110.0 : 280.0);\n"
+    "                float hazeEnd   = (u_weatherMode == 2) ? 2100.0 : ((u_weatherMode == 4) ? 1450.0 : 2600.0);\n"
+    "                float hazeMax   = (u_weatherMode == 2) ? 0.62 : ((u_weatherMode == 4) ? 0.80 : ((u_weatherMode == 3) ? 0.42 : 0.32));\n"
+    "                float hd = clamp((camDist - hazeStart) / max(hazeEnd - hazeStart, 64.0), 0.0, 1.0);\n"
+    "                float hazeF = (1.0 - exp(-hd * hd * 2.6)) * clamp(hazeMax * atm, 0.0, 0.88);\n"
+    "                hazeF *= mix(0.55, 1.0, outM);\n"
+    "                vec3 hazeCol = (u_weatherMode == 2) ? (vec3(0.13, 0.17, 0.23) + vec3(0.28, 0.34, 0.48) * u_weatherLightning) :\n"
+    "                               ((u_weatherMode == 1) ? (vec3(0.24, 0.29, 0.36) + vec3(0.18, 0.22, 0.30) * u_weatherLightning) :\n"
+    "                               ((u_weatherMode == 4) ? vec3(0.66, 0.72, 0.80) : vec3(0.56, 0.63, 0.72)));\n"
+    "                baseColor.rgb = mix(baseColor.rgb, hazeCol, hazeF);\n"
+    "            }\n"
+    "        }\n"
+    "    }\n"
+    "\n"
+    "    if (u_lastStand > 0.001) {\n"
+    "        float lsLum = dot(baseColor.rgb, vec3(0.299, 0.587, 0.114));\n"
+    "        vec2 lsD = v_uv - vec2(0.5);\n"
+    "        float lsVig = smoothstep(0.16, 0.72, length(lsD));\n"
+    "        float lsDark = (1.0 - u_lastStand * 0.24) * (1.0 - lsVig * u_lastStand * 0.68);\n"
+    "        baseColor.rgb = mix(baseColor.rgb, vec3(lsLum), u_lastStand * 0.52) * lsDark;\n"
     "    }\n"
     "\n"
     "    gl_FragColor = vec4(clamp(baseColor.rgb, 0.0, 1.0), baseColor.a);\n"
@@ -2077,6 +3799,7 @@ static const char* g_szMotionBlurVS =
 static const char* g_szMotionBlurFS =
     "#version 120\n"
     "uniform sampler2D u_ScreenTex;\n"
+    "uniform sampler2D u_DepthTex;\n"
     "uniform vec2 u_BlurVec;\n"
     "uniform float u_RollVel;\n"
     "uniform float u_ForwardVel;\n"
@@ -2084,6 +3807,7 @@ static const char* g_szMotionBlurFS =
     "uniform float u_Aspect;\n"
     "uniform float u_FrameSeed;\n"
     "uniform float u_Samples;\n"
+    "uniform int u_HalfResOutput;\n"
     "\n"
     "float InterleavedGradientNoise(vec2 pixelPos)\n"
     "{\n"
@@ -2110,9 +3834,11 @@ static const char* g_szMotionBlurFS =
     "    flow *= centerAtten;\n"
     "\n"
     "    vec3 origColor = texture2D(u_ScreenTex, uv).rgb;\n"
-    "    if (dot(flow, flow) < 0.00000002)\n"
+    "    float centerDepth = texture2D(u_DepthTex, uv).r;\n"
+    "    bool centerIsSky = (centerDepth >= 0.9985);\n"
+    "    if (dot(flow, flow) < 0.00000002 || centerIsSky)\n"
     "    {\n"
-    "        gl_FragColor = vec4(origColor, 1.0);\n"
+    "        gl_FragColor = (u_HalfResOutput != 0) ? vec4(0.0, 0.0, 0.0, 0.0) : vec4(origColor, 1.0);\n"
     "        return;\n"
     "    }\n"
     "\n"
@@ -2131,23 +3857,36 @@ static const char* g_szMotionBlurFS =
     "        float t2 = t * t;\n"
     "        float w = 1.0 - t2 * (2.25 - 1.9 * t2);\n"
     "        vec2 sampleUV = clamp(uv + flow * t, vec2(0.001, 0.001), vec2(0.999, 0.999));\n"
+    "        // Prevent raw BSP skybox (e.g. de_aztec doom1) from bleeding cyan/blue halos onto foreground wall silhouettes\n"
+    "        if (texture2D(u_DepthTex, sampleUV).r >= 0.9985) continue;\n"
     "        vec3 sCol = texture2D(u_ScreenTex, sampleUV).rgb;\n"
     "        accumLinear += sCol * w;\n"
     "        accumGamma2 += (sCol * sCol) * w;\n"
     "        accumWeight += w;\n"
     "    }\n"
     "\n"
-    "    float invW = 1.0 / max(accumWeight, 0.0001);\n"
-    "    vec3 avgLin = accumLinear * invW;\n"
-    "    vec3 avgRms = sqrt(max(accumGamma2 * invW, vec3(0.0)));\n"
-    "    vec3 finalColor = mix(avgLin, avgRms, 0.60);\n"
+    "    vec3 finalColor = origColor;\n"
+    "    if (accumWeight > 0.0001)\n"
+    "    {\n"
+    "        float invW = 1.0 / accumWeight;\n"
+    "        vec3 avgLin = accumLinear * invW;\n"
+    "        vec3 avgRms = sqrt(max(accumGamma2 * invW, vec3(0.0)));\n"
+    "        finalColor = mix(avgLin, avgRms, 0.60);\n"
+    "    }\n"
     "\n"
     "    float flowLen = length(flow);\n"
     "    float motionAmount = smoothstep(0.0006, 0.0035, flowLen);\n"
     "    float blurMask = motionAmount * centerAtten;\n"
     "\n"
-    "    vec3 blended = mix(origColor, finalColor, blurMask);\n"
-    "    gl_FragColor = vec4(blended, 1.0);\n"
+    "    if (u_HalfResOutput != 0)\n"
+    "    {\n"
+    "        gl_FragColor = vec4(finalColor * blurMask, blurMask);\n"
+    "    }\n"
+    "    else\n"
+    "    {\n"
+    "        vec3 blended = mix(origColor, finalColor, blurMask);\n"
+    "        gl_FragColor = vec4(blended, 1.0);\n"
+    "    }\n"
     "}\n";
 
 // Program 5: Atmospheric GPU Particles Shaders
@@ -2387,6 +4126,50 @@ bool WorldShader_Init(void)
     u_loc_fast_fogHeightEnable = pglGetUniformLocation(g_uiFastPostProcessProgram, "u_fogHeightEnable");
     u_loc_fast_fogHeightStart = pglGetUniformLocation(g_uiFastPostProcessProgram, "u_fogHeightStart");
     u_loc_fast_fogHeightEnd = pglGetUniformLocation(g_uiFastPostProcessProgram, "u_fogHeightEnd");
+    u_loc_fast_lastStand = pglGetUniformLocation(g_uiFastPostProcessProgram, "u_lastStand");
+    u_loc_fast_viewProj = pglGetUniformLocation(g_uiFastPostProcessProgram, "u_viewProj");
+    u_loc_fast_sunDir = pglGetUniformLocation(g_uiFastPostProcessProgram, "u_sunDir");
+    u_loc_fast_gtaoTex = pglGetUniformLocation(g_uiFastPostProcessProgram, "u_gtaoTex");
+    u_loc_fast_bloomTex = pglGetUniformLocation(g_uiFastPostProcessProgram, "u_bloomTex");
+    u_loc_fast_godRaysTex = pglGetUniformLocation(g_uiFastPostProcessProgram, "u_godRaysTex");
+    u_loc_fast_gtaoEnable = pglGetUniformLocation(g_uiFastPostProcessProgram, "u_gtaoEnable");
+    u_loc_fast_gtaoIntensity = pglGetUniformLocation(g_uiFastPostProcessProgram, "u_gtaoIntensity");
+    u_loc_fast_bloomEnable = pglGetUniformLocation(g_uiFastPostProcessProgram, "u_bloomEnable");
+    u_loc_fast_bloomIntensity = pglGetUniformLocation(g_uiFastPostProcessProgram, "u_bloomIntensity");
+    u_loc_fast_godraysEnable = pglGetUniformLocation(g_uiFastPostProcessProgram, "u_godraysEnable");
+    u_loc_fast_godraysIntensity = pglGetUniformLocation(g_uiFastPostProcessProgram, "u_godraysIntensity");
+    u_loc_fast_puddlesEnable = pglGetUniformLocation(g_uiFastPostProcessProgram, "u_puddlesEnable");
+    u_loc_fast_puddleCoverage = pglGetUniformLocation(g_uiFastPostProcessProgram, "u_puddleCoverage");
+    u_loc_fast_puddleReflect = pglGetUniformLocation(g_uiFastPostProcessProgram, "u_puddleReflect");
+    u_loc_fast_puddleRain = pglGetUniformLocation(g_uiFastPostProcessProgram, "u_puddleRain");
+    u_loc_fast_procSkyEnable = pglGetUniformLocation(g_uiFastPostProcessProgram, "u_procSkyEnable");
+    u_loc_fast_hasSky = pglGetUniformLocation(g_uiFastPostProcessProgram, "u_hasSky");
+    u_loc_fast_skyCloudCov = pglGetUniformLocation(g_uiFastPostProcessProgram, "u_skyCloudCov");
+    u_loc_fast_skyCloudSpeed = pglGetUniformLocation(g_uiFastPostProcessProgram, "u_skyCloudSpeed");
+    u_loc_fast_chromeEnable = pglGetUniformLocation(g_uiFastPostProcessProgram, "u_chromeEnable");
+    u_loc_fast_chromeBrushesEnable = pglGetUniformLocation(g_uiFastPostProcessProgram, "u_chromeBrushesEnable");
+    u_loc_fast_chromeWorldEnable = pglGetUniformLocation(g_uiFastPostProcessProgram, "u_chromeWorldEnable");
+    u_loc_fast_chromeIntensity = pglGetUniformLocation(g_uiFastPostProcessProgram, "u_chromeIntensity");
+    u_loc_fast_chromeFresnel = pglGetUniformLocation(g_uiFastPostProcessProgram, "u_chromeFresnel");
+    u_loc_fast_chromeStyle = pglGetUniformLocation(g_uiFastPostProcessProgram, "u_chromeStyle");
+    u_loc_fast_chromeTint = pglGetUniformLocation(g_uiFastPostProcessProgram, "u_chromeTint");
+    u_loc_fast_roofMapTex = pglGetUniformLocation(g_uiFastPostProcessProgram, "u_roofMapTex");
+    u_loc_fast_weatherMode = pglGetUniformLocation(g_uiFastPostProcessProgram, "u_weatherMode");
+    u_loc_fast_weatherIntensity = pglGetUniformLocation(g_uiFastPostProcessProgram, "u_weatherIntensity");
+    u_loc_fast_weatherCamExposure = pglGetUniformLocation(g_uiFastPostProcessProgram, "u_weatherCamExposure");
+    u_loc_fast_weatherLightning = pglGetUniformLocation(g_uiFastPostProcessProgram, "u_weatherLightning");
+    u_loc_fast_weatherLightningDir = pglGetUniformLocation(g_uiFastPostProcessProgram, "u_weatherLightningDir");
+    u_loc_fast_weatherLensDrops = pglGetUniformLocation(g_uiFastPostProcessProgram, "u_weatherLensDrops");
+    u_loc_fast_weatherLensStrength = pglGetUniformLocation(g_uiFastPostProcessProgram, "u_weatherLensStrength");
+    u_loc_fast_weatherSnowCover = pglGetUniformLocation(g_uiFastPostProcessProgram, "u_weatherSnowCover");
+    u_loc_fast_weatherSnowAmount = pglGetUniformLocation(g_uiFastPostProcessProgram, "u_weatherSnowAmount");
+    u_loc_fast_weatherAtmosphere = pglGetUniformLocation(g_uiFastPostProcessProgram, "u_weatherAtmosphere");
+    u_loc_fast_roofOriginXY = pglGetUniformLocation(g_uiFastPostProcessProgram, "u_roofOriginXY");
+    u_loc_fast_roofInvSize = pglGetUniformLocation(g_uiFastPostProcessProgram, "u_roofInvSize");
+    u_loc_fast_weatherRoofClip = pglGetUniformLocation(g_uiFastPostProcessProgram, "u_weatherRoofClip");
+    u_loc_fast_weatherStormMix = pglGetUniformLocation(g_uiFastPostProcessProgram, "u_weatherStormMix");
+    u_loc_fast_weatherWetness = pglGetUniformLocation(g_uiFastPostProcessProgram, "u_weatherWetness");
+    u_loc_fast_weatherCloudTime = pglGetUniformLocation(g_uiFastPostProcessProgram, "u_weatherCloudTime");
 
     // 2. Compile Grid Post-Process Program (With Depth Texture & Matrix Unprojection)
     GLuint gridFs = CompileShader(GL_FRAGMENT_SHADER, g_szGridPostProcessFS);
@@ -2454,6 +4237,50 @@ bool WorldShader_Init(void)
             u_loc_grid_fogHeightEnable = pglGetUniformLocation(g_uiGridPostProcessProgram, "u_fogHeightEnable");
             u_loc_grid_fogHeightStart = pglGetUniformLocation(g_uiGridPostProcessProgram, "u_fogHeightStart");
             u_loc_grid_fogHeightEnd = pglGetUniformLocation(g_uiGridPostProcessProgram, "u_fogHeightEnd");
+            u_loc_grid_lastStand = pglGetUniformLocation(g_uiGridPostProcessProgram, "u_lastStand");
+            u_loc_grid_viewProj = pglGetUniformLocation(g_uiGridPostProcessProgram, "u_viewProj");
+            u_loc_grid_sunDir = pglGetUniformLocation(g_uiGridPostProcessProgram, "u_sunDir");
+            u_loc_grid_gtaoTex = pglGetUniformLocation(g_uiGridPostProcessProgram, "u_gtaoTex");
+            u_loc_grid_bloomTex = pglGetUniformLocation(g_uiGridPostProcessProgram, "u_bloomTex");
+            u_loc_grid_godRaysTex = pglGetUniformLocation(g_uiGridPostProcessProgram, "u_godRaysTex");
+            u_loc_grid_gtaoEnable = pglGetUniformLocation(g_uiGridPostProcessProgram, "u_gtaoEnable");
+            u_loc_grid_gtaoIntensity = pglGetUniformLocation(g_uiGridPostProcessProgram, "u_gtaoIntensity");
+            u_loc_grid_bloomEnable = pglGetUniformLocation(g_uiGridPostProcessProgram, "u_bloomEnable");
+            u_loc_grid_bloomIntensity = pglGetUniformLocation(g_uiGridPostProcessProgram, "u_bloomIntensity");
+            u_loc_grid_godraysEnable = pglGetUniformLocation(g_uiGridPostProcessProgram, "u_godraysEnable");
+            u_loc_grid_godraysIntensity = pglGetUniformLocation(g_uiGridPostProcessProgram, "u_godraysIntensity");
+            u_loc_grid_puddlesEnable = pglGetUniformLocation(g_uiGridPostProcessProgram, "u_puddlesEnable");
+            u_loc_grid_puddleCoverage = pglGetUniformLocation(g_uiGridPostProcessProgram, "u_puddleCoverage");
+            u_loc_grid_puddleReflect = pglGetUniformLocation(g_uiGridPostProcessProgram, "u_puddleReflect");
+            u_loc_grid_puddleRain = pglGetUniformLocation(g_uiGridPostProcessProgram, "u_puddleRain");
+            u_loc_grid_procSkyEnable = pglGetUniformLocation(g_uiGridPostProcessProgram, "u_procSkyEnable");
+            u_loc_grid_hasSky = pglGetUniformLocation(g_uiGridPostProcessProgram, "u_hasSky");
+            u_loc_grid_skyCloudCov = pglGetUniformLocation(g_uiGridPostProcessProgram, "u_skyCloudCov");
+            u_loc_grid_skyCloudSpeed = pglGetUniformLocation(g_uiGridPostProcessProgram, "u_skyCloudSpeed");
+            u_loc_grid_chromeEnable = pglGetUniformLocation(g_uiGridPostProcessProgram, "u_chromeEnable");
+            u_loc_grid_chromeBrushesEnable = pglGetUniformLocation(g_uiGridPostProcessProgram, "u_chromeBrushesEnable");
+            u_loc_grid_chromeWorldEnable = pglGetUniformLocation(g_uiGridPostProcessProgram, "u_chromeWorldEnable");
+            u_loc_grid_chromeIntensity = pglGetUniformLocation(g_uiGridPostProcessProgram, "u_chromeIntensity");
+            u_loc_grid_chromeFresnel = pglGetUniformLocation(g_uiGridPostProcessProgram, "u_chromeFresnel");
+            u_loc_grid_chromeStyle = pglGetUniformLocation(g_uiGridPostProcessProgram, "u_chromeStyle");
+            u_loc_grid_chromeTint = pglGetUniformLocation(g_uiGridPostProcessProgram, "u_chromeTint");
+            u_loc_grid_roofMapTex = pglGetUniformLocation(g_uiGridPostProcessProgram, "u_roofMapTex");
+            u_loc_grid_weatherMode = pglGetUniformLocation(g_uiGridPostProcessProgram, "u_weatherMode");
+            u_loc_grid_weatherIntensity = pglGetUniformLocation(g_uiGridPostProcessProgram, "u_weatherIntensity");
+            u_loc_grid_weatherCamExposure = pglGetUniformLocation(g_uiGridPostProcessProgram, "u_weatherCamExposure");
+            u_loc_grid_weatherLightning = pglGetUniformLocation(g_uiGridPostProcessProgram, "u_weatherLightning");
+            u_loc_grid_weatherLightningDir = pglGetUniformLocation(g_uiGridPostProcessProgram, "u_weatherLightningDir");
+            u_loc_grid_weatherLensDrops = pglGetUniformLocation(g_uiGridPostProcessProgram, "u_weatherLensDrops");
+            u_loc_grid_weatherLensStrength = pglGetUniformLocation(g_uiGridPostProcessProgram, "u_weatherLensStrength");
+            u_loc_grid_weatherSnowCover = pglGetUniformLocation(g_uiGridPostProcessProgram, "u_weatherSnowCover");
+            u_loc_grid_weatherSnowAmount = pglGetUniformLocation(g_uiGridPostProcessProgram, "u_weatherSnowAmount");
+            u_loc_grid_weatherAtmosphere = pglGetUniformLocation(g_uiGridPostProcessProgram, "u_weatherAtmosphere");
+            u_loc_grid_roofOriginXY = pglGetUniformLocation(g_uiGridPostProcessProgram, "u_roofOriginXY");
+            u_loc_grid_roofInvSize = pglGetUniformLocation(g_uiGridPostProcessProgram, "u_roofInvSize");
+            u_loc_grid_weatherRoofClip = pglGetUniformLocation(g_uiGridPostProcessProgram, "u_weatherRoofClip");
+            u_loc_grid_weatherStormMix = pglGetUniformLocation(g_uiGridPostProcessProgram, "u_weatherStormMix");
+            u_loc_grid_weatherWetness = pglGetUniformLocation(g_uiGridPostProcessProgram, "u_weatherWetness");
+            u_loc_grid_weatherCloudTime = pglGetUniformLocation(g_uiGridPostProcessProgram, "u_weatherCloudTime");
         }
     }
 
@@ -2517,6 +4344,7 @@ bool WorldShader_Init(void)
         if (mbLinked)
         {
             u_loc_mb_screenTex = pglGetUniformLocation(g_uiMotionBlurProgram, "u_ScreenTex");
+            u_loc_mb_depthTex = pglGetUniformLocation(g_uiMotionBlurProgram, "u_DepthTex");
             u_loc_mb_blurVec = pglGetUniformLocation(g_uiMotionBlurProgram, "u_BlurVec");
             u_loc_mb_rollVel = pglGetUniformLocation(g_uiMotionBlurProgram, "u_RollVel");
             u_loc_mb_forwardVel = pglGetUniformLocation(g_uiMotionBlurProgram, "u_ForwardVel");
@@ -2524,6 +4352,7 @@ bool WorldShader_Init(void)
             u_loc_mb_aspect = pglGetUniformLocation(g_uiMotionBlurProgram, "u_Aspect");
             u_loc_mb_frameSeed = pglGetUniformLocation(g_uiMotionBlurProgram, "u_FrameSeed");
             u_loc_mb_samples = pglGetUniformLocation(g_uiMotionBlurProgram, "u_Samples");
+            u_loc_mb_halfResOutput = pglGetUniformLocation(g_uiMotionBlurProgram, "u_HalfResOutput");
         }
         else
         {
@@ -2579,19 +4408,27 @@ bool WorldShader_Init(void)
 
         g_pCvarMBStrength = gEngfuncs.pfnGetCvarPointer("ch_mb_strength");
         if (!g_pCvarMBStrength)
-            g_pCvarMBStrength = gEngfuncs.pfnRegisterVariable("ch_mb_strength", "65", FCVAR_ARCHIVE);
+            g_pCvarMBStrength = gEngfuncs.pfnRegisterVariable("ch_mb_strength", "100", FCVAR_ARCHIVE);
 
         g_pCvarMBCenterFocus = gEngfuncs.pfnGetCvarPointer("ch_mb_center_focus");
         if (!g_pCvarMBCenterFocus)
-            g_pCvarMBCenterFocus = gEngfuncs.pfnRegisterVariable("ch_mb_center_focus", "50", FCVAR_ARCHIVE);
+            g_pCvarMBCenterFocus = gEngfuncs.pfnRegisterVariable("ch_mb_center_focus", "30", FCVAR_ARCHIVE);
 
         g_pCvarMBDeadzone = gEngfuncs.pfnGetCvarPointer("ch_mb_deadzone");
         if (!g_pCvarMBDeadzone)
-            g_pCvarMBDeadzone = gEngfuncs.pfnRegisterVariable("ch_mb_deadzone", "18", FCVAR_ARCHIVE);
+            g_pCvarMBDeadzone = gEngfuncs.pfnRegisterVariable("ch_mb_deadzone", "6", FCVAR_ARCHIVE);
 
         g_pCvarMBSamples = gEngfuncs.pfnGetCvarPointer("ch_mb_samples");
         if (!g_pCvarMBSamples)
             g_pCvarMBSamples = gEngfuncs.pfnRegisterVariable("ch_mb_samples", "8", FCVAR_ARCHIVE);
+
+        g_pCvarMBHalfRes = gEngfuncs.pfnGetCvarPointer("ch_mb_half_res");
+        if (!g_pCvarMBHalfRes)
+            g_pCvarMBHalfRes = gEngfuncs.pfnRegisterVariable("ch_mb_half_res", "1", FCVAR_ARCHIVE);
+
+        g_pCvarMBKeepWeapon = gEngfuncs.pfnGetCvarPointer("ch_mb_keep_weapon");
+        if (!g_pCvarMBKeepWeapon)
+            g_pCvarMBKeepWeapon = gEngfuncs.pfnRegisterVariable("ch_mb_keep_weapon", "1", FCVAR_ARCHIVE);
 
         g_pCvarMBMovement = gEngfuncs.pfnGetCvarPointer("ch_mb_movement");
         if (!g_pCvarMBMovement)
@@ -2624,6 +4461,7 @@ bool WorldShader_Init(void)
         REG_WM_CVAR("wm_chrome_reflectivity", "0.75");
         REG_WM_CVAR("wm_chrome_fresnel", "2.5");
         REG_WM_CVAR("wm_render_scale", "0");
+        REG_WM_CVAR("wm_3k_autoscale", "2");
         REG_WM_CVAR("wm_fast_sharpen", "1");
         REG_WM_CVAR("wm_sky_exclude_grading", "1");
         REG_WM_CVAR("wm_custom_sky_enable", "0");
@@ -2666,6 +4504,97 @@ bool WorldShader_Init(void)
         REG_WM_CVAR("wm_part_glow", "1.3");
         REG_WM_CVAR("wm_part_custom_path", "");
 
+        // Last Stand (<25 HP) CVars (never mutate user g_Settings)
+        REG_WM_CVAR("wm_last_stand", "0");
+        REG_WM_CVAR("wm_last_stand_hp", "30");
+        REG_WM_CVAR("wm_last_stand_strength", "0.62");
+
+        // Viewmodel Exclusion & Chrome Target Filters
+        REG_WM_CVAR("wm_viewmodel_exclude", "1");
+        REG_WM_CVAR("wm_chrome_viewmodel", "0");
+        REG_WM_CVAR("wm_chrome_players", "0");
+        REG_WM_CVAR("wm_chrome_weapons", "1");
+        REG_WM_CVAR("wm_chrome_props", "1");
+        REG_WM_CVAR("wm_chrome_brushes", "1");
+        REG_WM_CVAR("wm_chrome_world", "1");
+
+        // Realistic Water
+        REG_WM_CVAR("wm_water", "1");
+        REG_WM_CVAR("wm_water_wave_scale", "1.0");
+        REG_WM_CVAR("wm_water_clarity", "1.0");
+        REG_WM_CVAR("wm_water_refract", "1.0");
+        REG_WM_CVAR("wm_water_foam", "1.0");
+
+        // GTAO Contact Shadows
+        REG_WM_CVAR("wm_gtao", "1");
+        REG_WM_CVAR("wm_gtao_intensity", "0.75");
+        REG_WM_CVAR("wm_gtao_radius", "28.0");
+
+        // Dual Kawase HDR Bloom
+        REG_WM_CVAR("wm_bloom", "1");
+        REG_WM_CVAR("wm_bloom_intensity", "0.55");
+        REG_WM_CVAR("wm_bloom_threshold", "0.78");
+        REG_WM_CVAR("wm_bloom_spread", "1.0");
+
+        // Volumetric God Rays
+        REG_WM_CVAR("wm_godrays", "1");
+        REG_WM_CVAR("wm_godrays_intensity", "0.45");
+        REG_WM_CVAR("wm_godrays_decay", "0.95");
+
+        // Wet Floor & Puddles SSR
+        REG_WM_CVAR("wm_puddles", "0");
+        REG_WM_CVAR("wm_puddle_coverage", "0.45");
+        REG_WM_CVAR("wm_puddle_reflect", "0.75");
+        REG_WM_CVAR("wm_puddle_rain", "0.60");
+
+        // Procedural Live Sky + Unified Sun
+        REG_WM_CVAR("wm_proc_sky", "1");
+        REG_WM_CVAR("wm_sky_cloud_cov", "0.48");
+        REG_WM_CVAR("wm_sky_cloud_speed", "1.0");
+        REG_WM_CVAR("wm_sky_sun_elev", "32.0");
+        REG_WM_CVAR("wm_sky_sun_azim", "42.0");
+
+        // Skin Rim-Light + Specular
+        REG_WM_CVAR("wm_skin_light", "1");
+        REG_WM_CVAR("wm_skin_light_players", "0");
+        REG_WM_CVAR("wm_skin_rim_intensity", "0.65");
+        REG_WM_CVAR("wm_skin_spec_intensity", "0.70");
+
+        // GPU Atmospheric Weather
+        REG_WM_CVAR("wm_weather_mode", "0");
+        REG_WM_CVAR("wm_weather_intensity", "1.0");
+        REG_WM_CVAR("wm_weather_wind", "0.65");
+        REG_WM_CVAR("wm_weather_wind_dir", "35.0");
+        REG_WM_CVAR("wm_weather_size", "1.0");
+        REG_WM_CVAR("wm_weather_roof_clip", "1");
+        REG_WM_CVAR("wm_weather_lens_drops", "1");
+        REG_WM_CVAR("wm_weather_lens_strength", "0.75");
+        REG_WM_CVAR("wm_weather_lightning", "1");
+        REG_WM_CVAR("wm_weather_lightning_freq", "1.0");
+        REG_WM_CVAR("wm_weather_snow_cover", "1");
+        REG_WM_CVAR("wm_weather_snow_amount", "0.75");
+        REG_WM_CVAR("wm_weather_atmosphere", "1.0");
+        REG_WM_CVAR("wm_weather_sound", "1");
+        REG_WM_CVAR("wm_weather_sound_vol", "0.35");
+        REG_WM_CVAR("wm_weather_sound_muffle", "1");
+        REG_WM_CVAR("wm_weather_dynamic", "0");
+        REG_WM_CVAR("wm_weather_dyn_speed", "1.0");
+        REG_WM_CVAR("wm_weather_dyn_b0", "0.28");
+        REG_WM_CVAR("wm_weather_dyn_b1", "0.41");
+        REG_WM_CVAR("wm_weather_dyn_b2", "0.51");
+        REG_WM_CVAR("wm_weather_dyn_b3", "0.63");
+        REG_WM_CVAR("wm_weather_dyn_b4", "0.85");
+
+        // Non-archived runtime telemetry CVars for Master Menu dynamic weather bar
+        if (!gEngfuncs.pfnGetCvarPointer("wm_weather_dyn_phase"))
+            gEngfuncs.pfnRegisterVariable("wm_weather_dyn_phase", "0.0", 0);
+        if (!gEngfuncs.pfnGetCvarPointer("wm_weather_dyn_elev"))
+            gEngfuncs.pfnRegisterVariable("wm_weather_dyn_elev", "32.0", 0);
+        if (!gEngfuncs.pfnGetCvarPointer("wm_weather_dyn_rain"))
+            gEngfuncs.pfnRegisterVariable("wm_weather_dyn_rain", "0.0", 0);
+        if (!gEngfuncs.pfnGetCvarPointer("wm_weather_dyn_wet"))
+            gEngfuncs.pfnRegisterVariable("wm_weather_dyn_wet", "0.0", 0);
+
         #undef REG_WM_CVAR
     }
 
@@ -2680,6 +4609,12 @@ bool WorldShader_Init(void)
         gEngfuncs.pfnAddCommand("wm_fog_preset", Cmd_WMFogPreset_WorldMod);
         gEngfuncs.pfnAddCommand("wm_part_preset", Cmd_WMPartPreset_WorldMod);
         gEngfuncs.pfnAddCommand("wm_reset", Cmd_WMReset_WorldMod);
+        gEngfuncs.pfnAddCommand("wm_weather_dyn_next", WorldWeather_JumpNextPhase);
+        gEngfuncs.pfnAddCommand("wm_weather_dyn_seek", []() {
+            if (!gEngfuncs.Cmd_Argc || !gEngfuncs.Cmd_Argv || gEngfuncs.Cmd_Argc() < 2)
+                return;
+            WorldWeather_SeekPhase((float)atof(gEngfuncs.Cmd_Argv(1)));
+        });
         s_bWorldCommandsRegistered = true;
     }
 
@@ -2687,19 +4622,22 @@ bool WorldShader_Init(void)
     return true;
 }
 
-static bool CreateSceneFBO(int width, int height)
+static bool CreateSceneFBO(int width, int height, bool wantHDR)
 {
-    if (g_uiSceneFBO != 0 && g_uiSceneColorTex != 0 && g_uiSceneDepthTex != 0 && 
+    if (g_uiSceneFBO != 0 && g_uiSceneColorTex != 0 && g_uiSceneDepthTex != 0 &&
         g_uiSkyMaskFBO != 0 && g_uiSkyMaskTex != 0 &&
-        g_uiScenePingPongFBO != 0 && g_uiSceneColorTexPingPong != 0 && 
-        g_iSceneW == width && g_iSceneH == height)
+        g_uiScenePingPongFBO != 0 && g_uiSceneColorTexPingPong != 0 &&
+        g_iSceneW == width && g_iSceneH == height && s_bSceneHDR == wantHDR)
         return true;
 
     if (!pglGenFramebuffers || !pglBindFramebuffer || !pglFramebufferTexture2D || !pglCheckFramebufferStatus)
         return false;
 
+    const bool prevHDR = s_bSceneHDR;
+
     if (g_uiSceneFBO)
     {
+        WorldShader_UnregisterInternalFBO(g_uiSceneFBO);
         pglDeleteFramebuffers(1, &g_uiSceneFBO);
         g_uiSceneFBO = 0;
     }
@@ -2715,6 +4653,7 @@ static bool CreateSceneFBO(int width, int height)
     }
     if (g_uiSkyMaskFBO)
     {
+        WorldShader_UnregisterInternalFBO(g_uiSkyMaskFBO);
         pglDeleteFramebuffers(1, &g_uiSkyMaskFBO);
         g_uiSkyMaskFBO = 0;
     }
@@ -2725,6 +4664,7 @@ static bool CreateSceneFBO(int width, int height)
     }
     if (g_uiScenePingPongFBO)
     {
+        WorldShader_UnregisterInternalFBO(g_uiScenePingPongFBO);
         pglDeleteFramebuffers(1, &g_uiScenePingPongFBO);
         g_uiScenePingPongFBO = 0;
     }
@@ -2734,78 +4674,142 @@ static bool CreateSceneFBO(int width, int height)
         g_uiSceneColorTexPingPong = 0;
     }
 
-    // 1. Primary Scene Color Texture
-    glGenTextures(1, &g_uiSceneColorTex);
-    glBindTexture(GL_TEXTURE_2D, g_uiSceneColorTex);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-
-    // 1b. Ping-Pong Color Texture for Zero-Copy Motion Blur pass
-    glGenTextures(1, &g_uiSceneColorTexPingPong);
-    glBindTexture(GL_TEXTURE_2D, g_uiSceneColorTexPingPong);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-
-    // 2. Hardware Depth-Stencil Texture (Native 24-bit depth + 8-bit stencil)
-    glGenTextures(1, &g_uiSceneDepthTex);
-    glBindTexture(GL_TEXTURE_2D, g_uiSceneDepthTex);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH24_STENCIL8, width, height, 0, GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8, NULL);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, 0x884C /* GL_TEXTURE_COMPARE_MODE */, 0 /* GL_NONE */);
-
-    // 2b. Sky Mask Texture
-    glGenTextures(1, &g_uiSkyMaskTex);
-    glBindTexture(GL_TEXTURE_2D, g_uiSkyMaskTex);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-
-    // 3. Primary Scene FBO
-    pglGenFramebuffers(1, &g_uiSceneFBO);
-    pglBindFramebuffer(GL_FRAMEBUFFER, g_uiSceneFBO);
-    pglFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g_uiSceneColorTex, 0);
-    pglFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D, g_uiSceneDepthTex, 0);
-
-    // 3b. Sky Mask FBO (Shares Depth/Stencil attachment with Scene FBO)
-    pglGenFramebuffers(1, &g_uiSkyMaskFBO);
-    pglBindFramebuffer(GL_FRAMEBUFFER, g_uiSkyMaskFBO);
-    pglFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g_uiSkyMaskTex, 0);
-    pglFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D, g_uiSceneDepthTex, 0);
-
-    // 3c. Ping-Pong FBO
-    pglGenFramebuffers(1, &g_uiScenePingPongFBO);
-    pglBindFramebuffer(GL_FRAMEBUFFER, g_uiScenePingPongFBO);
-    pglFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g_uiSceneColorTexPingPong, 0);
-
-    pglBindFramebuffer(GL_FRAMEBUFFER, g_uiSceneFBO);
-    GLenum status = pglCheckFramebufferStatus(GL_FRAMEBUFFER);
-
-    // Fallback if 24-bit depth-stencil was rejected on older driver
-    if (status != GL_FRAMEBUFFER_COMPLETE)
+    auto allocateAndVerify = [&](bool useHDR, bool useDepthStencil) -> bool
     {
+        GLenum colorInternal = useHDR ? GL_RGBA16F : GL_RGBA8;
+        GLenum colorType = useHDR ? GL_HALF_FLOAT : GL_UNSIGNED_BYTE;
+
+        // 1. Primary Scene Color Texture
+        glGenTextures(1, &g_uiSceneColorTex);
+        glBindTexture(GL_TEXTURE_2D, g_uiSceneColorTex);
+        glTexImage2D(GL_TEXTURE_2D, 0, colorInternal, width, height, 0, GL_RGBA, colorType, NULL);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+
+        // 1b. Ping-Pong Color Texture for Zero-Copy Motion Blur pass
+        glGenTextures(1, &g_uiSceneColorTexPingPong);
+        glBindTexture(GL_TEXTURE_2D, g_uiSceneColorTexPingPong);
+        glTexImage2D(GL_TEXTURE_2D, 0, colorInternal, width, height, 0, GL_RGBA, colorType, NULL);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+
+        // 2. Hardware Depth-Stencil (or Depth24 fallback) Texture
+        glGenTextures(1, &g_uiSceneDepthTex);
         glBindTexture(GL_TEXTURE_2D, g_uiSceneDepthTex);
-        glTexImage2D(GL_TEXTURE_2D, 0, 0x81A6 /* GL_DEPTH_COMPONENT24 */, width, height, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, NULL);
+        if (useDepthStencil)
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH24_STENCIL8, width, height, 0, GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8, NULL);
+        else
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, width, height, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, NULL);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, 0x884C /* GL_TEXTURE_COMPARE_MODE */, 0 /* GL_NONE */);
+
+        // 2b. Sky Mask Texture
+        glGenTextures(1, &g_uiSkyMaskTex);
+        glBindTexture(GL_TEXTURE_2D, g_uiSkyMaskTex);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glBindTexture(GL_TEXTURE_2D, 0);
+
+        GLenum depthAttach = useDepthStencil ? GL_DEPTH_STENCIL_ATTACHMENT : GL_DEPTH_ATTACHMENT;
+
+        // 3. Primary Scene FBO
+        pglGenFramebuffers(1, &g_uiSceneFBO);
         pglBindFramebuffer(GL_FRAMEBUFFER, g_uiSceneFBO);
-        pglFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, g_uiSceneDepthTex, 0);
+        pglFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g_uiSceneColorTex, 0);
+        pglFramebufferTexture2D(GL_FRAMEBUFFER, depthAttach, GL_TEXTURE_2D, g_uiSceneDepthTex, 0);
+        GLenum stScene = pglCheckFramebufferStatus(GL_FRAMEBUFFER);
+
+        // 3b. Sky Mask FBO (Shares Depth/Stencil attachment with Scene FBO)
+        pglGenFramebuffers(1, &g_uiSkyMaskFBO);
         pglBindFramebuffer(GL_FRAMEBUFFER, g_uiSkyMaskFBO);
-        pglFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, g_uiSceneDepthTex, 0);
-        pglBindFramebuffer(GL_FRAMEBUFFER, g_uiSceneFBO);
-        status = pglCheckFramebufferStatus(GL_FRAMEBUFFER);
+        pglFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g_uiSkyMaskTex, 0);
+        pglFramebufferTexture2D(GL_FRAMEBUFFER, depthAttach, GL_TEXTURE_2D, g_uiSceneDepthTex, 0);
+        GLenum stSky = pglCheckFramebufferStatus(GL_FRAMEBUFFER);
+
+        // 3c. Ping-Pong FBO (Pre-attaches g_uiSceneDepthTex so full-res MB swap needs ZERO glFramebufferTexture2D calls)
+        pglGenFramebuffers(1, &g_uiScenePingPongFBO);
+        pglBindFramebuffer(GL_FRAMEBUFFER, g_uiScenePingPongFBO);
+        pglFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g_uiSceneColorTexPingPong, 0);
+        pglFramebufferTexture2D(GL_FRAMEBUFFER, depthAttach, GL_TEXTURE_2D, g_uiSceneDepthTex, 0);
+        GLenum stPP = pglCheckFramebufferStatus(GL_FRAMEBUFFER);
+
+        if (stScene == GL_FRAMEBUFFER_COMPLETE && stSky == GL_FRAMEBUFFER_COMPLETE && stPP == GL_FRAMEBUFFER_COMPLETE)
+        {
+            pglBindFramebuffer(GL_FRAMEBUFFER, g_uiSceneFBO);
+            return true;
+        }
+
+        if (g_uiSceneFBO) { pglDeleteFramebuffers(1, &g_uiSceneFBO); g_uiSceneFBO = 0; }
+        if (g_uiSceneColorTex) { glDeleteTextures(1, &g_uiSceneColorTex); g_uiSceneColorTex = 0; }
+        if (g_uiSceneDepthTex) { glDeleteTextures(1, &g_uiSceneDepthTex); g_uiSceneDepthTex = 0; }
+        if (g_uiSkyMaskFBO) { pglDeleteFramebuffers(1, &g_uiSkyMaskFBO); g_uiSkyMaskFBO = 0; }
+        if (g_uiSkyMaskTex) { glDeleteTextures(1, &g_uiSkyMaskTex); g_uiSkyMaskTex = 0; }
+        if (g_uiScenePingPongFBO) { pglDeleteFramebuffers(1, &g_uiScenePingPongFBO); g_uiScenePingPongFBO = 0; }
+        if (g_uiSceneColorTexPingPong) { glDeleteTextures(1, &g_uiSceneColorTexPingPong); g_uiSceneColorTexPingPong = 0; }
+        return false;
+    };
+
+    bool ok = false;
+    s_bSceneHDR = false;
+    s_bSceneDepthStencil = true;
+
+    if (wantHDR)
+    {
+        if (allocateAndVerify(true, true))
+        {
+            s_bSceneHDR = true;
+            s_bSceneDepthStencil = true;
+            ok = true;
+        }
+        else if (allocateAndVerify(true, false))
+        {
+            s_bSceneHDR = true;
+            s_bSceneDepthStencil = false;
+            ok = true;
+        }
     }
 
-    if (status == GL_FRAMEBUFFER_COMPLETE)
+    if (!ok)
     {
+        if (allocateAndVerify(false, true))
+        {
+            s_bSceneHDR = false;
+            s_bSceneDepthStencil = true;
+            ok = true;
+        }
+        else if (allocateAndVerify(false, false))
+        {
+            s_bSceneHDR = false;
+            s_bSceneDepthStencil = false;
+            ok = true;
+        }
+    }
+
+    if (ok)
+    {
+        WorldShader_RegisterInternalFBO(g_uiSceneFBO);
+        WorldShader_RegisterInternalFBO(g_uiSkyMaskFBO);
+        WorldShader_RegisterInternalFBO(g_uiScenePingPongFBO);
+
+        if (prevHDR != s_bSceneHDR)
+        {
+            g_iDownscaleW = 0;
+            g_iDownscaleH = 0;
+            g_iMBHalfW = 0;
+            g_iMBHalfH = 0;
+        }
+
+        pglBindFramebuffer(GL_FRAMEBUFFER, g_uiSceneFBO);
         glDepthMask(GL_TRUE);
         glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
         glClearStencil(0);
@@ -2835,16 +4839,77 @@ static bool CreateSceneFBO(int width, int height)
         SetDrawAndReadBuffers(targetDrawBuf, targetReadBuf);
     }
 
-    if (g_uiSceneFBO) { pglDeleteFramebuffers(1, &g_uiSceneFBO); g_uiSceneFBO = 0; }
-    if (g_uiSceneColorTex) { glDeleteTextures(1, &g_uiSceneColorTex); g_uiSceneColorTex = 0; }
-    if (g_uiSceneDepthTex) { glDeleteTextures(1, &g_uiSceneDepthTex); g_uiSceneDepthTex = 0; }
-    if (g_uiSkyMaskFBO) { pglDeleteFramebuffers(1, &g_uiSkyMaskFBO); g_uiSkyMaskFBO = 0; }
-    if (g_uiSkyMaskTex) { glDeleteTextures(1, &g_uiSkyMaskTex); g_uiSkyMaskTex = 0; }
-    if (g_uiScenePingPongFBO) { pglDeleteFramebuffers(1, &g_uiScenePingPongFBO); g_uiScenePingPongFBO = 0; }
-    if (g_uiSceneColorTexPingPong) { glDeleteTextures(1, &g_uiSceneColorTexPingPong); g_uiSceneColorTexPingPong = 0; }
+    s_bSceneHDR = false;
+    s_bSceneDepthStencil = false;
     g_iSceneW = 0;
     g_iSceneH = 0;
     return false;
+}
+
+static bool EnsureMBHalfFBO(int width, int height, bool wantHDR)
+{
+    if (g_uiMBHalfFBO != 0 && g_uiMBHalfColorTex != 0 &&
+        g_iMBHalfW == width && g_iMBHalfH == height && g_bMBHalfHDR == wantHDR)
+        return true;
+
+    if (!pglGenFramebuffers || !pglBindFramebuffer || !pglFramebufferTexture2D || !pglCheckFramebufferStatus)
+        return false;
+
+    if (g_uiMBHalfFBO)
+    {
+        WorldShader_UnregisterInternalFBO(g_uiMBHalfFBO);
+        pglDeleteFramebuffers(1, &g_uiMBHalfFBO);
+        g_uiMBHalfFBO = 0;
+    }
+    if (g_uiMBHalfColorTex)
+    {
+        glDeleteTextures(1, &g_uiMBHalfColorTex);
+        g_uiMBHalfColorTex = 0;
+    }
+
+    GLenum colorInternal = wantHDR ? GL_RGBA16F : GL_RGBA8;
+    GLenum colorType = wantHDR ? GL_HALF_FLOAT : GL_UNSIGNED_BYTE;
+
+    glGenTextures(1, &g_uiMBHalfColorTex);
+    glBindTexture(GL_TEXTURE_2D, g_uiMBHalfColorTex);
+    glTexImage2D(GL_TEXTURE_2D, 0, colorInternal, width, height, 0, GL_RGBA, colorType, NULL);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glBindTexture(GL_TEXTURE_2D, 0);
+
+    pglGenFramebuffers(1, &g_uiMBHalfFBO);
+    pglBindFramebuffer(GL_FRAMEBUFFER, g_uiMBHalfFBO);
+    pglFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g_uiMBHalfColorTex, 0);
+    GLenum st = pglCheckFramebufferStatus(GL_FRAMEBUFFER);
+    if (st != GL_FRAMEBUFFER_COMPLETE && wantHDR)
+    {
+        glBindTexture(GL_TEXTURE_2D, g_uiMBHalfColorTex);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+        glBindTexture(GL_TEXTURE_2D, 0);
+        pglFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g_uiMBHalfColorTex, 0);
+        st = pglCheckFramebufferStatus(GL_FRAMEBUFFER);
+        wantHDR = false;
+    }
+
+    if (st != GL_FRAMEBUFFER_COMPLETE)
+    {
+        pglDeleteFramebuffers(1, &g_uiMBHalfFBO);
+        g_uiMBHalfFBO = 0;
+        glDeleteTextures(1, &g_uiMBHalfColorTex);
+        g_uiMBHalfColorTex = 0;
+        g_iMBHalfW = 0;
+        g_iMBHalfH = 0;
+        g_bMBHalfHDR = false;
+        return false;
+    }
+
+    WorldShader_RegisterInternalFBO(g_uiMBHalfFBO);
+    g_iMBHalfW = width;
+    g_iMBHalfH = height;
+    g_bMBHalfHDR = wantHDR;
+    return true;
 }
 
 void WorldShader_Shutdown(void)
@@ -2899,6 +4964,7 @@ void WorldShader_Shutdown(void)
     WorldShader_UnloadParticleCustomPNG();
     if (g_uiSceneFBO && pglDeleteFramebuffers)
     {
+        WorldShader_UnregisterInternalFBO(g_uiSceneFBO);
         pglDeleteFramebuffers(1, &g_uiSceneFBO);
         g_uiSceneFBO = 0;
     }
@@ -2914,6 +4980,7 @@ void WorldShader_Shutdown(void)
     }
     if (g_uiSkyMaskFBO && pglDeleteFramebuffers)
     {
+        WorldShader_UnregisterInternalFBO(g_uiSkyMaskFBO);
         pglDeleteFramebuffers(1, &g_uiSkyMaskFBO);
         g_uiSkyMaskFBO = 0;
     }
@@ -2924,6 +4991,7 @@ void WorldShader_Shutdown(void)
     }
     if (g_uiScenePingPongFBO && pglDeleteFramebuffers)
     {
+        WorldShader_UnregisterInternalFBO(g_uiScenePingPongFBO);
         pglDeleteFramebuffers(1, &g_uiScenePingPongFBO);
         g_uiScenePingPongFBO = 0;
     }
@@ -2939,6 +5007,7 @@ void WorldShader_Shutdown(void)
     }
     if (g_uiDownscaleFBO && pglDeleteFramebuffers)
     {
+        WorldShader_UnregisterInternalFBO(g_uiDownscaleFBO);
         pglDeleteFramebuffers(1, &g_uiDownscaleFBO);
         g_uiDownscaleFBO = 0;
     }
@@ -2947,18 +5016,44 @@ void WorldShader_Shutdown(void)
         glDeleteTextures(1, &g_uiDownscaleColorTex);
         g_uiDownscaleColorTex = 0;
     }
+    if (g_uiMBHalfFBO && pglDeleteFramebuffers)
+    {
+        WorldShader_UnregisterInternalFBO(g_uiMBHalfFBO);
+        pglDeleteFramebuffers(1, &g_uiMBHalfFBO);
+        g_uiMBHalfFBO = 0;
+    }
+    if (g_uiMBHalfColorTex)
+    {
+        glDeleteTextures(1, &g_uiMBHalfColorTex);
+        g_uiMBHalfColorTex = 0;
+    }
+    g_iMBHalfW = 0;
+    g_iMBHalfH = 0;
+    g_bMBHalfHDR = false;
     g_iDownscaleW = 0;
     g_iDownscaleH = 0;
+    g_bDownscaleHDR = false;
     g_iSceneW = 0;
     g_iSceneH = 0;
+    s_bSceneHDR = false;
+    s_bSceneDepthStencil = false;
+    g_bCameraMatrixCaptured = false;
+    g_bHasAnalyticalView = false;
     g_bShaderReady = false;
+    s_flLastStandIntensity = 0.0f;
     WorldShader_UnloadCustomSky();
 }
 
 void WorldShader_VidInit(void)
 {
+    s_flLastStandIntensity = 0.0f;
     WorldShader_Shutdown();
     WorldShader_Init();
+}
+
+void WorldShader_ResetLastStand(void)
+{
+    s_flLastStandIntensity = 0.0f;
 }
 
 bool WorldShader_IsReady(void)
@@ -2989,11 +5084,11 @@ const char* WorldShader_GetActiveBackendName(void)
 // Camera Motion Blur API & Internal Logic (Zero-Copy Pipelined)
 bool WorldShader_IsMotionBlurEnabled(void)
 {
-    if (g_Settings.motion_blur_enable)
-        return true;
-    if (g_pCvarMBEnable && g_pCvarMBEnable->value > 0.0f)
-        return true;
-    return false;
+    if (!g_pCvarMBEnable && gEngfuncs.pfnGetCvarPointer)
+        g_pCvarMBEnable = gEngfuncs.pfnGetCvarPointer("ch_mb_enable");
+    if (g_pCvarMBEnable)
+        return (g_pCvarMBEnable->value > 0.0f);
+    return g_Settings.motion_blur_enable;
 }
 
 static double MB_GetTimeSec(void)
@@ -3244,11 +5339,41 @@ void WorldShader_ExecuteMotionBlur(int screenW, int screenH)
     if (!WorldShader_IsMotionBlurEnabled())
         return;
 
-    if (!g_uiMotionBlurProgram || !g_uiScenePingPongFBO || !g_uiSceneColorTexPingPong)
+    if (!g_uiMotionBlurProgram)
+        return;
+
+    int sceneW = (g_iSceneW > 0) ? g_iSceneW : screenW;
+    int sceneH = (g_iSceneH > 0) ? g_iSceneH : screenH;
+    if (sceneW <= 0 || sceneH <= 0)
+        return;
+
+    if (!g_pCvarMBHalfRes && gEngfuncs.pfnGetCvarPointer)
+        g_pCvarMBHalfRes = gEngfuncs.pfnGetCvarPointer("ch_mb_half_res");
+
+    bool mbHalfCvar = (g_pCvarMBHalfRes ? (g_pCvarMBHalfRes->value > 0.5f) : g_Settings.motion_blur_half_res);
+    bool is3KDisplay = (g_iNativeScreenW >= 2560 || g_iNativeScreenH >= 1600 || sceneW >= 2560 || sceneH >= 1600);
+    bool useHalfRes = (mbHalfCvar || (g_Settings.auto_3k_scale >= 1 && is3KDisplay));
+
+    int mbW = sceneW;
+    int mbH = sceneH;
+    if (useHalfRes)
+    {
+        mbW = (sceneW / 2) & ~1;
+        mbH = (sceneH / 2) & ~1;
+        if (mbW < 128) mbW = 128;
+        if (mbH < 128) mbH = 128;
+        if (!EnsureMBHalfFBO(mbW, mbH, s_bSceneHDR))
+        {
+            useHalfRes = false;
+            mbW = sceneW;
+            mbH = sceneH;
+        }
+    }
+
+    if (!useHalfRes && (!g_uiScenePingPongFBO || !g_uiSceneColorTexPingPong))
         return;
 
     glPushAttrib(GL_ENABLE_BIT | GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_TEXTURE_BIT | GL_VIEWPORT_BIT);
-    glViewport(0, 0, screenW, screenH);
 
     glMatrixMode(GL_PROJECTION);
     glPushMatrix();
@@ -3270,8 +5395,9 @@ void WorldShader_ExecuteMotionBlur(int screenW, int screenH)
     glDisable(GL_FOG);
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
 
-    pglBindFramebuffer(GL_FRAMEBUFFER, g_uiScenePingPongFBO);
+    pglBindFramebuffer(GL_FRAMEBUFFER, useHalfRes ? g_uiMBHalfFBO : g_uiScenePingPongFBO);
     glDrawBuffer(GL_COLOR_ATTACHMENT0);
+    WorldShader_SetViewportRaw(0, 0, mbW, mbH);
 
     pglUseProgram(g_uiMotionBlurProgram);
 
@@ -3279,8 +5405,15 @@ void WorldShader_ExecuteMotionBlur(int screenW, int screenH)
         pglActiveTexture(GL_TEXTURE0);
     glEnable(GL_TEXTURE_2D);
     glBindTexture(GL_TEXTURE_2D, g_uiSceneColorTex);
+    if (pglActiveTexture)
+    {
+        pglActiveTexture(GL_TEXTURE1);
+        glEnable(GL_TEXTURE_2D);
+        glBindTexture(GL_TEXTURE_2D, g_uiSceneDepthTex);
+        pglActiveTexture(GL_TEXTURE0);
+    }
 
-    float aspect = (float)screenW / (float)screenH;
+    float aspect = (float)sceneW / (float)sceneH;
     float centerFocus = (g_pCvarMBCenterFocus ? g_pCvarMBCenterFocus->value : g_Settings.motion_blur_center_focus) / 100.0f;
     if (centerFocus < 0.0f) centerFocus = 0.0f;
     if (centerFocus > 1.0f) centerFocus = 1.0f;
@@ -3291,14 +5424,16 @@ void WorldShader_ExecuteMotionBlur(int screenW, int screenH)
 
     float frameSeed = (float)(g_uMBFrameCounter % 64) / 64.0f;
 
-    if (u_loc_mb_screenTex >= 0)   pglUniform1i(u_loc_mb_screenTex, 0);
-    if (u_loc_mb_blurVec >= 0)     pglUniform2f(u_loc_mb_blurVec, g_flMBBlurVecX, g_flMBBlurVecY * aspect);
-    if (u_loc_mb_rollVel >= 0)     pglUniform1f(u_loc_mb_rollVel, g_flMBRollVel);
-    if (u_loc_mb_forwardVel >= 0)  pglUniform1f(u_loc_mb_forwardVel, g_flMBForwardVel);
-    if (u_loc_mb_centerFocus >= 0) pglUniform1f(u_loc_mb_centerFocus, centerFocus);
-    if (u_loc_mb_aspect >= 0)      pglUniform1f(u_loc_mb_aspect, aspect);
-    if (u_loc_mb_frameSeed >= 0)   pglUniform1f(u_loc_mb_frameSeed, frameSeed);
-    if (u_loc_mb_samples >= 0)     pglUniform1f(u_loc_mb_samples, (float)samples);
+    if (u_loc_mb_screenTex >= 0)     pglUniform1i(u_loc_mb_screenTex, 0);
+    if (u_loc_mb_depthTex >= 0)      pglUniform1i(u_loc_mb_depthTex, 1);
+    if (u_loc_mb_blurVec >= 0)       pglUniform2f(u_loc_mb_blurVec, g_flMBBlurVecX, g_flMBBlurVecY * aspect);
+    if (u_loc_mb_rollVel >= 0)       pglUniform1f(u_loc_mb_rollVel, g_flMBRollVel);
+    if (u_loc_mb_forwardVel >= 0)    pglUniform1f(u_loc_mb_forwardVel, g_flMBForwardVel);
+    if (u_loc_mb_centerFocus >= 0)   pglUniform1f(u_loc_mb_centerFocus, centerFocus);
+    if (u_loc_mb_aspect >= 0)        pglUniform1f(u_loc_mb_aspect, aspect);
+    if (u_loc_mb_frameSeed >= 0)     pglUniform1f(u_loc_mb_frameSeed, frameSeed);
+    if (u_loc_mb_samples >= 0)       pglUniform1f(u_loc_mb_samples, (float)samples);
+    if (u_loc_mb_halfResOutput >= 0) pglUniform1i(u_loc_mb_halfResOutput, useHalfRes ? 1 : 0);
 
     glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
     glBegin(GL_QUADS);
@@ -3308,26 +5443,58 @@ void WorldShader_ExecuteMotionBlur(int screenW, int screenH)
     glTexCoord2f(0.0f, 1.0f); glVertex2f(0.0f, 1.0f);
     glEnd();
 
+    if (pglActiveTexture)
+    {
+        pglActiveTexture(GL_TEXTURE1);
+        glBindTexture(GL_TEXTURE_2D, 0);
+        glDisable(GL_TEXTURE_2D);
+        pglActiveTexture(GL_TEXTURE0);
+    }
     glBindTexture(GL_TEXTURE_2D, 0);
     pglUseProgram(0);
 
-    // Swap color texture handles so g_uiSceneColorTex now contains the blurred 3D scene
-    GLuint tmpTex = g_uiSceneColorTex;
-    g_uiSceneColorTex = g_uiSceneColorTexPingPong;
-    g_uiSceneColorTexPingPong = tmpTex;
+    if (useHalfRes)
+    {
+        // Composite half-res blurred result (blurredRGB, blurMask) onto g_uiSceneFBO (sceneW x sceneH)
+        pglBindFramebuffer(GL_FRAMEBUFFER, g_uiSceneFBO);
+        glDrawBuffer(GL_COLOR_ATTACHMENT0);
+        glReadBuffer(GL_COLOR_ATTACHMENT0);
+        WorldShader_SetViewportRaw(0, 0, sceneW, sceneH);
 
-    // Reattach g_uiSceneColorTex (blurred) to g_uiSceneFBO
-    pglBindFramebuffer(GL_FRAMEBUFFER, g_uiSceneFBO);
-    pglFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g_uiSceneColorTex, 0);
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_FALSE);
+        glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_REPLACE);
+        glBindTexture(GL_TEXTURE_2D, g_uiMBHalfColorTex);
 
-    // Reattach old texture to Ping-Pong FBO
-    pglBindFramebuffer(GL_FRAMEBUFFER, g_uiScenePingPongFBO);
-    pglFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g_uiSceneColorTexPingPong, 0);
+        glBegin(GL_QUADS);
+        glTexCoord2f(0.0f, 0.0f); glVertex2f(0.0f, 0.0f);
+        glTexCoord2f(1.0f, 0.0f); glVertex2f(1.0f, 0.0f);
+        glTexCoord2f(1.0f, 1.0f); glVertex2f(1.0f, 1.0f);
+        glTexCoord2f(0.0f, 1.0f); glVertex2f(0.0f, 1.0f);
+        glEnd();
 
-    // Switch back to g_uiSceneFBO ready for GoldSrc R_DrawViewModel (1st-person weapon)!
-    pglBindFramebuffer(GL_FRAMEBUFFER, g_uiSceneFBO);
-    glDrawBuffer(GL_COLOR_ATTACHMENT0);
-    glReadBuffer(GL_COLOR_ATTACHMENT0);
+        glBindTexture(GL_TEXTURE_2D, 0);
+        glDisable(GL_BLEND);
+        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    }
+    else
+    {
+        // Zero-copy pre-bound FBO & texture swap (both FBOs already share g_uiSceneDepthTex — ZERO glFramebufferTexture2D calls!)
+        GLuint tmpFBO = g_uiSceneFBO;
+        g_uiSceneFBO = g_uiScenePingPongFBO;
+        g_uiScenePingPongFBO = tmpFBO;
+
+        GLuint tmpTex = g_uiSceneColorTex;
+        g_uiSceneColorTex = g_uiSceneColorTexPingPong;
+        g_uiSceneColorTexPingPong = tmpTex;
+
+        // Switch to new g_uiSceneFBO ready for GoldSrc R_DrawViewModel (1st-person weapon)!
+        pglBindFramebuffer(GL_FRAMEBUFFER, g_uiSceneFBO);
+        glDrawBuffer(GL_COLOR_ATTACHMENT0);
+        glReadBuffer(GL_COLOR_ATTACHMENT0);
+        WorldShader_SetViewportRaw(0, 0, sceneW, sceneH);
+    }
 
     glMatrixMode(GL_PROJECTION);
     glPopMatrix();
@@ -3526,7 +5693,8 @@ void WorldShader_RenderParticles(int screenW, int screenH)
     pglUniform3f(u_loc_part_wind, g_Settings.particle_wind[0], g_Settings.particle_wind[1], g_Settings.particle_wind[2]);
     pglUniform1f(u_loc_part_turbulence, g_Settings.particle_turbulence);
     pglUniform1f(u_loc_part_particleSize, g_Settings.particle_size);
-    pglUniform1f(u_loc_part_screenHeight, (float)screenH);
+    int effH = (g_bSceneFBOActive && g_iSceneH > 0) ? g_iSceneH : screenH;
+    pglUniform1f(u_loc_part_screenHeight, (float)effH);
 
     pglUniform1i(u_loc_part_useTexture, useTexture);
     pglUniform1i(u_loc_part_shapeType, shapeType);
@@ -3578,10 +5746,17 @@ struct CVarSyncCache
     float neon_intensity;
     bool neon_exclude_sky;
     bool props_chrome_enable;
+    bool chrome_apply_props;
+    bool chrome_apply_viewmodel;
+    bool chrome_apply_weapons;
+    bool chrome_apply_players;
+    bool chrome_apply_brushes;
+    bool chrome_apply_world;
     int chrome_style;
     float chrome_reflectivity;
     float chrome_fresnel;
     int render_scale;
+    int auto_3k_scale;
     bool fast_sharpen;
     bool sky_exclude_grading;
     bool custom_sky_enable;
@@ -3618,17 +5793,93 @@ struct CVarSyncCache
     float particle_color[4];
     float particle_glow;
     char particle_custom_path[512];
+
+    // Viewmodel Exclusion
+    bool viewmodel_exclude;
+
+    // Realistic Water
+    bool water;
+    float water_wave_scale;
+    float water_clarity;
+    float water_refract;
+    float water_foam;
+
+    // GTAO Contact Shadows
+    bool gtao;
+    float gtao_intensity;
+    float gtao_radius;
+
+    // Dual Kawase HDR Bloom
+    bool bloom;
+    float bloom_intensity;
+    float bloom_threshold;
+    float bloom_spread;
+
+    // Volumetric God Rays
+    bool godrays;
+    float godrays_intensity;
+    float godrays_decay;
+
+    // Wet Floor & Puddles SSR
+    bool puddles;
+    float puddle_coverage;
+    float puddle_reflect;
+    float puddle_rain;
+
+    // Procedural Live Sky + Unified Sun
+    bool proc_sky;
+    float sky_cloud_cov;
+    float sky_cloud_speed;
+    float sky_sun_elev;
+    float sky_sun_azim;
+
+    // Skin Rim-Light + Specular
+    bool skin_light;
+    bool skin_light_players;
+    float skin_rim_intensity;
+    float skin_spec_intensity;
+
+    // Motion Blur (independent of wm_enable)
+    bool motion_blur_enable;
+    float motion_blur_strength;
+    float motion_blur_center_focus;
+    float motion_blur_deadzone;
+    int motion_blur_samples;
+    bool motion_blur_half_res;
+    bool motion_blur_keep_weapon;
+    bool motion_blur_movement;
+
+    // GPU Atmospheric Weather
+    int weather_mode;
+    float weather_intensity;
+    float weather_wind;
+    float weather_wind_dir;
+    float weather_size;
+    bool weather_roof_clip;
+    bool weather_lens_drops;
+    float weather_lens_strength;
+    bool weather_lightning;
+    float weather_lightning_freq;
+    bool weather_snow_cover;
+    float weather_snow_amount;
+    float weather_atmosphere;
+    bool weather_sound;
+    float weather_sound_vol;
+    bool weather_sound_muffle;
+    bool weather_dynamic;
+    float weather_dyn_speed;
+    float weather_dyn_b[5];
 };
 
 static CVarSyncCache s_SyncCache = { false };
 
-// Fast cached cvar_t* lookup table to avoid ~110 linear linked-list pfnGetCvarPointer scans every frame
+// Fast cached cvar_t* lookup table to avoid ~150 linear linked-list pfnGetCvarPointer scans every frame
 struct CachedCVarSlot
 {
     const char* namePtr;
     cvar_t*     cvar;
 };
-static CachedCVarSlot s_CVarCache[128] = { 0 };
+static CachedCVarSlot s_CVarCache[256] = { 0 };
 static int s_CVarCacheCount = 0;
 static unsigned int s_uLastCVarSyncFrame = 0xFFFFFFFFu;
 
@@ -3640,7 +5891,7 @@ static inline cvar_t* GetCachedCVarPtr(const char* name)
             return s_CVarCache[i].cvar;
     }
     cvar_t* cv = gEngfuncs.pfnGetCvarPointer ? gEngfuncs.pfnGetCvarPointer((char*)name) : NULL;
-    if (cv && s_CVarCacheCount < 128)
+    if (cv && s_CVarCacheCount < 256)
     {
         s_CVarCache[s_CVarCacheCount].namePtr = name;
         s_CVarCache[s_CVarCacheCount].cvar = cv;
@@ -3801,6 +6052,12 @@ void Cmd_WMReset_WorldMod(void)
     WorldMod_InitDefaults();
     if (gEngfuncs.Cvar_SetValue)
     {
+        gEngfuncs.Cvar_SetValue("wm_enable", 1.0f);
+        gEngfuncs.Cvar_SetValue("wm_winter_dust", 1.0f);
+        gEngfuncs.Cvar_SetValue("wm_last_stand", 0.0f);
+        gEngfuncs.Cvar_SetValue("wm_last_stand_hp", 30.0f);
+        gEngfuncs.Cvar_SetValue("wm_last_stand_strength", 0.62f);
+
         gEngfuncs.Cvar_SetValue("wm_grading", 1.0f);
         gEngfuncs.Cvar_SetValue("wm_saturation", 1.25f);
         gEngfuncs.Cvar_SetValue("wm_contrast", 1.15f);
@@ -3814,7 +6071,17 @@ void Cmd_WMReset_WorldMod(void)
         gEngfuncs.Cvar_SetValue("wm_asphalt", 0.0f);
         gEngfuncs.Cvar_SetValue("wm_asphalt_darkness", 0.50f);
         gEngfuncs.Cvar_SetValue("wm_neon_grid", 0.0f);
+        gEngfuncs.Cvar_SetValue("wm_neon_grid_spacing", 64.0f);
+        gEngfuncs.Cvar_SetValue("wm_neon_grid_width", 1.2f);
+        gEngfuncs.Cvar_SetValue("wm_neon_intensity", 1.2f);
+        gEngfuncs.Cvar_SetValue("wm_neon_exclude_sky", 1.0f);
         gEngfuncs.Cvar_SetValue("wm_chrome", 0.0f);
+        gEngfuncs.Cvar_SetValue("wm_chrome_style", 0.0f);
+        gEngfuncs.Cvar_SetValue("wm_chrome_reflectivity", 0.75f);
+        gEngfuncs.Cvar_SetValue("wm_chrome_fresnel", 2.5f);
+        gEngfuncs.Cvar_SetValue("wm_render_scale", 0.0f);
+        gEngfuncs.Cvar_SetValue("wm_3k_autoscale", 2.0f);
+        gEngfuncs.Cvar_SetValue("wm_fast_sharpen", 1.0f);
         gEngfuncs.Cvar_SetValue("wm_sky_exclude_grading", 1.0f);
         gEngfuncs.Cvar_SetValue("wm_custom_sky_enable", 0.0f);
         if (gEngfuncs.Cvar_Set)
@@ -3838,6 +6105,101 @@ void Cmd_WMReset_WorldMod(void)
         gEngfuncs.Cvar_SetValue("wm_fog_height_enable", 0.0f);
         gEngfuncs.Cvar_SetValue("wm_fog_height_start", -200.0f);
         gEngfuncs.Cvar_SetValue("wm_fog_height_end", 400.0f);
+
+        // Atmospheric Particles
+        gEngfuncs.Cvar_SetValue("wm_part_enable", 0.0f);
+        gEngfuncs.Cvar_SetValue("wm_part_preset", 1.0f);
+        gEngfuncs.Cvar_SetValue("wm_part_shape", 0.0f);
+        gEngfuncs.Cvar_SetValue("wm_part_count", 1200.0f);
+        gEngfuncs.Cvar_SetValue("wm_part_size", 14.0f);
+        gEngfuncs.Cvar_SetValue("wm_part_speed", 1.0f);
+        gEngfuncs.Cvar_SetValue("wm_part_wind_x", 15.0f);
+        gEngfuncs.Cvar_SetValue("wm_part_wind_y", 8.0f);
+        gEngfuncs.Cvar_SetValue("wm_part_wind_z", -5.0f);
+        gEngfuncs.Cvar_SetValue("wm_part_turbulence", 0.8f);
+        gEngfuncs.Cvar_SetValue("wm_part_color_r", 1.0f);
+        gEngfuncs.Cvar_SetValue("wm_part_color_g", 0.85f);
+        gEngfuncs.Cvar_SetValue("wm_part_color_b", 0.45f);
+        gEngfuncs.Cvar_SetValue("wm_part_color_a", 0.80f);
+        gEngfuncs.Cvar_SetValue("wm_part_glow", 1.3f);
+        if (gEngfuncs.Cvar_Set)
+            gEngfuncs.Cvar_Set("wm_part_custom_path", "");
+
+        // Section 3: Viewmodel Exclusion & Chrome Target Filters
+        gEngfuncs.Cvar_SetValue("wm_viewmodel_exclude", 1.0f);
+        gEngfuncs.Cvar_SetValue("wm_chrome_viewmodel", 0.0f);
+        gEngfuncs.Cvar_SetValue("wm_chrome_players", 0.0f);
+        gEngfuncs.Cvar_SetValue("wm_chrome_weapons", 1.0f);
+        gEngfuncs.Cvar_SetValue("wm_chrome_props", 1.0f);
+        gEngfuncs.Cvar_SetValue("wm_chrome_brushes", 1.0f);
+        gEngfuncs.Cvar_SetValue("wm_chrome_world", 1.0f);
+
+        // Section 3: Realistic Water
+        gEngfuncs.Cvar_SetValue("wm_water", 1.0f);
+        gEngfuncs.Cvar_SetValue("wm_water_wave_scale", 1.0f);
+        gEngfuncs.Cvar_SetValue("wm_water_clarity", 1.0f);
+        gEngfuncs.Cvar_SetValue("wm_water_refract", 1.0f);
+        gEngfuncs.Cvar_SetValue("wm_water_foam", 1.0f);
+
+        // Section 3: GTAO Contact Shadows
+        gEngfuncs.Cvar_SetValue("wm_gtao", 1.0f);
+        gEngfuncs.Cvar_SetValue("wm_gtao_intensity", 0.75f);
+        gEngfuncs.Cvar_SetValue("wm_gtao_radius", 28.0f);
+
+        // Section 3: Dual Kawase HDR Bloom
+        gEngfuncs.Cvar_SetValue("wm_bloom", 1.0f);
+        gEngfuncs.Cvar_SetValue("wm_bloom_intensity", 0.55f);
+        gEngfuncs.Cvar_SetValue("wm_bloom_threshold", 0.78f);
+        gEngfuncs.Cvar_SetValue("wm_bloom_spread", 1.0f);
+
+        // Section 3: Volumetric God Rays
+        gEngfuncs.Cvar_SetValue("wm_godrays", 1.0f);
+        gEngfuncs.Cvar_SetValue("wm_godrays_intensity", 0.45f);
+        gEngfuncs.Cvar_SetValue("wm_godrays_decay", 0.95f);
+
+        // Section 3: Wet Floor & Puddles SSR
+        gEngfuncs.Cvar_SetValue("wm_puddles", 0.0f);
+        gEngfuncs.Cvar_SetValue("wm_puddle_coverage", 0.45f);
+        gEngfuncs.Cvar_SetValue("wm_puddle_reflect", 0.75f);
+        gEngfuncs.Cvar_SetValue("wm_puddle_rain", 0.60f);
+
+        // Section 3: Procedural Live Sky + Unified Sun
+        gEngfuncs.Cvar_SetValue("wm_proc_sky", 1.0f);
+        gEngfuncs.Cvar_SetValue("wm_sky_cloud_cov", 0.48f);
+        gEngfuncs.Cvar_SetValue("wm_sky_cloud_speed", 1.0f);
+        gEngfuncs.Cvar_SetValue("wm_sky_sun_elev", 32.0f);
+        gEngfuncs.Cvar_SetValue("wm_sky_sun_azim", 42.0f);
+
+        // Section 3: Skin Rim-Light + Specular
+        gEngfuncs.Cvar_SetValue("wm_skin_light", 1.0f);
+        gEngfuncs.Cvar_SetValue("wm_skin_light_players", 0.0f);
+        gEngfuncs.Cvar_SetValue("wm_skin_rim_intensity", 0.65f);
+        gEngfuncs.Cvar_SetValue("wm_skin_spec_intensity", 0.70f);
+
+        // GPU Atmospheric Weather
+        gEngfuncs.Cvar_SetValue("wm_weather_mode", 0.0f);
+        gEngfuncs.Cvar_SetValue("wm_weather_intensity", 1.0f);
+        gEngfuncs.Cvar_SetValue("wm_weather_wind", 0.65f);
+        gEngfuncs.Cvar_SetValue("wm_weather_wind_dir", 35.0f);
+        gEngfuncs.Cvar_SetValue("wm_weather_size", 1.0f);
+        gEngfuncs.Cvar_SetValue("wm_weather_roof_clip", 1.0f);
+        gEngfuncs.Cvar_SetValue("wm_weather_lens_drops", 1.0f);
+        gEngfuncs.Cvar_SetValue("wm_weather_lens_strength", 0.75f);
+        gEngfuncs.Cvar_SetValue("wm_weather_lightning", 1.0f);
+        gEngfuncs.Cvar_SetValue("wm_weather_lightning_freq", 1.0f);
+        gEngfuncs.Cvar_SetValue("wm_weather_snow_cover", 1.0f);
+        gEngfuncs.Cvar_SetValue("wm_weather_snow_amount", 0.75f);
+        gEngfuncs.Cvar_SetValue("wm_weather_atmosphere", 1.0f);
+        gEngfuncs.Cvar_SetValue("wm_weather_sound", 1.0f);
+        gEngfuncs.Cvar_SetValue("wm_weather_sound_vol", 0.35f);
+        gEngfuncs.Cvar_SetValue("wm_weather_sound_muffle", 1.0f);
+        gEngfuncs.Cvar_SetValue("wm_weather_dynamic", 0.0f);
+        gEngfuncs.Cvar_SetValue("wm_weather_dyn_speed", 1.0f);
+        gEngfuncs.Cvar_SetValue("wm_weather_dyn_b0", 0.28f);
+        gEngfuncs.Cvar_SetValue("wm_weather_dyn_b1", 0.41f);
+        gEngfuncs.Cvar_SetValue("wm_weather_dyn_b2", 0.51f);
+        gEngfuncs.Cvar_SetValue("wm_weather_dyn_b3", 0.63f);
+        gEngfuncs.Cvar_SetValue("wm_weather_dyn_b4", 0.85f);
     }
     s_SyncCache.inited = false;
 }
@@ -3854,139 +6216,183 @@ static void WorldShader_SyncSettingsFromCVars(void)
     if (!s_SyncCache.inited)
     {
         s_SyncCache.inited = true;
-        s_SyncCache.master_enable = g_Settings.master_enable;
-        s_SyncCache.grading_enable = g_Settings.grading_enable;
-        s_SyncCache.saturation = g_Settings.saturation;
-        s_SyncCache.contrast = g_Settings.contrast;
-        s_SyncCache.brightness = g_Settings.brightness;
-        s_SyncCache.temperature = g_Settings.temperature;
-        s_SyncCache.sharpen = g_Settings.sharpen;
-        s_SyncCache.night_enable = g_Settings.night_enable;
-        s_SyncCache.night_darkness = g_Settings.night_darkness;
-        s_SyncCache.sunset_enable = g_Settings.sunset_enable;
-        s_SyncCache.sunset_warmth = g_Settings.sunset_warmth;
-        s_SyncCache.asphalt_enable = g_Settings.asphalt_enable;
-        s_SyncCache.asphalt_darkness = g_Settings.asphalt_darkness;
-        s_SyncCache.neon_grid_enable = g_Settings.neon_grid_enable;
-        s_SyncCache.neon_grid_spacing = g_Settings.neon_grid_spacing;
-        s_SyncCache.neon_grid_width = g_Settings.neon_grid_width;
-        s_SyncCache.neon_intensity = g_Settings.neon_intensity;
-        s_SyncCache.neon_exclude_sky = g_Settings.neon_exclude_sky;
-        s_SyncCache.props_chrome_enable = g_Settings.props_chrome_enable;
-        s_SyncCache.chrome_style = g_Settings.chrome_style;
-        s_SyncCache.chrome_reflectivity = g_Settings.chrome_reflectivity;
-        s_SyncCache.chrome_fresnel = g_Settings.chrome_fresnel;
-        s_SyncCache.render_scale = g_Settings.render_scale;
-        s_SyncCache.fast_sharpen = g_Settings.fast_sharpen;
-        s_SyncCache.sky_exclude_grading = g_Settings.sky_exclude_grading;
-        s_SyncCache.custom_sky_enable = g_Settings.custom_sky_enable;
-        strncpy(s_SyncCache.custom_sky_path, g_Settings.custom_sky_path, sizeof(s_SyncCache.custom_sky_path) - 1);
-        s_SyncCache.custom_sky_mode = g_Settings.custom_sky_mode;
-        s_SyncCache.custom_sky_brightness = g_Settings.custom_sky_brightness;
-        s_SyncCache.custom_sky_rotation_speed = g_Settings.custom_sky_rotation_speed;
-        s_SyncCache.custom_sky_horizon = g_Settings.custom_sky_horizon;
-        s_SyncCache.custom_sky_anim_speed = g_Settings.custom_sky_anim_speed;
 
-        s_SyncCache.fog_enable = g_Settings.fog_enable;
-        s_SyncCache.fog_preset = g_Settings.fog_preset;
-        s_SyncCache.fog_density = g_Settings.fog_density;
-        s_SyncCache.fog_start = g_Settings.fog_start;
-        s_SyncCache.fog_end = g_Settings.fog_end;
-        s_SyncCache.fog_color[0] = g_Settings.fog_color[0];
-        s_SyncCache.fog_color[1] = g_Settings.fog_color[1];
-        s_SyncCache.fog_color[2] = g_Settings.fog_color[2];
-        s_SyncCache.fog_curve = g_Settings.fog_curve;
-        s_SyncCache.fog_exclude_world = g_Settings.fog_exclude_world;
-        s_SyncCache.fog_exclude_sky = g_Settings.fog_exclude_sky;
-        s_SyncCache.fog_height_enable = g_Settings.fog_height_enable;
-        s_SyncCache.fog_height_start = g_Settings.fog_height_start;
-        s_SyncCache.fog_height_end = g_Settings.fog_height_end;
+        #define READ_INIT_CV_B(n, setting, cache) \
+            do { cvar_t* _cv = GetCachedCVarPtr(n); if (_cv) { setting = (_cv->value > 0.5f); } cache = setting; } while(0)
+        #define READ_INIT_CV_F(n, setting, cache) \
+            do { cvar_t* _cv = GetCachedCVarPtr(n); if (_cv) { setting = _cv->value; } cache = setting; } while(0)
+        #define READ_INIT_CV_I(n, setting, cache) \
+            do { cvar_t* _cv = GetCachedCVarPtr(n); if (_cv) { setting = (int)_cv->value; } cache = setting; } while(0)
 
-        s_SyncCache.particle_enable = g_Settings.particle_enable;
-        s_SyncCache.particle_preset = g_Settings.particle_preset;
-        s_SyncCache.particle_shape = g_Settings.particle_shape;
-        s_SyncCache.particle_count = g_Settings.particle_count;
-        s_SyncCache.particle_size = g_Settings.particle_size;
-        s_SyncCache.particle_speed = g_Settings.particle_speed;
-        s_SyncCache.particle_wind[0] = g_Settings.particle_wind[0];
-        s_SyncCache.particle_wind[1] = g_Settings.particle_wind[1];
-        s_SyncCache.particle_wind[2] = g_Settings.particle_wind[2];
-        s_SyncCache.particle_turbulence = g_Settings.particle_turbulence;
-        s_SyncCache.particle_color[0] = g_Settings.particle_color[0];
-        s_SyncCache.particle_color[1] = g_Settings.particle_color[1];
-        s_SyncCache.particle_color[2] = g_Settings.particle_color[2];
-        s_SyncCache.particle_color[3] = g_Settings.particle_color[3];
-        s_SyncCache.particle_glow = g_Settings.particle_glow;
-        strncpy(s_SyncCache.particle_custom_path, g_Settings.particle_custom_path, sizeof(s_SyncCache.particle_custom_path) - 1);
+        READ_INIT_CV_B("wm_enable", g_Settings.master_enable, s_SyncCache.master_enable);
+        READ_INIT_CV_B("wm_grading", g_Settings.grading_enable, s_SyncCache.grading_enable);
+        READ_INIT_CV_F("wm_saturation", g_Settings.saturation, s_SyncCache.saturation);
+        READ_INIT_CV_F("wm_contrast", g_Settings.contrast, s_SyncCache.contrast);
+        READ_INIT_CV_F("wm_brightness", g_Settings.brightness, s_SyncCache.brightness);
+        READ_INIT_CV_F("wm_temperature", g_Settings.temperature, s_SyncCache.temperature);
+        READ_INIT_CV_F("wm_sharpen", g_Settings.sharpen, s_SyncCache.sharpen);
+        READ_INIT_CV_B("wm_night", g_Settings.night_enable, s_SyncCache.night_enable);
+        READ_INIT_CV_F("wm_night_darkness", g_Settings.night_darkness, s_SyncCache.night_darkness);
+        READ_INIT_CV_B("wm_sunset", g_Settings.sunset_enable, s_SyncCache.sunset_enable);
+        READ_INIT_CV_F("wm_sunset_warmth", g_Settings.sunset_warmth, s_SyncCache.sunset_warmth);
+        READ_INIT_CV_B("wm_asphalt", g_Settings.asphalt_enable, s_SyncCache.asphalt_enable);
+        READ_INIT_CV_F("wm_asphalt_darkness", g_Settings.asphalt_darkness, s_SyncCache.asphalt_darkness);
+        READ_INIT_CV_B("wm_neon_grid", g_Settings.neon_grid_enable, s_SyncCache.neon_grid_enable);
+        READ_INIT_CV_F("wm_neon_grid_spacing", g_Settings.neon_grid_spacing, s_SyncCache.neon_grid_spacing);
+        READ_INIT_CV_F("wm_neon_grid_width", g_Settings.neon_grid_width, s_SyncCache.neon_grid_width);
+        READ_INIT_CV_F("wm_neon_intensity", g_Settings.neon_intensity, s_SyncCache.neon_intensity);
+        READ_INIT_CV_B("wm_neon_exclude_sky", g_Settings.neon_exclude_sky, s_SyncCache.neon_exclude_sky);
 
-        #define INIT_CV_F(n, v) if (gEngfuncs.Cvar_SetValue) gEngfuncs.Cvar_SetValue((char*)n, (float)(v));
-        #define INIT_CV_B(n, v) if (gEngfuncs.Cvar_SetValue) gEngfuncs.Cvar_SetValue((char*)n, (v) ? 1.0f : 0.0f);
-        INIT_CV_B("wm_enable", g_Settings.master_enable);
-        INIT_CV_B("wm_grading", g_Settings.grading_enable);
-        INIT_CV_F("wm_saturation", g_Settings.saturation);
-        INIT_CV_F("wm_contrast", g_Settings.contrast);
-        INIT_CV_F("wm_brightness", g_Settings.brightness);
-        INIT_CV_F("wm_temperature", g_Settings.temperature);
-        INIT_CV_F("wm_sharpen", g_Settings.sharpen);
-        INIT_CV_B("wm_night", g_Settings.night_enable);
-        INIT_CV_F("wm_night_darkness", g_Settings.night_darkness);
-        INIT_CV_B("wm_sunset", g_Settings.sunset_enable);
-        INIT_CV_F("wm_sunset_warmth", g_Settings.sunset_warmth);
-        INIT_CV_B("wm_asphalt", g_Settings.asphalt_enable);
-        INIT_CV_F("wm_asphalt_darkness", g_Settings.asphalt_darkness);
-        INIT_CV_B("wm_neon_grid", g_Settings.neon_grid_enable);
-        INIT_CV_F("wm_neon_grid_spacing", g_Settings.neon_grid_spacing);
-        INIT_CV_F("wm_neon_grid_width", g_Settings.neon_grid_width);
-        INIT_CV_F("wm_neon_intensity", g_Settings.neon_intensity);
-        INIT_CV_B("wm_neon_exclude_sky", g_Settings.neon_exclude_sky);
-        INIT_CV_B("wm_chrome", g_Settings.props_chrome_enable);
-        INIT_CV_F("wm_chrome_style", g_Settings.chrome_style);
-        INIT_CV_F("wm_chrome_reflectivity", g_Settings.chrome_reflectivity);
-        INIT_CV_F("wm_chrome_fresnel", g_Settings.chrome_fresnel);
-        INIT_CV_F("wm_render_scale", g_Settings.render_scale);
-        INIT_CV_B("wm_fast_sharpen", g_Settings.fast_sharpen);
-        INIT_CV_B("wm_sky_exclude_grading", g_Settings.sky_exclude_grading);
-        INIT_CV_B("wm_custom_sky_enable", g_Settings.custom_sky_enable);
-        if (gEngfuncs.Cvar_Set) gEngfuncs.Cvar_Set("wm_custom_sky_path", g_Settings.custom_sky_path);
-        INIT_CV_F("wm_custom_sky_mode", g_Settings.custom_sky_mode);
-        INIT_CV_F("wm_custom_sky_brightness", g_Settings.custom_sky_brightness);
-        INIT_CV_F("wm_custom_sky_rotation_speed", g_Settings.custom_sky_rotation_speed);
-        INIT_CV_F("wm_custom_sky_horizon", g_Settings.custom_sky_horizon);
-        INIT_CV_F("wm_custom_sky_anim_speed", g_Settings.custom_sky_anim_speed);
+        READ_INIT_CV_B("wm_chrome", g_Settings.props_chrome_enable, s_SyncCache.props_chrome_enable);
+        READ_INIT_CV_B("wm_chrome_props", g_Settings.chrome_apply_props, s_SyncCache.chrome_apply_props);
+        READ_INIT_CV_B("wm_chrome_viewmodel", g_Settings.chrome_apply_viewmodel, s_SyncCache.chrome_apply_viewmodel);
+        READ_INIT_CV_B("wm_chrome_weapons", g_Settings.chrome_apply_weapons, s_SyncCache.chrome_apply_weapons);
+        READ_INIT_CV_B("wm_chrome_players", g_Settings.chrome_apply_players, s_SyncCache.chrome_apply_players);
+        READ_INIT_CV_B("wm_chrome_brushes", g_Settings.chrome_apply_brushes, s_SyncCache.chrome_apply_brushes);
+        READ_INIT_CV_B("wm_chrome_world", g_Settings.chrome_apply_world, s_SyncCache.chrome_apply_world);
+        READ_INIT_CV_I("wm_chrome_style", g_Settings.chrome_style, s_SyncCache.chrome_style);
+        READ_INIT_CV_F("wm_chrome_reflectivity", g_Settings.chrome_reflectivity, s_SyncCache.chrome_reflectivity);
+        READ_INIT_CV_F("wm_chrome_fresnel", g_Settings.chrome_fresnel, s_SyncCache.chrome_fresnel);
+        if (g_Settings.chrome_style != 0)
+        {
+            float savedRefl = g_Settings.chrome_reflectivity;
+            float savedFresnel = g_Settings.chrome_fresnel;
+            WorldMod_ApplyChromePreset(g_Settings.chrome_style);
+            g_Settings.chrome_reflectivity = savedRefl;
+            g_Settings.chrome_fresnel = savedFresnel;
+            s_SyncCache.chrome_reflectivity = savedRefl;
+            s_SyncCache.chrome_fresnel = savedFresnel;
+        }
 
-        INIT_CV_B("wm_fog", g_Settings.fog_enable);
-        INIT_CV_F("wm_fog_preset", g_Settings.fog_preset);
-        INIT_CV_F("wm_fog_density", g_Settings.fog_density);
-        INIT_CV_F("wm_fog_start", g_Settings.fog_start);
-        INIT_CV_F("wm_fog_end", g_Settings.fog_end);
-        INIT_CV_F("wm_fog_color_r", g_Settings.fog_color[0]);
-        INIT_CV_F("wm_fog_color_g", g_Settings.fog_color[1]);
-        INIT_CV_F("wm_fog_color_b", g_Settings.fog_color[2]);
-        INIT_CV_F("wm_fog_curve", g_Settings.fog_curve);
-        INIT_CV_B("wm_fog_exclude_world", g_Settings.fog_exclude_world);
-        INIT_CV_B("wm_fog_exclude_sky", g_Settings.fog_exclude_sky);
-        INIT_CV_B("wm_fog_height_enable", g_Settings.fog_height_enable);
-        INIT_CV_F("wm_fog_height_start", g_Settings.fog_height_start);
-        INIT_CV_F("wm_fog_height_end", g_Settings.fog_height_end);
+        READ_INIT_CV_I("wm_render_scale", g_Settings.render_scale, s_SyncCache.render_scale);
+        READ_INIT_CV_I("wm_3k_autoscale", g_Settings.auto_3k_scale, s_SyncCache.auto_3k_scale);
+        READ_INIT_CV_B("wm_fast_sharpen", g_Settings.fast_sharpen, s_SyncCache.fast_sharpen);
+        READ_INIT_CV_B("wm_sky_exclude_grading", g_Settings.sky_exclude_grading, s_SyncCache.sky_exclude_grading);
+        READ_INIT_CV_B("wm_custom_sky_enable", g_Settings.custom_sky_enable, s_SyncCache.custom_sky_enable);
+        {
+            cvar_t* cv = GetCachedCVarPtr("wm_custom_sky_path");
+            if (cv && cv->string)
+            {
+                strncpy(g_Settings.custom_sky_path, cv->string, sizeof(g_Settings.custom_sky_path) - 1);
+                g_Settings.custom_sky_path[sizeof(g_Settings.custom_sky_path) - 1] = '\0';
+            }
+            strncpy(s_SyncCache.custom_sky_path, g_Settings.custom_sky_path, sizeof(s_SyncCache.custom_sky_path) - 1);
+            s_SyncCache.custom_sky_path[sizeof(s_SyncCache.custom_sky_path) - 1] = '\0';
+        }
+        READ_INIT_CV_I("wm_custom_sky_mode", g_Settings.custom_sky_mode, s_SyncCache.custom_sky_mode);
+        READ_INIT_CV_F("wm_custom_sky_brightness", g_Settings.custom_sky_brightness, s_SyncCache.custom_sky_brightness);
+        READ_INIT_CV_F("wm_custom_sky_rotation_speed", g_Settings.custom_sky_rotation_speed, s_SyncCache.custom_sky_rotation_speed);
+        READ_INIT_CV_F("wm_custom_sky_horizon", g_Settings.custom_sky_horizon, s_SyncCache.custom_sky_horizon);
+        READ_INIT_CV_F("wm_custom_sky_anim_speed", g_Settings.custom_sky_anim_speed, s_SyncCache.custom_sky_anim_speed);
 
-        INIT_CV_B("wm_part_enable", g_Settings.particle_enable);
-        INIT_CV_F("wm_part_preset", g_Settings.particle_preset);
-        INIT_CV_F("wm_part_shape", g_Settings.particle_shape);
-        INIT_CV_F("wm_part_count", g_Settings.particle_count);
-        INIT_CV_F("wm_part_size", g_Settings.particle_size);
-        INIT_CV_F("wm_part_speed", g_Settings.particle_speed);
-        INIT_CV_F("wm_part_wind_x", g_Settings.particle_wind[0]);
-        INIT_CV_F("wm_part_wind_y", g_Settings.particle_wind[1]);
-        INIT_CV_F("wm_part_wind_z", g_Settings.particle_wind[2]);
-        INIT_CV_F("wm_part_turbulence", g_Settings.particle_turbulence);
-        INIT_CV_F("wm_part_color_r", g_Settings.particle_color[0]);
-        INIT_CV_F("wm_part_color_g", g_Settings.particle_color[1]);
-        INIT_CV_F("wm_part_color_b", g_Settings.particle_color[2]);
-        INIT_CV_F("wm_part_color_a", g_Settings.particle_color[3]);
-        INIT_CV_F("wm_part_glow", g_Settings.particle_glow);
-        if (gEngfuncs.Cvar_Set) gEngfuncs.Cvar_Set("wm_part_custom_path", g_Settings.particle_custom_path);
-        #undef INIT_CV_F
-        #undef INIT_CV_B
+        READ_INIT_CV_B("wm_fog", g_Settings.fog_enable, s_SyncCache.fog_enable);
+        READ_INIT_CV_I("wm_fog_preset", g_Settings.fog_preset, s_SyncCache.fog_preset);
+        READ_INIT_CV_F("wm_fog_density", g_Settings.fog_density, s_SyncCache.fog_density);
+        READ_INIT_CV_F("wm_fog_start", g_Settings.fog_start, s_SyncCache.fog_start);
+        READ_INIT_CV_F("wm_fog_end", g_Settings.fog_end, s_SyncCache.fog_end);
+        READ_INIT_CV_F("wm_fog_color_r", g_Settings.fog_color[0], s_SyncCache.fog_color[0]);
+        READ_INIT_CV_F("wm_fog_color_g", g_Settings.fog_color[1], s_SyncCache.fog_color[1]);
+        READ_INIT_CV_F("wm_fog_color_b", g_Settings.fog_color[2], s_SyncCache.fog_color[2]);
+        READ_INIT_CV_I("wm_fog_curve", g_Settings.fog_curve, s_SyncCache.fog_curve);
+        READ_INIT_CV_B("wm_fog_exclude_world", g_Settings.fog_exclude_world, s_SyncCache.fog_exclude_world);
+        READ_INIT_CV_B("wm_fog_exclude_sky", g_Settings.fog_exclude_sky, s_SyncCache.fog_exclude_sky);
+        READ_INIT_CV_B("wm_fog_height_enable", g_Settings.fog_height_enable, s_SyncCache.fog_height_enable);
+        READ_INIT_CV_F("wm_fog_height_start", g_Settings.fog_height_start, s_SyncCache.fog_height_start);
+        READ_INIT_CV_F("wm_fog_height_end", g_Settings.fog_height_end, s_SyncCache.fog_height_end);
+
+        READ_INIT_CV_B("wm_part_enable", g_Settings.particle_enable, s_SyncCache.particle_enable);
+        READ_INIT_CV_I("wm_part_preset", g_Settings.particle_preset, s_SyncCache.particle_preset);
+        READ_INIT_CV_I("wm_part_shape", g_Settings.particle_shape, s_SyncCache.particle_shape);
+        READ_INIT_CV_I("wm_part_count", g_Settings.particle_count, s_SyncCache.particle_count);
+        READ_INIT_CV_F("wm_part_size", g_Settings.particle_size, s_SyncCache.particle_size);
+        READ_INIT_CV_F("wm_part_speed", g_Settings.particle_speed, s_SyncCache.particle_speed);
+        READ_INIT_CV_F("wm_part_wind_x", g_Settings.particle_wind[0], s_SyncCache.particle_wind[0]);
+        READ_INIT_CV_F("wm_part_wind_y", g_Settings.particle_wind[1], s_SyncCache.particle_wind[1]);
+        READ_INIT_CV_F("wm_part_wind_z", g_Settings.particle_wind[2], s_SyncCache.particle_wind[2]);
+        READ_INIT_CV_F("wm_part_turbulence", g_Settings.particle_turbulence, s_SyncCache.particle_turbulence);
+        READ_INIT_CV_F("wm_part_color_r", g_Settings.particle_color[0], s_SyncCache.particle_color[0]);
+        READ_INIT_CV_F("wm_part_color_g", g_Settings.particle_color[1], s_SyncCache.particle_color[1]);
+        READ_INIT_CV_F("wm_part_color_b", g_Settings.particle_color[2], s_SyncCache.particle_color[2]);
+        READ_INIT_CV_F("wm_part_color_a", g_Settings.particle_color[3], s_SyncCache.particle_color[3]);
+        READ_INIT_CV_F("wm_part_glow", g_Settings.particle_glow, s_SyncCache.particle_glow);
+        {
+            cvar_t* cv = GetCachedCVarPtr("wm_part_custom_path");
+            if (cv && cv->string)
+            {
+                const char* effectivePath = (strcmp(cv->string, "0") == 0) ? "" : cv->string;
+                strncpy(g_Settings.particle_custom_path, effectivePath, sizeof(g_Settings.particle_custom_path) - 1);
+                g_Settings.particle_custom_path[sizeof(g_Settings.particle_custom_path) - 1] = '\0';
+            }
+            strncpy(s_SyncCache.particle_custom_path, g_Settings.particle_custom_path, sizeof(s_SyncCache.particle_custom_path) - 1);
+            s_SyncCache.particle_custom_path[sizeof(s_SyncCache.particle_custom_path) - 1] = '\0';
+        }
+
+        READ_INIT_CV_B("wm_viewmodel_exclude", g_Settings.viewmodel_exclude, s_SyncCache.viewmodel_exclude);
+        READ_INIT_CV_B("wm_water", g_Settings.water, s_SyncCache.water);
+        READ_INIT_CV_F("wm_water_wave_scale", g_Settings.water_wave_scale, s_SyncCache.water_wave_scale);
+        READ_INIT_CV_F("wm_water_clarity", g_Settings.water_clarity, s_SyncCache.water_clarity);
+        READ_INIT_CV_F("wm_water_refract", g_Settings.water_refract, s_SyncCache.water_refract);
+        READ_INIT_CV_F("wm_water_foam", g_Settings.water_foam, s_SyncCache.water_foam);
+        READ_INIT_CV_B("wm_gtao", g_Settings.gtao, s_SyncCache.gtao);
+        READ_INIT_CV_F("wm_gtao_intensity", g_Settings.gtao_intensity, s_SyncCache.gtao_intensity);
+        READ_INIT_CV_F("wm_gtao_radius", g_Settings.gtao_radius, s_SyncCache.gtao_radius);
+        READ_INIT_CV_B("wm_bloom", g_Settings.bloom, s_SyncCache.bloom);
+        READ_INIT_CV_F("wm_bloom_intensity", g_Settings.bloom_intensity, s_SyncCache.bloom_intensity);
+        READ_INIT_CV_F("wm_bloom_threshold", g_Settings.bloom_threshold, s_SyncCache.bloom_threshold);
+        READ_INIT_CV_F("wm_bloom_spread", g_Settings.bloom_spread, s_SyncCache.bloom_spread);
+        READ_INIT_CV_B("wm_godrays", g_Settings.godrays, s_SyncCache.godrays);
+        READ_INIT_CV_F("wm_godrays_intensity", g_Settings.godrays_intensity, s_SyncCache.godrays_intensity);
+        READ_INIT_CV_F("wm_godrays_decay", g_Settings.godrays_decay, s_SyncCache.godrays_decay);
+        READ_INIT_CV_B("wm_puddles", g_Settings.puddles, s_SyncCache.puddles);
+        READ_INIT_CV_F("wm_puddle_coverage", g_Settings.puddle_coverage, s_SyncCache.puddle_coverage);
+        READ_INIT_CV_F("wm_puddle_reflect", g_Settings.puddle_reflect, s_SyncCache.puddle_reflect);
+        READ_INIT_CV_F("wm_puddle_rain", g_Settings.puddle_rain, s_SyncCache.puddle_rain);
+        READ_INIT_CV_B("wm_proc_sky", g_Settings.proc_sky, s_SyncCache.proc_sky);
+        READ_INIT_CV_F("wm_sky_cloud_cov", g_Settings.sky_cloud_cov, s_SyncCache.sky_cloud_cov);
+        READ_INIT_CV_F("wm_sky_cloud_speed", g_Settings.sky_cloud_speed, s_SyncCache.sky_cloud_speed);
+        READ_INIT_CV_F("wm_sky_sun_elev", g_Settings.sky_sun_elev, s_SyncCache.sky_sun_elev);
+        READ_INIT_CV_F("wm_sky_sun_azim", g_Settings.sky_sun_azim, s_SyncCache.sky_sun_azim);
+        READ_INIT_CV_B("wm_skin_light", g_Settings.skin_light, s_SyncCache.skin_light);
+        READ_INIT_CV_B("wm_skin_light_players", g_Settings.skin_light_players, s_SyncCache.skin_light_players);
+        READ_INIT_CV_F("wm_skin_rim_intensity", g_Settings.skin_rim_intensity, s_SyncCache.skin_rim_intensity);
+        READ_INIT_CV_F("wm_skin_spec_intensity", g_Settings.skin_spec_intensity, s_SyncCache.skin_spec_intensity);
+
+        READ_INIT_CV_B("ch_mb_enable", g_Settings.motion_blur_enable, s_SyncCache.motion_blur_enable);
+        READ_INIT_CV_F("ch_mb_strength", g_Settings.motion_blur_strength, s_SyncCache.motion_blur_strength);
+        READ_INIT_CV_F("ch_mb_center_focus", g_Settings.motion_blur_center_focus, s_SyncCache.motion_blur_center_focus);
+        READ_INIT_CV_F("ch_mb_deadzone", g_Settings.motion_blur_deadzone, s_SyncCache.motion_blur_deadzone);
+        READ_INIT_CV_I("ch_mb_samples", g_Settings.motion_blur_samples, s_SyncCache.motion_blur_samples);
+        READ_INIT_CV_B("ch_mb_half_res", g_Settings.motion_blur_half_res, s_SyncCache.motion_blur_half_res);
+        READ_INIT_CV_B("ch_mb_keep_weapon", g_Settings.motion_blur_keep_weapon, s_SyncCache.motion_blur_keep_weapon);
+        READ_INIT_CV_B("ch_mb_movement", g_Settings.motion_blur_movement, s_SyncCache.motion_blur_movement);
+
+        READ_INIT_CV_I("wm_weather_mode", g_Settings.weather_mode, s_SyncCache.weather_mode);
+        READ_INIT_CV_F("wm_weather_intensity", g_Settings.weather_intensity, s_SyncCache.weather_intensity);
+        READ_INIT_CV_F("wm_weather_wind", g_Settings.weather_wind, s_SyncCache.weather_wind);
+        READ_INIT_CV_F("wm_weather_wind_dir", g_Settings.weather_wind_dir, s_SyncCache.weather_wind_dir);
+        READ_INIT_CV_F("wm_weather_size", g_Settings.weather_size, s_SyncCache.weather_size);
+        READ_INIT_CV_B("wm_weather_roof_clip", g_Settings.weather_roof_clip, s_SyncCache.weather_roof_clip);
+        READ_INIT_CV_B("wm_weather_lens_drops", g_Settings.weather_lens_drops, s_SyncCache.weather_lens_drops);
+        READ_INIT_CV_F("wm_weather_lens_strength", g_Settings.weather_lens_strength, s_SyncCache.weather_lens_strength);
+        READ_INIT_CV_B("wm_weather_lightning", g_Settings.weather_lightning, s_SyncCache.weather_lightning);
+        READ_INIT_CV_F("wm_weather_lightning_freq", g_Settings.weather_lightning_freq, s_SyncCache.weather_lightning_freq);
+        READ_INIT_CV_B("wm_weather_snow_cover", g_Settings.weather_snow_cover, s_SyncCache.weather_snow_cover);
+        READ_INIT_CV_F("wm_weather_snow_amount", g_Settings.weather_snow_amount, s_SyncCache.weather_snow_amount);
+        READ_INIT_CV_F("wm_weather_atmosphere", g_Settings.weather_atmosphere, s_SyncCache.weather_atmosphere);
+        READ_INIT_CV_B("wm_weather_sound", g_Settings.weather_sound, s_SyncCache.weather_sound);
+        READ_INIT_CV_F("wm_weather_sound_vol", g_Settings.weather_sound_vol, s_SyncCache.weather_sound_vol);
+        READ_INIT_CV_B("wm_weather_sound_muffle", g_Settings.weather_sound_muffle, s_SyncCache.weather_sound_muffle);
+        READ_INIT_CV_B("wm_weather_dynamic", g_Settings.weather_dynamic, s_SyncCache.weather_dynamic);
+        READ_INIT_CV_F("wm_weather_dyn_speed", g_Settings.weather_dyn_speed, s_SyncCache.weather_dyn_speed);
+        READ_INIT_CV_F("wm_weather_dyn_b0", g_Settings.weather_dyn_b[0], s_SyncCache.weather_dyn_b[0]);
+        READ_INIT_CV_F("wm_weather_dyn_b1", g_Settings.weather_dyn_b[1], s_SyncCache.weather_dyn_b[1]);
+        READ_INIT_CV_F("wm_weather_dyn_b2", g_Settings.weather_dyn_b[2], s_SyncCache.weather_dyn_b[2]);
+        READ_INIT_CV_F("wm_weather_dyn_b3", g_Settings.weather_dyn_b[3], s_SyncCache.weather_dyn_b[3]);
+        READ_INIT_CV_F("wm_weather_dyn_b4", g_Settings.weather_dyn_b[4], s_SyncCache.weather_dyn_b[4]);
+
+        #undef READ_INIT_CV_B
+        #undef READ_INIT_CV_F
+        #undef READ_INIT_CV_I
         return;
     }
 
@@ -4014,11 +6420,30 @@ static void WorldShader_SyncSettingsFromCVars(void)
     SyncCVarBool("wm_neon_exclude_sky", &g_Settings.neon_exclude_sky, &s_SyncCache.neon_exclude_sky);
 
     SyncCVarBool("wm_chrome", &g_Settings.props_chrome_enable, &s_SyncCache.props_chrome_enable);
+    SyncCVarBool("wm_chrome_viewmodel", &g_Settings.chrome_apply_viewmodel, &s_SyncCache.chrome_apply_viewmodel);
+    SyncCVarBool("wm_chrome_players", &g_Settings.chrome_apply_players, &s_SyncCache.chrome_apply_players);
+    SyncCVarBool("wm_chrome_weapons", &g_Settings.chrome_apply_weapons, &s_SyncCache.chrome_apply_weapons);
+    SyncCVarBool("wm_chrome_props", &g_Settings.chrome_apply_props, &s_SyncCache.chrome_apply_props);
+    SyncCVarBool("wm_chrome_brushes", &g_Settings.chrome_apply_brushes, &s_SyncCache.chrome_apply_brushes);
+    SyncCVarBool("wm_chrome_world", &g_Settings.chrome_apply_world, &s_SyncCache.chrome_apply_world);
+    int oldChromeStyle = s_SyncCache.chrome_style;
     SyncCVarInt("wm_chrome_style", &g_Settings.chrome_style, &s_SyncCache.chrome_style);
+    if (g_Settings.chrome_style != oldChromeStyle)
+    {
+        WorldMod_ApplyChromePreset(g_Settings.chrome_style);
+        s_SyncCache.chrome_reflectivity = g_Settings.chrome_reflectivity;
+        s_SyncCache.chrome_fresnel = g_Settings.chrome_fresnel;
+        if (gEngfuncs.Cvar_SetValue)
+        {
+            gEngfuncs.Cvar_SetValue("wm_chrome_reflectivity", g_Settings.chrome_reflectivity);
+            gEngfuncs.Cvar_SetValue("wm_chrome_fresnel", g_Settings.chrome_fresnel);
+        }
+    }
     SyncCVarFloat("wm_chrome_reflectivity", &g_Settings.chrome_reflectivity, &s_SyncCache.chrome_reflectivity);
     SyncCVarFloat("wm_chrome_fresnel", &g_Settings.chrome_fresnel, &s_SyncCache.chrome_fresnel);
 
     SyncCVarInt("wm_render_scale", &g_Settings.render_scale, &s_SyncCache.render_scale);
+    SyncCVarInt("wm_3k_autoscale", &g_Settings.auto_3k_scale, &s_SyncCache.auto_3k_scale);
     SyncCVarBool("wm_fast_sharpen", &g_Settings.fast_sharpen, &s_SyncCache.fast_sharpen);
 
     SyncCVarBool("wm_sky_exclude_grading", &g_Settings.sky_exclude_grading, &s_SyncCache.sky_exclude_grading);
@@ -4172,11 +6597,172 @@ static void WorldShader_SyncSettingsFromCVars(void)
             }
         }
     }
+
+    SyncCVarBool("wm_viewmodel_exclude", &g_Settings.viewmodel_exclude, &s_SyncCache.viewmodel_exclude);
+
+    SyncCVarBool("wm_water", &g_Settings.water, &s_SyncCache.water);
+    SyncCVarFloat("wm_water_wave_scale", &g_Settings.water_wave_scale, &s_SyncCache.water_wave_scale);
+    SyncCVarFloat("wm_water_clarity", &g_Settings.water_clarity, &s_SyncCache.water_clarity);
+    SyncCVarFloat("wm_water_refract", &g_Settings.water_refract, &s_SyncCache.water_refract);
+    SyncCVarFloat("wm_water_foam", &g_Settings.water_foam, &s_SyncCache.water_foam);
+
+    SyncCVarBool("wm_gtao", &g_Settings.gtao, &s_SyncCache.gtao);
+    SyncCVarFloat("wm_gtao_intensity", &g_Settings.gtao_intensity, &s_SyncCache.gtao_intensity);
+    SyncCVarFloat("wm_gtao_radius", &g_Settings.gtao_radius, &s_SyncCache.gtao_radius);
+
+    SyncCVarBool("wm_bloom", &g_Settings.bloom, &s_SyncCache.bloom);
+    SyncCVarFloat("wm_bloom_intensity", &g_Settings.bloom_intensity, &s_SyncCache.bloom_intensity);
+    SyncCVarFloat("wm_bloom_threshold", &g_Settings.bloom_threshold, &s_SyncCache.bloom_threshold);
+    SyncCVarFloat("wm_bloom_spread", &g_Settings.bloom_spread, &s_SyncCache.bloom_spread);
+
+    SyncCVarBool("wm_godrays", &g_Settings.godrays, &s_SyncCache.godrays);
+    SyncCVarFloat("wm_godrays_intensity", &g_Settings.godrays_intensity, &s_SyncCache.godrays_intensity);
+    SyncCVarFloat("wm_godrays_decay", &g_Settings.godrays_decay, &s_SyncCache.godrays_decay);
+
+    SyncCVarBool("wm_puddles", &g_Settings.puddles, &s_SyncCache.puddles);
+    SyncCVarFloat("wm_puddle_coverage", &g_Settings.puddle_coverage, &s_SyncCache.puddle_coverage);
+    SyncCVarFloat("wm_puddle_reflect", &g_Settings.puddle_reflect, &s_SyncCache.puddle_reflect);
+    SyncCVarFloat("wm_puddle_rain", &g_Settings.puddle_rain, &s_SyncCache.puddle_rain);
+
+    SyncCVarBool("wm_proc_sky", &g_Settings.proc_sky, &s_SyncCache.proc_sky);
+    SyncCVarFloat("wm_sky_cloud_cov", &g_Settings.sky_cloud_cov, &s_SyncCache.sky_cloud_cov);
+    SyncCVarFloat("wm_sky_cloud_speed", &g_Settings.sky_cloud_speed, &s_SyncCache.sky_cloud_speed);
+    SyncCVarFloat("wm_sky_sun_elev", &g_Settings.sky_sun_elev, &s_SyncCache.sky_sun_elev);
+    SyncCVarFloat("wm_sky_sun_azim", &g_Settings.sky_sun_azim, &s_SyncCache.sky_sun_azim);
+
+    SyncCVarBool("wm_skin_light", &g_Settings.skin_light, &s_SyncCache.skin_light);
+    SyncCVarBool("wm_skin_light_players", &g_Settings.skin_light_players, &s_SyncCache.skin_light_players);
+    SyncCVarFloat("wm_skin_rim_intensity", &g_Settings.skin_rim_intensity, &s_SyncCache.skin_rim_intensity);
+    SyncCVarFloat("wm_skin_spec_intensity", &g_Settings.skin_spec_intensity, &s_SyncCache.skin_spec_intensity);
+
+    SyncCVarBool("ch_mb_enable", &g_Settings.motion_blur_enable, &s_SyncCache.motion_blur_enable);
+    SyncCVarFloat("ch_mb_strength", &g_Settings.motion_blur_strength, &s_SyncCache.motion_blur_strength);
+    SyncCVarFloat("ch_mb_center_focus", &g_Settings.motion_blur_center_focus, &s_SyncCache.motion_blur_center_focus);
+    SyncCVarFloat("ch_mb_deadzone", &g_Settings.motion_blur_deadzone, &s_SyncCache.motion_blur_deadzone);
+    SyncCVarInt("ch_mb_samples", &g_Settings.motion_blur_samples, &s_SyncCache.motion_blur_samples);
+    SyncCVarBool("ch_mb_half_res", &g_Settings.motion_blur_half_res, &s_SyncCache.motion_blur_half_res);
+    SyncCVarBool("ch_mb_keep_weapon", &g_Settings.motion_blur_keep_weapon, &s_SyncCache.motion_blur_keep_weapon);
+    SyncCVarBool("ch_mb_movement", &g_Settings.motion_blur_movement, &s_SyncCache.motion_blur_movement);
+
+    // GPU Atmospheric Weather synchronization
+    SyncCVarInt("wm_weather_mode", &g_Settings.weather_mode, &s_SyncCache.weather_mode);
+    SyncCVarFloat("wm_weather_intensity", &g_Settings.weather_intensity, &s_SyncCache.weather_intensity);
+    SyncCVarFloat("wm_weather_wind", &g_Settings.weather_wind, &s_SyncCache.weather_wind);
+    SyncCVarFloat("wm_weather_wind_dir", &g_Settings.weather_wind_dir, &s_SyncCache.weather_wind_dir);
+    SyncCVarFloat("wm_weather_size", &g_Settings.weather_size, &s_SyncCache.weather_size);
+    SyncCVarBool("wm_weather_roof_clip", &g_Settings.weather_roof_clip, &s_SyncCache.weather_roof_clip);
+    SyncCVarBool("wm_weather_lens_drops", &g_Settings.weather_lens_drops, &s_SyncCache.weather_lens_drops);
+    SyncCVarFloat("wm_weather_lens_strength", &g_Settings.weather_lens_strength, &s_SyncCache.weather_lens_strength);
+    SyncCVarBool("wm_weather_lightning", &g_Settings.weather_lightning, &s_SyncCache.weather_lightning);
+    SyncCVarFloat("wm_weather_lightning_freq", &g_Settings.weather_lightning_freq, &s_SyncCache.weather_lightning_freq);
+    SyncCVarBool("wm_weather_snow_cover", &g_Settings.weather_snow_cover, &s_SyncCache.weather_snow_cover);
+    SyncCVarFloat("wm_weather_snow_amount", &g_Settings.weather_snow_amount, &s_SyncCache.weather_snow_amount);
+    SyncCVarFloat("wm_weather_atmosphere", &g_Settings.weather_atmosphere, &s_SyncCache.weather_atmosphere);
+    SyncCVarBool("wm_weather_sound", &g_Settings.weather_sound, &s_SyncCache.weather_sound);
+    SyncCVarFloat("wm_weather_sound_vol", &g_Settings.weather_sound_vol, &s_SyncCache.weather_sound_vol);
+    SyncCVarBool("wm_weather_sound_muffle", &g_Settings.weather_sound_muffle, &s_SyncCache.weather_sound_muffle);
+    SyncCVarBool("wm_weather_dynamic", &g_Settings.weather_dynamic, &s_SyncCache.weather_dynamic);
+    SyncCVarFloat("wm_weather_dyn_speed", &g_Settings.weather_dyn_speed, &s_SyncCache.weather_dyn_speed);
+    SyncCVarFloat("wm_weather_dyn_b0", &g_Settings.weather_dyn_b[0], &s_SyncCache.weather_dyn_b[0]);
+    SyncCVarFloat("wm_weather_dyn_b1", &g_Settings.weather_dyn_b[1], &s_SyncCache.weather_dyn_b[1]);
+    SyncCVarFloat("wm_weather_dyn_b2", &g_Settings.weather_dyn_b[2], &s_SyncCache.weather_dyn_b[2]);
+    SyncCVarFloat("wm_weather_dyn_b3", &g_Settings.weather_dyn_b[3], &s_SyncCache.weather_dyn_b[3]);
+    SyncCVarFloat("wm_weather_dyn_b4", &g_Settings.weather_dyn_b[4], &s_SyncCache.weather_dyn_b[4]);
+}
+
+void WorldShader_UpdateLastStand(const struct ref_params_s* pparams)
+{
+    if (!gEngfuncs.pfnGetCvarPointer)
+    {
+        s_flLastStandIntensity = 0.0f;
+        return;
+    }
+
+    cvar_t* cvEnable = GetCachedCVarPtr("wm_last_stand");
+    cvar_t* cvHp = GetCachedCVarPtr("wm_last_stand_hp");
+    cvar_t* cvStrength = GetCachedCVarPtr("wm_last_stand_strength");
+
+    bool enabled = (cvEnable && cvEnable->value > 0.5f);
+    float threshold = (cvHp ? cvHp->value : 30.0f);
+    if (threshold < 1.0f) threshold = 30.0f;
+    if (threshold > 99.0f) threshold = 99.0f;
+
+    float strength = (cvStrength ? cvStrength->value : 0.62f);
+    if (strength < 0.0f) strength = 0.0f;
+    if (strength > 1.0f) strength = 1.0f;
+
+    float target = 0.0f;
+    if (enabled && pparams && pparams->health > 0 && pparams->spectator == 0 && pparams->intermission == 0)
+    {
+        if ((float)pparams->health < threshold)
+        {
+            target = strength;
+        }
+    }
+
+    float dt = (pparams && pparams->frametime > 0.0001f && pparams->frametime < 0.25f) ? pparams->frametime : 0.016f;
+    float lerpSpeed = (target > s_flLastStandIntensity) ? 8.0f : 6.0f;
+    float alpha = 1.0f - expf(-dt * lerpSpeed);
+    s_flLastStandIntensity += (target - s_flLastStandIntensity) * alpha;
+    if (target == 0.0f && s_flLastStandIntensity < 0.001f)
+        s_flLastStandIntensity = 0.0f;
+    if (s_flLastStandIntensity > 1.0f)
+        s_flLastStandIntensity = 1.0f;
+}
+
+static void ComputeTargetSceneSize(int nativeW, int nativeH, int* outW, int* outH)
+{
+    int targetW = nativeW;
+    int targetH = nativeH;
+
+    if (g_Settings.render_scale == SCALE_BALANCED_1080P)
+    {
+        if (nativeH > 1080)
+        {
+            targetH = 1080;
+            targetW = (int)((float)nativeW * 1080.0f / (float)nativeH + 0.5f) & ~1;
+        }
+    }
+    else if (g_Settings.render_scale == SCALE_PERFORMANCE_HALF)
+    {
+        targetW = (nativeW / 2) & ~1;
+        targetH = (nativeH / 2) & ~1;
+    }
+    else if (g_Settings.render_scale == SCALE_ULTRA_720P)
+    {
+        if (nativeH > 720)
+        {
+            targetH = 720;
+            targetW = (int)((float)nativeW * 720.0f / (float)nativeH + 0.5f) & ~1;
+        }
+    }
+    else if (g_Settings.auto_3k_scale == 2 && (nativeW >= 2560 || nativeH >= 1600))
+    {
+        // Full 3D Scene + Buffers Auto-Downscale: target ~1080p/70% tier preserving exact aspect ratio (even-aligned)
+        float sx = 1920.0f / (float)nativeW;
+        float sy = 1200.0f / (float)nativeH;
+        float scale = (sx < sy) ? sx : sy;
+        if (scale > 0.75f) scale = 0.75f;
+        if (scale < 1.0f)
+        {
+            targetW = (int)((float)nativeW * scale + 0.5f) & ~1;
+            targetH = (int)((float)nativeH * scale + 0.5f) & ~1;
+        }
+    }
+
+    if (targetW < 128) targetW = 128;
+    if (targetH < 128) targetH = 128;
+
+    *outW = targetW;
+    *outH = targetH;
 }
 
 void WorldShader_BeginScene(int screenW, int screenH, struct ref_params_s* pparams)
 {
     g_uRenderFrameIndex++;
+    g_bSkyDrawnThisFrame = false;
+    g_iNativeScreenW = screenW;
+    g_iNativeScreenH = screenH;
 
     if (g_bSceneFBOActive)
     {
@@ -4185,37 +6771,70 @@ void WorldShader_BeginScene(int screenW, int screenH, struct ref_params_s* ppara
 
     WorldShader_SyncSettingsFromCVars();
 
-    bool anyLightingActive = g_Settings.master_enable && (g_Settings.night_enable || g_Settings.sunset_enable || g_Settings.asphalt_enable);
-    bool anyGradingActive = g_Settings.master_enable && g_Settings.grading_enable;
-    bool gridActive = g_Settings.master_enable && g_Settings.neon_grid_enable;
-    bool fogActive = g_Settings.master_enable && g_Settings.fog_enable;
-    bool mbActive = WorldShader_IsMotionBlurEnabled();
-    bool skyActive = g_Settings.master_enable && (g_Settings.custom_sky_enable || (g_Settings.sky_exclude_grading && (anyLightingActive || anyGradingActive || fogActive)));
+    g_bCameraMatrixCaptured = false;
+    g_bHasAnalyticalView = false;
 
-    if (!g_Settings.master_enable && !mbActive)
+    bool postProcessActive = false;
+    bool particleActive = false;
+    bool mbActive = false;
+    bool lastStandActive = false;
+    if (!IsScenePipelineActive(&postProcessActive, &particleActive, &mbActive, &lastStandActive))
+    {
+        // Zero-overhead bypass: Studio-only skin_light / .mdl chrome needs no Scene FBO;
+        // still precompute analytical camera matrix if Studio shaders might read it.
+        if (pparams && g_Settings.master_enable && (g_Settings.skin_light || g_Settings.props_chrome_enable))
+        {
+            BuildAnalyticalInvViewProj(pparams, screenW, screenH, g_matInvViewProj);
+        }
+        return;
+    }
+
+    if (g_Settings.backend_mode == BACKEND_HARDWARE_RAMP && !mbActive && !lastStandActive)
         return;
 
-    if (!anyLightingActive && !anyGradingActive && !gridActive && !mbActive && !skyActive && !fogActive)
-        return;
-
-    if (g_Settings.backend_mode == BACKEND_HARDWARE_RAMP && !mbActive)
-        return;
+    if (pparams && g_Settings.master_enable && (g_Settings.skin_light || g_Settings.props_chrome_enable))
+    {
+        BuildAnalyticalInvViewProj(pparams, screenW, screenH, g_matInvViewProj);
+    }
 
     if (!WorldShader_Init())
         return;
 
     CaptureEngineFramebuffers();
 
-    if (!CreateSceneFBO(screenW, screenH))
+    int targetW = screenW;
+    int targetH = screenH;
+    ComputeTargetSceneSize(screenW, screenH, &targetW, &targetH);
+    bool wantHDR = (g_Settings.master_enable && g_Settings.bloom);
+
+    if (!CreateSceneFBO(targetW, targetH, wantHDR))
     {
         g_bHasPrevFBOState = false;
         return;
     }
 
-    g_bCameraMatrixCaptured = false;
-    if ((gridActive || fogActive || g_Settings.custom_sky_enable || g_Settings.sky_exclude_grading) && pparams)
+    if (!g_bHasAnalyticalView && pparams)
     {
-        BuildAnalyticalInvViewProj(pparams, screenW, screenH, g_matInvViewProj);
+        bool anyLightingActive = g_Settings.master_enable && (g_Settings.night_enable || g_Settings.sunset_enable || g_Settings.asphalt_enable);
+        bool anyGradingActive = g_Settings.master_enable && g_Settings.grading_enable;
+        bool gridActive = g_Settings.master_enable && g_Settings.neon_grid_enable;
+        bool fogActive = g_Settings.master_enable && g_Settings.fog_enable;
+        bool waterActive = g_Settings.master_enable && g_Settings.water;
+        bool gtaoActive = g_Settings.master_enable && g_Settings.gtao;
+        bool bloomActive = g_Settings.master_enable && g_Settings.bloom;
+        bool godraysActive = g_Settings.master_enable && g_Settings.godrays;
+        bool puddlesActive = g_Settings.master_enable && g_Settings.puddles;
+        bool procSkyActive = g_Settings.master_enable && g_Settings.proc_sky;
+        bool weatherActive = g_Settings.master_enable && (g_Settings.weather_mode > WEATHER_OFF || g_Settings.weather_dynamic);
+        bool worldChromeActive = g_Settings.master_enable && g_Settings.props_chrome_enable &&
+                                 (g_Settings.chrome_apply_brushes || g_Settings.chrome_apply_world);
+        if (gridActive || fogActive || g_Settings.custom_sky_enable ||
+            (g_Settings.sky_exclude_grading && (anyLightingActive || anyGradingActive || fogActive)) ||
+            waterActive || gtaoActive || bloomActive || godraysActive || puddlesActive || procSkyActive ||
+            worldChromeActive || particleActive || weatherActive)
+        {
+            BuildAnalyticalInvViewProj(pparams, screenW, screenH, g_matInvViewProj);
+        }
     }
 
     // Bind Scene FBO for GoldSrc world rendering - direct GPU rasterization
@@ -4223,6 +6842,7 @@ void WorldShader_BeginScene(int screenW, int screenH, struct ref_params_s* ppara
     glDrawBuffer(GL_COLOR_ATTACHMENT0);
     glReadBuffer(GL_COLOR_ATTACHMENT0);
     g_bSceneFBOActive = true;
+    WorldShader_SetViewportRaw(0, 0, targetW, targetH);
 
     // CRITICAL: Ensure depth write mask is enabled and depth test is active
     // so GoldSrc's R_Clear(GL_DEPTH_BUFFER_BIT) and R_DrawWorld() reliably
@@ -4244,11 +6864,11 @@ void WorldShader_BeginScene(int screenW, int screenH, struct ref_params_s* ppara
     if (g_uiSkyMaskFBO && g_uiSkyMaskTex)
     {
         pglBindFramebuffer(GL_FRAMEBUFFER, g_uiSkyMaskFBO);
-        glViewport(0, 0, screenW, screenH);
+        WorldShader_SetViewportRaw(0, 0, targetW, targetH);
         glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
         glClear(GL_COLOR_BUFFER_BIT);
         pglBindFramebuffer(GL_FRAMEBUFFER, g_uiSceneFBO);
-        glViewport(0, 0, screenW, screenH);
+        WorldShader_SetViewportRaw(0, 0, targetW, targetH);
     }
 }
 
@@ -4257,204 +6877,207 @@ bool WorldShader_IsSceneActive(void)
     return g_bSceneFBOActive;
 }
 
-void WorldShader_ExecutePostProcess(int screenW, int screenH, bool useSavedTarget)
+static void BindAndUploadPostProcessProgram(
+    bool useGrid,
+    GLuint sampleColorTex,
+    GLuint currentSkyTex,
+    int sceneW,
+    int sceneH,
+    float flTime,
+    const float sunDir[3])
 {
-    WorldShader_SyncSettingsFromCVars();
+    DynamicWeatherState dynW;
+    WorldWeather_GetDynamicState(&dynW);
+    bool effSunsetEnable = false;
+    float effSunsetWarmth = g_Settings.sunset_warmth;
+    WorldWeather_GetEffectiveSunset(&effSunsetEnable, &effSunsetWarmth);
+    float effCloudCov = dynW.active ? dynW.cloudCov : g_Settings.sky_cloud_cov;
+    float effGodraysInt = dynW.active ? (g_Settings.godrays_intensity * dynW.godraysMult) : g_Settings.godrays_intensity;
+    float effPuddleRain = dynW.active ? (g_Settings.puddle_rain * dynW.rainAmount) : g_Settings.puddle_rain;
+    int effWeatherMode = (g_Settings.master_enable && !dynW.active) ? g_Settings.weather_mode : 0;
+    float effStormMix = dynW.active ? dynW.stormMix : -1.0f;
+    float effWetness = dynW.active ? dynW.wetness : -1.0f;
+    float effCloudTime = dynW.active ? dynW.cloudTime : 0.0f;
+    // Soft natural golden-hour tint in dynamic mode when manual wm_sunset is off (no heavy orange/purple crush)
+    bool useDynSoftSunset = (dynW.active && !g_Settings.sunset_enable);
+    float effSunGold[3] = {
+        useDynSoftSunset ? 1.06f : g_Settings.sunset_golden[0],
+        useDynSoftSunset ? 0.94f : g_Settings.sunset_golden[1],
+        useDynSoftSunset ? 0.78f : g_Settings.sunset_golden[2]
+    };
+    float effSunDusk[3] = {
+        useDynSoftSunset ? 0.78f : g_Settings.sunset_dusk[0],
+        useDynSoftSunset ? 0.74f : g_Settings.sunset_dusk[1],
+        useDynSoftSunset ? 0.80f : g_Settings.sunset_dusk[2]
+    };
 
-    bool anyLightingActive = g_Settings.master_enable && (g_Settings.night_enable || g_Settings.sunset_enable || g_Settings.asphalt_enable);
-    bool anyGradingActive = g_Settings.master_enable && g_Settings.grading_enable;
-    bool gridActive = g_Settings.master_enable && g_Settings.neon_grid_enable;
-    bool fogActive = g_Settings.master_enable && g_Settings.fog_enable;
-    bool mbActive = WorldShader_IsMotionBlurEnabled();
-    bool skyActive = g_Settings.master_enable && (g_Settings.custom_sky_enable || (g_Settings.sky_exclude_grading && (anyLightingActive || anyGradingActive || fogActive)));
-
-    if ((!g_Settings.master_enable && !mbActive) || (!anyLightingActive && !anyGradingActive && !gridActive && !skyActive && !fogActive))
+    if (useGrid && g_uiGridPostProcessProgram)
     {
-        if (g_bHardwareRampActive)
-        {
-            HardwareGamma_Restore(GetGameHDC());
-        }
+        pglUseProgram(g_uiGridPostProcessProgram);
 
-        if (!g_bSceneFBOActive || g_uiSceneFBO == 0)
-        {
-            g_bHasPrevFBOState = false;
-            if (!g_Settings.master_enable && !mbActive)
-                strncpy(g_szActiveBackend, "Disabled (Master Switch Off)", sizeof(g_szActiveBackend) - 1);
-            else
-                strncpy(g_szActiveBackend, "Idle (All Effects Off)", sizeof(g_szActiveBackend) - 1);
-            return;
-        }
+        pglActiveTexture(GL_TEXTURE0); glEnable(GL_TEXTURE_2D); glBindTexture(GL_TEXTURE_2D, sampleColorTex);
+        pglUniform1i(u_loc_grid_screenTex, 0);
+        pglActiveTexture(GL_TEXTURE1); glEnable(GL_TEXTURE_2D); glBindTexture(GL_TEXTURE_2D, g_uiSceneDepthTex);
+        pglUniform1i(u_loc_grid_depthTex, 1);
+        pglActiveTexture(GL_TEXTURE2); glEnable(GL_TEXTURE_2D); glBindTexture(GL_TEXTURE_2D, currentSkyTex);
+        pglUniform1i(u_loc_grid_skyTex, 2);
+        pglActiveTexture(GL_TEXTURE3); glEnable(GL_TEXTURE_2D); glBindTexture(GL_TEXTURE_2D, g_uiSkyMaskTex);
+        pglUniform1i(u_loc_grid_skyMaskTex, 3);
+        pglActiveTexture(GL_TEXTURE4); glEnable(GL_TEXTURE_2D); glBindTexture(GL_TEXTURE_2D, WorldPostFX_GetGTAOTex());
+        pglUniform1i(u_loc_grid_gtaoTex, 4);
+        pglActiveTexture(GL_TEXTURE5); glEnable(GL_TEXTURE_2D); glBindTexture(GL_TEXTURE_2D, WorldPostFX_GetBloomTex());
+        pglUniform1i(u_loc_grid_bloomTex, 5);
+        pglActiveTexture(GL_TEXTURE6); glEnable(GL_TEXTURE_2D); glBindTexture(GL_TEXTURE_2D, WorldPostFX_GetGodRaysTex());
+        pglUniform1i(u_loc_grid_godRaysTex, 6);
 
-        // Mid-frame disable or Passthrough: Scene was rendered to Scene FBO. Present cleanly as passthrough to engine target FBO.
-        PresentPassthroughTextureToTarget(g_uiSceneColorTex, screenW, screenH, useSavedTarget);
+        pglUniformMatrix4fv(u_loc_grid_invViewProj, 1, GL_FALSE, g_matInvViewProj);
+        pglUniformMatrix4fv(u_loc_grid_viewProj, 1, GL_FALSE, g_matViewProj);
+        pglUniform2f(u_loc_grid_screenSize, (float)sceneW, (float)sceneH);
+        pglUniform1f(u_loc_grid_time, flTime);
+        pglUniform3f(u_loc_grid_sunDir, sunDir[0], sunDir[1], sunDir[2]);
+        pglUniform3f(u_loc_grid_camPos, g_vecCameraPos[0], g_vecCameraPos[1], g_vecCameraPos[2]);
 
-        if (mbActive)
-            strncpy(g_szActiveBackend, "Zero-Copy Motion Blur [3K 100 FPS Locked]", sizeof(g_szActiveBackend) - 1);
-        else if (!g_Settings.master_enable)
-            strncpy(g_szActiveBackend, "Disabled (Master Switch Off)", sizeof(g_szActiveBackend) - 1);
-        else
-            strncpy(g_szActiveBackend, "Idle (All Effects Off)", sizeof(g_szActiveBackend) - 1);
-        return;
+        pglUniform1i(u_loc_grid_gtaoEnable, WorldPostFX_IsGTAOActive() ? 1 : 0);
+        pglUniform1f(u_loc_grid_gtaoIntensity, g_Settings.gtao_intensity);
+        pglUniform1i(u_loc_grid_bloomEnable, WorldPostFX_IsBloomActive() ? 1 : 0);
+        pglUniform1f(u_loc_grid_bloomIntensity, g_Settings.bloom_intensity);
+        pglUniform1i(u_loc_grid_godraysEnable, WorldPostFX_IsGodRaysActive() ? 1 : 0);
+        pglUniform1f(u_loc_grid_godraysIntensity, effGodraysInt);
+
+        pglUniform1i(u_loc_grid_puddlesEnable, (g_Settings.master_enable && g_Settings.puddles) ? 1 : 0);
+        pglUniform1f(u_loc_grid_puddleCoverage, g_Settings.puddle_coverage);
+        pglUniform1f(u_loc_grid_puddleReflect, g_Settings.puddle_reflect);
+        pglUniform1f(u_loc_grid_puddleRain, effPuddleRain);
+
+        pglUniform1i(u_loc_grid_procSkyEnable, (g_Settings.master_enable && g_Settings.proc_sky) ? 1 : 0);
+        if (u_loc_grid_hasSky >= 0) pglUniform1i(u_loc_grid_hasSky, g_bSkyDrawnThisFrame ? 1 : 0);
+        pglUniform1f(u_loc_grid_skyCloudCov, effCloudCov);
+        pglUniform1f(u_loc_grid_skyCloudSpeed, g_Settings.sky_cloud_speed);
+
+        pglUniform1i(u_loc_grid_customSkyEnable, (g_Settings.master_enable && g_Settings.custom_sky_enable && currentSkyTex != 0) ? 1 : 0);
+        pglUniform1i(u_loc_grid_skyExcludeGrading, (g_Settings.master_enable && g_Settings.sky_exclude_grading) ? 1 : 0);
+        pglUniform1i(u_loc_grid_skyMode, (int)g_Settings.custom_sky_mode);
+        pglUniform1f(u_loc_grid_skyYawOffset, s_flSkyRotationAngle);
+        pglUniform1f(u_loc_grid_skyBrightness, g_Settings.custom_sky_brightness);
+        pglUniform1f(u_loc_grid_skyHorizon, g_Settings.custom_sky_horizon);
+        pglUniform1f(u_loc_grid_skyThreshold, 0.99920f);
+
+        pglUniform1i(u_loc_grid_neonGridEnable, 1);
+        pglUniform4f(u_loc_grid_neonColor, g_Settings.neon_grid_color[0], g_Settings.neon_grid_color[1], g_Settings.neon_grid_color[2], g_Settings.neon_grid_color[3]);
+        pglUniform1f(u_loc_grid_gridSpacing, g_Settings.neon_grid_spacing);
+        pglUniform1f(u_loc_grid_gridLineWidth, g_Settings.neon_grid_width);
+        pglUniform1f(u_loc_grid_neonIntensity, g_Settings.neon_intensity);
+        pglUniform1i(u_loc_grid_neonExcludeSky, g_Settings.neon_exclude_sky ? 1 : 0);
+
+        pglUniform1i(u_loc_grid_nightEnable, (g_Settings.master_enable && g_Settings.night_enable) ? 1 : 0);
+        pglUniform1f(u_loc_grid_nightDarkness, g_Settings.night_darkness);
+        pglUniform3f(u_loc_grid_nightTint, g_Settings.night_tint[0], g_Settings.night_tint[1], g_Settings.night_tint[2]);
+        pglUniform1f(u_loc_grid_nightGlowBoost, g_Settings.night_glow_boost);
+
+        pglUniform1i(u_loc_grid_sunsetEnable, effSunsetEnable ? 1 : 0);
+        pglUniform1f(u_loc_grid_sunsetWarmth, effSunsetWarmth);
+        pglUniform3f(u_loc_grid_sunsetGolden, effSunGold[0], effSunGold[1], effSunGold[2]);
+        pglUniform3f(u_loc_grid_sunsetDusk, effSunDusk[0], effSunDusk[1], effSunDusk[2]);
+
+        pglUniform1i(u_loc_grid_asphaltEnable, (g_Settings.master_enable && g_Settings.asphalt_enable) ? 1 : 0);
+        pglUniform1f(u_loc_grid_asphaltDarkness, g_Settings.asphalt_darkness);
+        pglUniform1f(u_loc_grid_asphaltDesat, g_Settings.asphalt_desat);
+
+        pglUniform1i(u_loc_grid_gradingEnable, (g_Settings.master_enable && g_Settings.grading_enable) ? 1 : 0);
+        pglUniform1f(u_loc_grid_saturation, g_Settings.saturation);
+        pglUniform1f(u_loc_grid_contrast, g_Settings.contrast);
+        pglUniform1f(u_loc_grid_brightness, g_Settings.brightness);
+        pglUniform1f(u_loc_grid_temperature, g_Settings.temperature);
+        pglUniform1f(u_loc_grid_tint, g_Settings.tint);
+        pglUniform1f(u_loc_grid_sharpen, g_Settings.sharpen);
+
+        pglUniform1i(u_loc_grid_fogEnable, (g_Settings.master_enable && g_Settings.fog_enable) ? 1 : 0);
+        pglUniform1f(u_loc_grid_fogDensity, g_Settings.fog_density);
+        pglUniform1f(u_loc_grid_fogStart, g_Settings.fog_start);
+        pglUniform1f(u_loc_grid_fogEnd, g_Settings.fog_end);
+        pglUniform3f(u_loc_grid_fogColor, g_Settings.fog_color[0], g_Settings.fog_color[1], g_Settings.fog_color[2]);
+        pglUniform1i(u_loc_grid_fogCurve, g_Settings.fog_curve);
+        pglUniform1i(u_loc_grid_fogExcludeWorld, g_Settings.fog_exclude_world ? 1 : 0);
+        pglUniform1i(u_loc_grid_fogExcludeSky, g_Settings.fog_exclude_sky ? 1 : 0);
+        pglUniform1i(u_loc_grid_fogHeightEnable, g_Settings.fog_height_enable ? 1 : 0);
+        pglUniform1f(u_loc_grid_fogHeightStart, g_Settings.fog_height_start);
+        pglUniform1f(u_loc_grid_fogHeightEnd, g_Settings.fog_height_end);
+        if (u_loc_grid_lastStand >= 0) pglUniform1f(u_loc_grid_lastStand, s_flLastStandIntensity);
+
+        pglUniform1i(u_loc_grid_chromeEnable, (g_Settings.master_enable && g_Settings.props_chrome_enable) ? 1 : 0);
+        pglUniform1i(u_loc_grid_chromeBrushesEnable, g_Settings.chrome_apply_brushes ? 1 : 0);
+        pglUniform1i(u_loc_grid_chromeWorldEnable, g_Settings.chrome_apply_world ? 1 : 0);
+        pglUniform1f(u_loc_grid_chromeIntensity, g_Settings.chrome_reflectivity);
+        pglUniform1f(u_loc_grid_chromeFresnel, g_Settings.chrome_fresnel);
+        pglUniform1i(u_loc_grid_chromeStyle, g_Settings.chrome_style);
+        pglUniform3f(u_loc_grid_chromeTint, g_Settings.chrome_tint[0], g_Settings.chrome_tint[1], g_Settings.chrome_tint[2]);
+
+        float wRoofOrig[2] = { 0.0f, 0.0f }, wRoofInv = 1.0f / 3072.0f;
+        float wLightDir[3] = { 0.5f, 0.4f, 0.76f };
+        WorldWeather_GetRoofMapBounds(wRoofOrig, &wRoofInv);
+        WorldWeather_GetLightningDir(wLightDir);
+        pglActiveTexture(GL_TEXTURE7); glEnable(GL_TEXTURE_2D); glBindTexture(GL_TEXTURE_2D, WorldWeather_GetRoofMapTex());
+        if (u_loc_grid_roofMapTex >= 0) pglUniform1i(u_loc_grid_roofMapTex, 7);
+        if (u_loc_grid_weatherMode >= 0) pglUniform1i(u_loc_grid_weatherMode, effWeatherMode);
+        if (u_loc_grid_weatherIntensity >= 0) pglUniform1f(u_loc_grid_weatherIntensity, g_Settings.weather_intensity);
+        if (u_loc_grid_weatherCamExposure >= 0) pglUniform1f(u_loc_grid_weatherCamExposure, WorldWeather_GetCamExposure());
+        if (u_loc_grid_weatherLightning >= 0) pglUniform1f(u_loc_grid_weatherLightning, WorldWeather_GetLightningFlash());
+        if (u_loc_grid_weatherLightningDir >= 0) pglUniform3f(u_loc_grid_weatherLightningDir, wLightDir[0], wLightDir[1], wLightDir[2]);
+        if (u_loc_grid_weatherLensDrops >= 0) pglUniform1i(u_loc_grid_weatherLensDrops, g_Settings.weather_lens_drops ? 1 : 0);
+        if (u_loc_grid_weatherLensStrength >= 0) pglUniform1f(u_loc_grid_weatherLensStrength, g_Settings.weather_lens_strength);
+        if (u_loc_grid_weatherSnowCover >= 0) pglUniform1i(u_loc_grid_weatherSnowCover, g_Settings.weather_snow_cover ? 1 : 0);
+        if (u_loc_grid_weatherSnowAmount >= 0) pglUniform1f(u_loc_grid_weatherSnowAmount, g_Settings.weather_snow_amount);
+        if (u_loc_grid_weatherAtmosphere >= 0) pglUniform1f(u_loc_grid_weatherAtmosphere, g_Settings.weather_atmosphere);
+        if (u_loc_grid_roofOriginXY >= 0) pglUniform2f(u_loc_grid_roofOriginXY, wRoofOrig[0], wRoofOrig[1]);
+        if (u_loc_grid_roofInvSize >= 0) pglUniform1f(u_loc_grid_roofInvSize, wRoofInv);
+        if (u_loc_grid_weatherRoofClip >= 0) pglUniform1i(u_loc_grid_weatherRoofClip, g_Settings.weather_roof_clip ? 1 : 0);
+        if (u_loc_grid_weatherStormMix >= 0) pglUniform1f(u_loc_grid_weatherStormMix, effStormMix);
+        if (u_loc_grid_weatherWetness >= 0) pglUniform1f(u_loc_grid_weatherWetness, effWetness);
+        if (u_loc_grid_weatherCloudTime >= 0) pglUniform1f(u_loc_grid_weatherCloudTime, effCloudTime);
     }
-
-    // Hardware fast ramp if explicitly selected
-    if (g_Settings.backend_mode == BACKEND_HARDWARE_RAMP)
+    else
     {
-        if (g_bSceneFBOActive)
-        {
-            PresentPassthroughTextureToTarget(g_uiSceneColorTex, screenW, screenH, useSavedTarget);
-        }
-        HardwareGamma_Apply(GetGameHDC(), false);
-        return;
-    }
-
-    if (g_bHardwareRampActive)
-    {
-        HardwareGamma_Restore(GetGameHDC());
-    }
-
-    if (!WorldShader_Init())
-        return;
-
-    if ((gridActive || fogActive || g_Settings.custom_sky_enable || g_Settings.sky_exclude_grading || g_Settings.particle_enable) && !g_bCameraMatrixCaptured)
-    {
-        WorldShader_CaptureCameraMatrices();
-    }
-
-    if (!g_bSceneFBOActive || g_uiSceneFBO == 0)
-    {
-        // First frame or transition: will be activated on next V_CalcRefdef
-        return;
-    }
-
-    // Determine target render resolution if user specifically chooses downscaling
-    int targetW = screenW;
-    int targetH = screenH;
-
-    if (g_Settings.render_scale == SCALE_BALANCED_1080P)
-    {
-        if (screenH > 1080)
-        {
-            targetH = 1080;
-            targetW = (int)((float)screenW * 1080.0f / (float)screenH) & ~1;
-        }
-    }
-    else if (g_Settings.render_scale == SCALE_PERFORMANCE_HALF)
-    {
-        targetW = (screenW / 2) & ~1;
-        targetH = (screenH / 2) & ~1;
-    }
-    else if (g_Settings.render_scale == SCALE_ULTRA_720P)
-    {
-        if (screenH > 720)
-        {
-            targetH = 720;
-            targetW = (int)((float)screenW * 720.0f / (float)screenH) & ~1;
-        }
-    }
-
-    if (targetW < 128) targetW = 128;
-    if (targetH < 128) targetH = 128;
-
-    static DWORD dwStartTime = GetTickCount();
-    float flTime = (float)(GetTickCount() - dwStartTime) * 0.001f;
-
-    // Auto-load custom sky if requested and not yet loaded (or path changed)
-    if (g_Settings.custom_sky_enable && g_Settings.custom_sky_path[0] != '\0')
-    {
-        if (!WorldShader_HasCustomSky() || stricmp(g_szSkyLoadedPath, g_Settings.custom_sky_path) != 0)
-        {
-            WorldShader_LoadCustomSky(g_Settings.custom_sky_path);
-        }
-    }
-
-    // Advance sky animation & rotation (deduplicated per frame)
-    UpdateSkyAnimation();
-
-    GLuint currentSkyTex = (g_iSkyFrameCount > 0 && g_iSkyCurrentFrame >= 0 && g_iSkyCurrentFrame < g_iSkyFrameCount) ? g_uiSkyFrames[g_iSkyCurrentFrame] : 0;
-
-    // Refresh sky mask from depth & stencil to account for foreground entities drawn after R_DrawSkyBox
-    if (skyActive || gridActive || fogActive)
-    {
-        ResolveSkyMaskFromStencil(screenW, screenH);
-    }
-
-    bool isDownscaling = (targetW < screenW || targetH < screenH) && !gridActive;
-    if (isDownscaling)
-    {
-        if (g_uiDownscaleFBO == 0)
-        {
-            pglGenFramebuffers(1, &g_uiDownscaleFBO);
-        }
-        if (g_uiDownscaleColorTex == 0)
-        {
-            glGenTextures(1, &g_uiDownscaleColorTex);
-        }
-
-        glBindTexture(GL_TEXTURE_2D, g_uiDownscaleColorTex);
-        if (g_iDownscaleW != targetW || g_iDownscaleH != targetH)
-        {
-            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, targetW, targetH, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-            g_iDownscaleW = targetW;
-            g_iDownscaleH = targetH;
-        }
-
-        // Render post-process shader directly at downscaled resolution to save 75-85% fragment ALU/bandwidth
-        pglBindFramebuffer(GL_FRAMEBUFFER, g_uiDownscaleFBO);
-        pglFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g_uiDownscaleColorTex, 0);
-
-        glPushAttrib(GL_ALL_ATTRIB_BITS);
-        glViewport(0, 0, targetW, targetH);
-
-        glMatrixMode(GL_PROJECTION); glPushMatrix(); glLoadIdentity(); glOrtho(0.0, 1.0, 0.0, 1.0, -1.0, 1.0);
-        glMatrixMode(GL_MODELVIEW); glPushMatrix(); glLoadIdentity();
-
-        glDisable(GL_DEPTH_TEST);
-        glDepthMask(GL_FALSE);
-        glDisable(GL_BLEND);
-        glDisable(GL_ALPHA_TEST);
-        glDisable(GL_CULL_FACE);
-        glDisable(GL_SCISSOR_TEST);
-        glDisable(GL_STENCIL_TEST);
-        glDisable(GL_LIGHTING);
-        glDisable(GL_FOG);
-        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-
-        snprintf(g_szActiveBackend, sizeof(g_szActiveBackend), "Scene FBO Scale [%dx%d -> %dx%d]", targetW, targetH, screenW, screenH);
         pglUseProgram(g_uiFastPostProcessProgram);
 
-        // Unit 0: Color
-        pglActiveTexture(GL_TEXTURE0);
-        glEnable(GL_TEXTURE_2D);
-        glBindTexture(GL_TEXTURE_2D, g_uiSceneColorTex);
+        pglActiveTexture(GL_TEXTURE0); glEnable(GL_TEXTURE_2D); glBindTexture(GL_TEXTURE_2D, sampleColorTex);
         pglUniform1i(u_loc_fast_screenTex, 0);
-        pglUniform2f(u_loc_fast_screenSize, (float)targetW, (float)targetH);
+        pglUniform2f(u_loc_fast_screenSize, (float)sceneW, (float)sceneH);
         pglUniform1f(u_loc_fast_time, flTime);
 
-        // Unit 1: Depth
-        pglActiveTexture(GL_TEXTURE1);
-        glEnable(GL_TEXTURE_2D);
-        glBindTexture(GL_TEXTURE_2D, g_uiSceneDepthTex);
+        pglActiveTexture(GL_TEXTURE1); glEnable(GL_TEXTURE_2D); glBindTexture(GL_TEXTURE_2D, g_uiSceneDepthTex);
         pglUniform1i(u_loc_fast_depthTex, 1);
-
-        // Unit 2: Custom Sky Texture
-        pglActiveTexture(GL_TEXTURE2);
-        glEnable(GL_TEXTURE_2D);
-        glBindTexture(GL_TEXTURE_2D, currentSkyTex);
+        pglActiveTexture(GL_TEXTURE2); glEnable(GL_TEXTURE_2D); glBindTexture(GL_TEXTURE_2D, currentSkyTex);
         pglUniform1i(u_loc_fast_skyTex, 2);
-
-        // Unit 3: Binary Sky Mask Texture
-        pglActiveTexture(GL_TEXTURE3);
-        glEnable(GL_TEXTURE_2D);
-        glBindTexture(GL_TEXTURE_2D, g_uiSkyMaskTex);
+        pglActiveTexture(GL_TEXTURE3); glEnable(GL_TEXTURE_2D); glBindTexture(GL_TEXTURE_2D, g_uiSkyMaskTex);
         pglUniform1i(u_loc_fast_skyMaskTex, 3);
+        pglActiveTexture(GL_TEXTURE4); glEnable(GL_TEXTURE_2D); glBindTexture(GL_TEXTURE_2D, WorldPostFX_GetGTAOTex());
+        pglUniform1i(u_loc_fast_gtaoTex, 4);
+        pglActiveTexture(GL_TEXTURE5); glEnable(GL_TEXTURE_2D); glBindTexture(GL_TEXTURE_2D, WorldPostFX_GetBloomTex());
+        pglUniform1i(u_loc_fast_bloomTex, 5);
+        pglActiveTexture(GL_TEXTURE6); glEnable(GL_TEXTURE_2D); glBindTexture(GL_TEXTURE_2D, WorldPostFX_GetGodRaysTex());
+        pglUniform1i(u_loc_fast_godRaysTex, 6);
 
         pglUniformMatrix4fv(u_loc_fast_invViewProj, 1, GL_FALSE, g_matInvViewProj);
+        pglUniformMatrix4fv(u_loc_fast_viewProj, 1, GL_FALSE, g_matViewProj);
         pglUniform3f(u_loc_fast_camPos, g_vecCameraPos[0], g_vecCameraPos[1], g_vecCameraPos[2]);
+        pglUniform3f(u_loc_fast_sunDir, sunDir[0], sunDir[1], sunDir[2]);
+
+        pglUniform1i(u_loc_fast_gtaoEnable, WorldPostFX_IsGTAOActive() ? 1 : 0);
+        pglUniform1f(u_loc_fast_gtaoIntensity, g_Settings.gtao_intensity);
+        pglUniform1i(u_loc_fast_bloomEnable, WorldPostFX_IsBloomActive() ? 1 : 0);
+        pglUniform1f(u_loc_fast_bloomIntensity, g_Settings.bloom_intensity);
+        pglUniform1i(u_loc_fast_godraysEnable, WorldPostFX_IsGodRaysActive() ? 1 : 0);
+        pglUniform1f(u_loc_fast_godraysIntensity, effGodraysInt);
+
+        pglUniform1i(u_loc_fast_puddlesEnable, (g_Settings.master_enable && g_Settings.puddles) ? 1 : 0);
+        pglUniform1f(u_loc_fast_puddleCoverage, g_Settings.puddle_coverage);
+        pglUniform1f(u_loc_fast_puddleReflect, g_Settings.puddle_reflect);
+        pglUniform1f(u_loc_fast_puddleRain, effPuddleRain);
+
+        pglUniform1i(u_loc_fast_procSkyEnable, (g_Settings.master_enable && g_Settings.proc_sky) ? 1 : 0);
+        if (u_loc_fast_hasSky >= 0) pglUniform1i(u_loc_fast_hasSky, g_bSkyDrawnThisFrame ? 1 : 0);
+        pglUniform1f(u_loc_fast_skyCloudCov, effCloudCov);
+        pglUniform1f(u_loc_fast_skyCloudSpeed, g_Settings.sky_cloud_speed);
 
         pglUniform1i(u_loc_fast_customSkyEnable, (g_Settings.master_enable && g_Settings.custom_sky_enable && currentSkyTex != 0) ? 1 : 0);
         pglUniform1i(u_loc_fast_skyExcludeGrading, (g_Settings.master_enable && g_Settings.sky_exclude_grading) ? 1 : 0);
@@ -4469,10 +7092,10 @@ void WorldShader_ExecutePostProcess(int screenW, int screenH, bool useSavedTarge
         pglUniform3f(u_loc_fast_nightTint, g_Settings.night_tint[0], g_Settings.night_tint[1], g_Settings.night_tint[2]);
         pglUniform1f(u_loc_fast_nightGlowBoost, g_Settings.night_glow_boost);
 
-        pglUniform1i(u_loc_fast_sunsetEnable, (g_Settings.master_enable && g_Settings.sunset_enable) ? 1 : 0);
-        pglUniform1f(u_loc_fast_sunsetWarmth, g_Settings.sunset_warmth);
-        pglUniform3f(u_loc_fast_sunsetGolden, g_Settings.sunset_golden[0], g_Settings.sunset_golden[1], g_Settings.sunset_golden[2]);
-        pglUniform3f(u_loc_fast_sunsetDusk, g_Settings.sunset_dusk[0], g_Settings.sunset_dusk[1], g_Settings.sunset_dusk[2]);
+        pglUniform1i(u_loc_fast_sunsetEnable, effSunsetEnable ? 1 : 0);
+        pglUniform1f(u_loc_fast_sunsetWarmth, effSunsetWarmth);
+        pglUniform3f(u_loc_fast_sunsetGolden, effSunGold[0], effSunGold[1], effSunGold[2]);
+        pglUniform3f(u_loc_fast_sunsetDusk, effSunDusk[0], effSunDusk[1], effSunDusk[2]);
 
         pglUniform1i(u_loc_fast_asphaltEnable, (g_Settings.master_enable && g_Settings.asphalt_enable) ? 1 : 0);
         pglUniform1f(u_loc_fast_asphaltDarkness, g_Settings.asphalt_darkness);
@@ -4498,71 +7121,317 @@ void WorldShader_ExecutePostProcess(int screenW, int screenH, bool useSavedTarge
         pglUniform1i(u_loc_fast_fogHeightEnable, g_Settings.fog_height_enable ? 1 : 0);
         pglUniform1f(u_loc_fast_fogHeightStart, g_Settings.fog_height_start);
         pglUniform1f(u_loc_fast_fogHeightEnd, g_Settings.fog_height_end);
+        if (u_loc_fast_lastStand >= 0) pglUniform1f(u_loc_fast_lastStand, s_flLastStandIntensity);
 
-        glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
-        glBegin(GL_QUADS);
-        glTexCoord2f(0.0f, 0.0f); glVertex2f(0.0f, 0.0f);
-        glTexCoord2f(1.0f, 0.0f); glVertex2f(1.0f, 0.0f);
-        glTexCoord2f(1.0f, 1.0f); glVertex2f(1.0f, 1.0f);
-        glTexCoord2f(0.0f, 1.0f); glVertex2f(0.0f, 1.0f);
-        glEnd();
+        pglUniform1i(u_loc_fast_chromeEnable, (g_Settings.master_enable && g_Settings.props_chrome_enable) ? 1 : 0);
+        pglUniform1i(u_loc_fast_chromeBrushesEnable, g_Settings.chrome_apply_brushes ? 1 : 0);
+        pglUniform1i(u_loc_fast_chromeWorldEnable, g_Settings.chrome_apply_world ? 1 : 0);
+        pglUniform1f(u_loc_fast_chromeIntensity, g_Settings.chrome_reflectivity);
+        pglUniform1f(u_loc_fast_chromeFresnel, g_Settings.chrome_fresnel);
+        pglUniform1i(u_loc_fast_chromeStyle, g_Settings.chrome_style);
+        pglUniform3f(u_loc_fast_chromeTint, g_Settings.chrome_tint[0], g_Settings.chrome_tint[1], g_Settings.chrome_tint[2]);
 
-        if (pglActiveTexture)
+        float wRoofOrig[2] = { 0.0f, 0.0f }, wRoofInv = 1.0f / 3072.0f;
+        float wLightDir[3] = { 0.5f, 0.4f, 0.76f };
+        WorldWeather_GetRoofMapBounds(wRoofOrig, &wRoofInv);
+        WorldWeather_GetLightningDir(wLightDir);
+        pglActiveTexture(GL_TEXTURE7); glEnable(GL_TEXTURE_2D); glBindTexture(GL_TEXTURE_2D, WorldWeather_GetRoofMapTex());
+        if (u_loc_fast_roofMapTex >= 0) pglUniform1i(u_loc_fast_roofMapTex, 7);
+        if (u_loc_fast_weatherMode >= 0) pglUniform1i(u_loc_fast_weatherMode, effWeatherMode);
+        if (u_loc_fast_weatherIntensity >= 0) pglUniform1f(u_loc_fast_weatherIntensity, g_Settings.weather_intensity);
+        if (u_loc_fast_weatherCamExposure >= 0) pglUniform1f(u_loc_fast_weatherCamExposure, WorldWeather_GetCamExposure());
+        if (u_loc_fast_weatherLightning >= 0) pglUniform1f(u_loc_fast_weatherLightning, WorldWeather_GetLightningFlash());
+        if (u_loc_fast_weatherLightningDir >= 0) pglUniform3f(u_loc_fast_weatherLightningDir, wLightDir[0], wLightDir[1], wLightDir[2]);
+        if (u_loc_fast_weatherLensDrops >= 0) pglUniform1i(u_loc_fast_weatherLensDrops, g_Settings.weather_lens_drops ? 1 : 0);
+        if (u_loc_fast_weatherLensStrength >= 0) pglUniform1f(u_loc_fast_weatherLensStrength, g_Settings.weather_lens_strength);
+        if (u_loc_fast_weatherSnowCover >= 0) pglUniform1i(u_loc_fast_weatherSnowCover, g_Settings.weather_snow_cover ? 1 : 0);
+        if (u_loc_fast_weatherSnowAmount >= 0) pglUniform1f(u_loc_fast_weatherSnowAmount, g_Settings.weather_snow_amount);
+        if (u_loc_fast_weatherAtmosphere >= 0) pglUniform1f(u_loc_fast_weatherAtmosphere, g_Settings.weather_atmosphere);
+        if (u_loc_fast_roofOriginXY >= 0) pglUniform2f(u_loc_fast_roofOriginXY, wRoofOrig[0], wRoofOrig[1]);
+        if (u_loc_fast_roofInvSize >= 0) pglUniform1f(u_loc_fast_roofInvSize, wRoofInv);
+        if (u_loc_fast_weatherRoofClip >= 0) pglUniform1i(u_loc_fast_weatherRoofClip, g_Settings.weather_roof_clip ? 1 : 0);
+        if (u_loc_fast_weatherStormMix >= 0) pglUniform1f(u_loc_fast_weatherStormMix, effStormMix);
+        if (u_loc_fast_weatherWetness >= 0) pglUniform1f(u_loc_fast_weatherWetness, effWetness);
+        if (u_loc_fast_weatherCloudTime >= 0) pglUniform1f(u_loc_fast_weatherCloudTime, effCloudTime);
+    }
+}
+
+void WorldShader_ExecutePostProcess(int screenW, int screenH, bool useSavedTarget)
+{
+    WorldShader_SyncSettingsFromCVars();
+
+    bool postProcessActive = false;
+    bool particleActive = false;
+    bool mbActive = false;
+    bool lastStandActive = false;
+    bool pipelineActive = IsScenePipelineActive(&postProcessActive, &particleActive, &mbActive, &lastStandActive);
+
+    if (!pipelineActive || !postProcessActive)
+    {
+        if (g_bHardwareRampActive)
         {
-            pglActiveTexture(GL_TEXTURE3);
-            glBindTexture(GL_TEXTURE_2D, 0);
-            glDisable(GL_TEXTURE_2D);
-
-            pglActiveTexture(GL_TEXTURE2);
-            glBindTexture(GL_TEXTURE_2D, 0);
-            glDisable(GL_TEXTURE_2D);
-
-            pglActiveTexture(GL_TEXTURE1);
-            glBindTexture(GL_TEXTURE_2D, 0);
-            glDisable(GL_TEXTURE_2D);
-
-            pglActiveTexture(GL_TEXTURE0);
+            HardwareGamma_Restore(GetGameHDC());
         }
 
-        // Switch to engine target FBO (or FBO 0) and present upscaled image with linear filtering
+        if (!g_bSceneFBOActive || g_uiSceneFBO == 0)
         {
-            GLuint targetDrawFBO = 0, targetReadFBO = 0;
-            GLenum targetDrawBuf = GL_BACK, targetReadBuf = GL_BACK;
-            ResolvePresentationTargets(useSavedTarget, &targetDrawFBO, &targetReadFBO, &targetDrawBuf, &targetReadBuf);
-            g_bSceneFBOActive = false;
             g_bHasPrevFBOState = false;
-            BindFramebufferPair(targetDrawFBO, targetReadFBO);
-            SetDrawAndReadBuffers(targetDrawBuf, targetReadBuf);
+            if (!g_Settings.master_enable && !mbActive)
+                strncpy(g_szActiveBackend, "Disabled (Master Switch Off)", sizeof(g_szActiveBackend) - 1);
+            else
+                strncpy(g_szActiveBackend, "Idle (All Effects Off)", sizeof(g_szActiveBackend) - 1);
+            return;
         }
 
-        // Clear target FBO depth buffer so any subsequent 2D/3D passes (like sniper scope) have clean depth
-        glDepthMask(GL_TRUE);
-        glClear(GL_DEPTH_BUFFER_BIT);
-        glDepthMask(GL_FALSE);
+        // Mid-frame disable, Motion-Blur-only, or Particles-only: Scene was rendered to Scene FBO. Present cleanly to engine target FBO.
+        PresentPassthroughTextureToTarget(g_uiSceneColorTex, screenW, screenH, useSavedTarget);
 
-        glViewport(0, 0, screenW, screenH);
-        pglUseProgram(0);
-        if (pglActiveTexture)
-            pglActiveTexture(GL_TEXTURE0);
-        glEnable(GL_TEXTURE_2D);
-        glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_REPLACE);
-        glBindTexture(GL_TEXTURE_2D, g_uiDownscaleColorTex);
-        glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
-
-        glBegin(GL_QUADS);
-        glTexCoord2f(0.0f, 0.0f); glVertex2f(0.0f, 0.0f);
-        glTexCoord2f(1.0f, 0.0f); glVertex2f(1.0f, 0.0f);
-        glTexCoord2f(1.0f, 1.0f); glVertex2f(1.0f, 1.0f);
-        glTexCoord2f(0.0f, 1.0f); glVertex2f(0.0f, 1.0f);
-        glEnd();
-
-        glBindTexture(GL_TEXTURE_2D, 0);
-        glMatrixMode(GL_PROJECTION); glPopMatrix();
-        glMatrixMode(GL_MODELVIEW); glPopMatrix();
-        glPopAttrib();
-        glDisable(GL_DEPTH_TEST);
-        glDepthMask(GL_FALSE);
+        if (mbActive)
+            strncpy(g_szActiveBackend, "Zero-Copy Motion Blur [3K 100 FPS Locked]", sizeof(g_szActiveBackend) - 1);
+        else if (particleActive)
+            strncpy(g_szActiveBackend, "Atmospheric Particles Pass", sizeof(g_szActiveBackend) - 1);
+        else if (!g_Settings.master_enable)
+            strncpy(g_szActiveBackend, "Disabled (Master Switch Off)", sizeof(g_szActiveBackend) - 1);
+        else
+            strncpy(g_szActiveBackend, "Idle (All Effects Off)", sizeof(g_szActiveBackend) - 1);
         return;
+    }
+
+    // Hardware fast ramp if explicitly selected (bypassed temporarily while Last Stand shader cue is active)
+    if (g_Settings.backend_mode == BACKEND_HARDWARE_RAMP && !lastStandActive)
+    {
+        if (g_bSceneFBOActive)
+        {
+            PresentPassthroughTextureToTarget(g_uiSceneColorTex, screenW, screenH, useSavedTarget);
+        }
+        HardwareGamma_Apply(GetGameHDC(), false);
+        return;
+    }
+
+    if (g_bHardwareRampActive)
+    {
+        HardwareGamma_Restore(GetGameHDC());
+    }
+
+    if (!WorldShader_Init())
+        return;
+
+    bool anyLightingActive = g_Settings.master_enable && (g_Settings.night_enable || g_Settings.sunset_enable || g_Settings.asphalt_enable);
+    bool anyGradingActive = g_Settings.master_enable && g_Settings.grading_enable;
+    bool gridActive = g_Settings.master_enable && g_Settings.neon_grid_enable;
+    bool fogActive = g_Settings.master_enable && g_Settings.fog_enable;
+    bool waterActive = g_Settings.master_enable && g_Settings.water;
+    bool gtaoActive = g_Settings.master_enable && g_Settings.gtao;
+    bool bloomActive = g_Settings.master_enable && g_Settings.bloom;
+    bool godraysActive = g_Settings.master_enable && g_Settings.godrays;
+    bool puddlesActive = g_Settings.master_enable && g_Settings.puddles;
+    bool procSkyActive = g_Settings.master_enable && g_Settings.proc_sky;
+    bool weatherActive = g_Settings.master_enable && (g_Settings.weather_mode > WEATHER_OFF || g_Settings.weather_dynamic);
+    bool skyActive = g_Settings.master_enable && (g_Settings.custom_sky_enable || procSkyActive || godraysActive || weatherActive || (g_Settings.sky_exclude_grading && (anyLightingActive || anyGradingActive || fogActive)));
+    bool worldChromeActive = g_Settings.master_enable && g_Settings.props_chrome_enable &&
+                             (g_Settings.chrome_apply_brushes || g_Settings.chrome_apply_world);
+
+    if ((gridActive || fogActive || g_Settings.custom_sky_enable ||
+         (g_Settings.sky_exclude_grading && (anyLightingActive || anyGradingActive || fogActive)) ||
+         particleActive || waterActive || gtaoActive || bloomActive || godraysActive ||
+         puddlesActive || procSkyActive || worldChromeActive || weatherActive) && !g_bCameraMatrixCaptured)
+    {
+        WorldShader_CaptureCameraMatrices();
+    }
+
+    if (!g_bSceneFBOActive || g_uiSceneFBO == 0)
+    {
+        // First frame or transition: will be activated on next V_CalcRefdef
+        return;
+    }
+
+    int sceneW = (g_iSceneW > 0) ? g_iSceneW : screenW;
+    int sceneH = (g_iSceneH > 0) ? g_iSceneH : screenH;
+
+    static DWORD dwStartTime = GetTickCount();
+    float flTime = (float)(GetTickCount() - dwStartTime) * 0.001f;
+
+    // Auto-load custom sky if requested and not yet loaded (or path changed)
+    if (g_Settings.custom_sky_enable && g_Settings.custom_sky_path[0] != '\0')
+    {
+        if (!WorldShader_HasCustomSky() || stricmp(g_szSkyLoadedPath, g_Settings.custom_sky_path) != 0)
+        {
+            WorldShader_LoadCustomSky(g_Settings.custom_sky_path);
+        }
+    }
+
+    // Advance sky animation & rotation (deduplicated per frame)
+    UpdateSkyAnimation();
+
+    GLuint currentSkyTex = (g_iSkyFrameCount > 0 && g_iSkyCurrentFrame >= 0 && g_iSkyCurrentFrame < g_iSkyFrameCount) ? g_uiSkyFrames[g_iSkyCurrentFrame] : 0;
+
+    // Refresh multi-channel mask from depth & stencil (R=sky, G=brushes, B=viewmodel, A=water)
+    if (skyActive || gridActive || fogActive || gtaoActive || godraysActive || puddlesActive || procSkyActive || worldChromeActive)
+    {
+        ResolveSkyMaskFromStencil(sceneW, sceneH);
+    }
+
+    float sunDir[3] = { 0.6f, 0.5f, 0.62f };
+    WorldShader_GetSunDirection(sunDir);
+    WorldPostFX_Execute(sceneW, sceneH, g_uiSceneColorTex, g_uiSceneDepthTex, g_uiSkyMaskTex,
+                        g_matInvViewProj, g_matViewProj, g_vecCameraPos, sunDir);
+
+    int targetW = sceneW;
+    int targetH = sceneH;
+    bool isDownscaling = (targetW < screenW || targetH < screenH);
+    if (isDownscaling)
+    {
+        if (g_uiDownscaleFBO == 0)
+        {
+            pglGenFramebuffers(1, &g_uiDownscaleFBO);
+        }
+        WorldShader_RegisterInternalFBO(g_uiDownscaleFBO);
+        if (g_uiDownscaleColorTex == 0)
+        {
+            glGenTextures(1, &g_uiDownscaleColorTex);
+        }
+
+        if (g_iDownscaleW != targetW || g_iDownscaleH != targetH || g_bDownscaleHDR != s_bSceneHDR)
+        {
+            glPushAttrib(GL_TEXTURE_BIT);
+            glBindTexture(GL_TEXTURE_2D, g_uiDownscaleColorTex);
+            GLenum downInternal = s_bSceneHDR ? GL_RGBA16F : GL_RGBA8;
+            GLenum downType = s_bSceneHDR ? GL_HALF_FLOAT : GL_UNSIGNED_BYTE;
+            glTexImage2D(GL_TEXTURE_2D, 0, downInternal, targetW, targetH, 0, GL_RGBA, downType, NULL);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+            glPopAttrib();
+            g_iDownscaleW = targetW;
+            g_iDownscaleH = targetH;
+            g_bDownscaleHDR = s_bSceneHDR;
+        }
+
+        // Render post-process shader at scene/downscaled resolution to save 55-85% fragment ALU/bandwidth
+        pglBindFramebuffer(GL_FRAMEBUFFER, g_uiDownscaleFBO);
+        pglFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g_uiDownscaleColorTex, 0);
+        if (pglCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE)
+        {
+            glDrawBuffer(GL_COLOR_ATTACHMENT0);
+
+            glPushAttrib(GL_ALL_ATTRIB_BITS);
+            WorldShader_SetViewportRaw(0, 0, targetW, targetH);
+
+            glMatrixMode(GL_PROJECTION); glPushMatrix(); glLoadIdentity(); glOrtho(0.0, 1.0, 0.0, 1.0, -1.0, 1.0);
+            glMatrixMode(GL_MODELVIEW); glPushMatrix(); glLoadIdentity();
+
+            glDisable(GL_DEPTH_TEST);
+            glDepthMask(GL_FALSE);
+            glDisable(GL_BLEND);
+            glDisable(GL_ALPHA_TEST);
+            glDisable(GL_CULL_FACE);
+            glDisable(GL_SCISSOR_TEST);
+            glDisable(GL_STENCIL_TEST);
+            glDisable(GL_LIGHTING);
+            glDisable(GL_FOG);
+            glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+
+            bool useGridProgram = (gridActive && g_uiGridPostProcessProgram != 0);
+            snprintf(g_szActiveBackend, sizeof(g_szActiveBackend),
+                     useGridProgram ? "Scene FBO Scale + Tron Grid [%dx%d -> %dx%d]" : "Scene FBO Scale [%dx%d -> %dx%d]",
+                     targetW, targetH, screenW, screenH);
+            BindAndUploadPostProcessProgram(useGridProgram, g_uiSceneColorTex, currentSkyTex, targetW, targetH, flTime, sunDir);
+
+            glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+            glBegin(GL_QUADS);
+            glTexCoord2f(0.0f, 0.0f); glVertex2f(0.0f, 0.0f);
+            glTexCoord2f(1.0f, 0.0f); glVertex2f(1.0f, 0.0f);
+            glTexCoord2f(1.0f, 1.0f); glVertex2f(1.0f, 1.0f);
+            glTexCoord2f(0.0f, 1.0f); glVertex2f(0.0f, 1.0f);
+            glEnd();
+
+            if (pglActiveTexture)
+            {
+                pglActiveTexture(GL_TEXTURE7); glBindTexture(GL_TEXTURE_2D, 0); glDisable(GL_TEXTURE_2D);
+                pglActiveTexture(GL_TEXTURE6); glBindTexture(GL_TEXTURE_2D, 0); glDisable(GL_TEXTURE_2D);
+                pglActiveTexture(GL_TEXTURE5); glBindTexture(GL_TEXTURE_2D, 0); glDisable(GL_TEXTURE_2D);
+                pglActiveTexture(GL_TEXTURE4); glBindTexture(GL_TEXTURE_2D, 0); glDisable(GL_TEXTURE_2D);
+                pglActiveTexture(GL_TEXTURE3); glBindTexture(GL_TEXTURE_2D, 0); glDisable(GL_TEXTURE_2D);
+                pglActiveTexture(GL_TEXTURE2); glBindTexture(GL_TEXTURE_2D, 0); glDisable(GL_TEXTURE_2D);
+                pglActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, 0); glDisable(GL_TEXTURE_2D);
+                pglActiveTexture(GL_TEXTURE0);
+            }
+            glBindTexture(GL_TEXTURE_2D, 0);
+            pglUseProgram(0);
+            // Render post-sky 4-layer volumetric 3D Rain/Snow directly into g_uiDownscaleFBO (visible over skybox, clipped by depth/roof/viewmodel!)
+            if (WorldWeather_IsActive())
+            {
+                WorldWeather_RenderOverlay(targetW, targetH, flTime, g_uiSceneDepthTex, g_uiSkyMaskTex);
+            }
+            glMatrixMode(GL_PROJECTION); glPopMatrix();
+            glMatrixMode(GL_MODELVIEW); glPopMatrix();
+            glPopAttrib();
+
+            // Switch to engine target FBO (or FBO 0) and present upscaled image with linear filtering
+            {
+                GLuint targetDrawFBO = 0, targetReadFBO = 0;
+                GLenum targetDrawBuf = GL_BACK, targetReadBuf = GL_BACK;
+                ResolvePresentationTargets(useSavedTarget, &targetDrawFBO, &targetReadFBO, &targetDrawBuf, &targetReadBuf);
+                g_bSceneFBOActive = false;
+                g_bHasPrevFBOState = false;
+                BindFramebufferPair(targetDrawFBO, targetReadFBO);
+                SetDrawAndReadBuffers(targetDrawBuf, targetReadBuf);
+            }
+
+            glPushAttrib(GL_ALL_ATTRIB_BITS);
+            glDisable(GL_SCISSOR_TEST);
+            glDisable(GL_STENCIL_TEST);
+            glDisable(GL_LIGHTING);
+            glDisable(GL_FOG);
+            glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+
+            // Clear target FBO depth buffer so any subsequent 2D/3D passes (like sniper scope) have clean depth
+            glDepthMask(GL_TRUE);
+            glClear(GL_DEPTH_BUFFER_BIT);
+            glDepthMask(GL_FALSE);
+            glDisable(GL_DEPTH_TEST);
+            glDisable(GL_BLEND);
+            glDisable(GL_ALPHA_TEST);
+            glDisable(GL_CULL_FACE);
+
+            WorldShader_SetViewportRaw(0, 0, screenW, screenH);
+            glMatrixMode(GL_PROJECTION); glPushMatrix(); glLoadIdentity(); glOrtho(0.0, 1.0, 0.0, 1.0, -1.0, 1.0);
+            glMatrixMode(GL_MODELVIEW); glPushMatrix(); glLoadIdentity();
+
+            if (WorldWeather_ShouldRenderLensDrops())
+            {
+                // Crisp post-sky refracted rain droplets on outer screen edges using FINAL graded g_uiDownscaleColorTex
+                WorldWeather_RenderLensDrops(screenW, screenH, flTime, g_uiDownscaleColorTex);
+            }
+            else
+            {
+                pglUseProgram(0);
+                if (pglActiveTexture)
+                    pglActiveTexture(GL_TEXTURE0);
+                glEnable(GL_TEXTURE_2D);
+                glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_REPLACE);
+                glBindTexture(GL_TEXTURE_2D, g_uiDownscaleColorTex);
+                glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+
+                glBegin(GL_QUADS);
+                glTexCoord2f(0.0f, 0.0f); glVertex2f(0.0f, 0.0f);
+                glTexCoord2f(1.0f, 0.0f); glVertex2f(1.0f, 0.0f);
+                glTexCoord2f(1.0f, 1.0f); glVertex2f(1.0f, 1.0f);
+                glTexCoord2f(0.0f, 1.0f); glVertex2f(0.0f, 1.0f);
+                glEnd();
+                glBindTexture(GL_TEXTURE_2D, 0);
+            }
+
+            glMatrixMode(GL_PROJECTION); glPopMatrix();
+            glMatrixMode(GL_MODELVIEW); glPopMatrix();
+            glPopAttrib();
+            // Explicitly restore full native viewport AFTER glPopAttrib so shrunk Scene FBO viewport never leaks
+            WorldShader_SetViewportRaw(0, 0, screenW, screenH);
+            glDisable(GL_DEPTH_TEST);
+            glDepthMask(GL_FALSE);
+            return;
+        }
     }
 
     GLuint sampleColorTex = g_uiSceneColorTex;
@@ -4591,7 +7460,7 @@ void WorldShader_ExecutePostProcess(int screenW, int screenH, bool useSavedTarge
     glClear(GL_DEPTH_BUFFER_BIT);
     glDepthMask(GL_FALSE);
 
-    glViewport(0, 0, screenW, screenH);
+    WorldShader_SetViewportRaw(0, 0, screenW, screenH);
 
     glMatrixMode(GL_PROJECTION);
     glPushMatrix();
@@ -4613,175 +7482,10 @@ void WorldShader_ExecutePostProcess(int screenW, int screenH, bool useSavedTarge
     glDisable(GL_FOG);
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
 
-    if (gridActive && g_uiGridPostProcessProgram)
-    {
-        snprintf(g_szActiveBackend, sizeof(g_szActiveBackend), "Scene FBO Zero-Copy + Tron Grid [3K Native 100 FPS]");
-        pglUseProgram(g_uiGridPostProcessProgram);
-
-        // Unit 0: Color
-        pglActiveTexture(GL_TEXTURE0);
-        glEnable(GL_TEXTURE_2D);
-        glBindTexture(GL_TEXTURE_2D, sampleColorTex);
-        pglUniform1i(u_loc_grid_screenTex, 0);
-
-        // Unit 1: Native 24-bit Hardware Depth Texture
-        pglActiveTexture(GL_TEXTURE1);
-        glEnable(GL_TEXTURE_2D);
-        glBindTexture(GL_TEXTURE_2D, g_uiSceneDepthTex);
-        pglUniform1i(u_loc_grid_depthTex, 1);
-
-        // Unit 2: Custom Sky Texture
-        pglActiveTexture(GL_TEXTURE2);
-        glEnable(GL_TEXTURE_2D);
-        glBindTexture(GL_TEXTURE_2D, currentSkyTex);
-        pglUniform1i(u_loc_grid_skyTex, 2);
-
-        // Unit 3: Binary Sky Mask Texture
-        pglActiveTexture(GL_TEXTURE3);
-        glEnable(GL_TEXTURE_2D);
-        glBindTexture(GL_TEXTURE_2D, g_uiSkyMaskTex);
-        pglUniform1i(u_loc_grid_skyMaskTex, 3);
-
-        pglUniformMatrix4fv(u_loc_grid_invViewProj, 1, GL_FALSE, g_matInvViewProj);
-        pglUniform2f(u_loc_grid_screenSize, (float)screenW, (float)screenH);
-        pglUniform1f(u_loc_grid_time, flTime);
-
-        // Sky Uniforms
-        pglUniform1i(u_loc_grid_customSkyEnable, (g_Settings.master_enable && g_Settings.custom_sky_enable && currentSkyTex != 0) ? 1 : 0);
-        pglUniform1i(u_loc_grid_skyExcludeGrading, (g_Settings.master_enable && g_Settings.sky_exclude_grading) ? 1 : 0);
-        pglUniform1i(u_loc_grid_skyMode, (int)g_Settings.custom_sky_mode);
-        pglUniform1f(u_loc_grid_skyYawOffset, s_flSkyRotationAngle);
-        pglUniform1f(u_loc_grid_skyBrightness, g_Settings.custom_sky_brightness);
-        pglUniform1f(u_loc_grid_skyHorizon, g_Settings.custom_sky_horizon);
-        pglUniform1f(u_loc_grid_skyThreshold, 0.99920f);
-
-        // Grid Uniforms
-        pglUniform1i(u_loc_grid_neonGridEnable, 1);
-        pglUniform4f(u_loc_grid_neonColor, g_Settings.neon_grid_color[0], g_Settings.neon_grid_color[1], g_Settings.neon_grid_color[2], g_Settings.neon_grid_color[3]);
-        pglUniform1f(u_loc_grid_gridSpacing, g_Settings.neon_grid_spacing);
-        pglUniform1f(u_loc_grid_gridLineWidth, g_Settings.neon_grid_width);
-        pglUniform1f(u_loc_grid_neonIntensity, g_Settings.neon_intensity);
-        pglUniform1i(u_loc_grid_neonExcludeSky, g_Settings.neon_exclude_sky ? 1 : 0);
-        pglUniform3f(u_loc_grid_camPos, g_vecCameraPos[0], g_vecCameraPos[1], g_vecCameraPos[2]);
-
-        // Lighting & Grading
-        pglUniform1i(u_loc_grid_nightEnable, (g_Settings.master_enable && g_Settings.night_enable) ? 1 : 0);
-        pglUniform1f(u_loc_grid_nightDarkness, g_Settings.night_darkness);
-        pglUniform3f(u_loc_grid_nightTint, g_Settings.night_tint[0], g_Settings.night_tint[1], g_Settings.night_tint[2]);
-        pglUniform1f(u_loc_grid_nightGlowBoost, g_Settings.night_glow_boost);
-
-        pglUniform1i(u_loc_grid_sunsetEnable, (g_Settings.master_enable && g_Settings.sunset_enable) ? 1 : 0);
-        pglUniform1f(u_loc_grid_sunsetWarmth, g_Settings.sunset_warmth);
-        pglUniform3f(u_loc_grid_sunsetGolden, g_Settings.sunset_golden[0], g_Settings.sunset_golden[1], g_Settings.sunset_golden[2]);
-        pglUniform3f(u_loc_grid_sunsetDusk, g_Settings.sunset_dusk[0], g_Settings.sunset_dusk[1], g_Settings.sunset_dusk[2]);
-
-        pglUniform1i(u_loc_grid_asphaltEnable, (g_Settings.master_enable && g_Settings.asphalt_enable) ? 1 : 0);
-        pglUniform1f(u_loc_grid_asphaltDarkness, g_Settings.asphalt_darkness);
-        pglUniform1f(u_loc_grid_asphaltDesat, g_Settings.asphalt_desat);
-
-        pglUniform1i(u_loc_grid_gradingEnable, (g_Settings.master_enable && g_Settings.grading_enable) ? 1 : 0);
-        pglUniform1f(u_loc_grid_saturation, g_Settings.saturation);
-        pglUniform1f(u_loc_grid_contrast, g_Settings.contrast);
-        pglUniform1f(u_loc_grid_brightness, g_Settings.brightness);
-        pglUniform1f(u_loc_grid_temperature, g_Settings.temperature);
-        pglUniform1f(u_loc_grid_tint, g_Settings.tint);
-        pglUniform1f(u_loc_grid_sharpen, g_Settings.sharpen);
-
-        pglUniform1i(u_loc_grid_fogEnable, (g_Settings.master_enable && g_Settings.fog_enable) ? 1 : 0);
-        pglUniform1f(u_loc_grid_fogDensity, g_Settings.fog_density);
-        pglUniform1f(u_loc_grid_fogStart, g_Settings.fog_start);
-        pglUniform1f(u_loc_grid_fogEnd, g_Settings.fog_end);
-        pglUniform3f(u_loc_grid_fogColor, g_Settings.fog_color[0], g_Settings.fog_color[1], g_Settings.fog_color[2]);
-        pglUniform1i(u_loc_grid_fogCurve, g_Settings.fog_curve);
-        pglUniform1i(u_loc_grid_fogExcludeWorld, g_Settings.fog_exclude_world ? 1 : 0);
-        pglUniform1i(u_loc_grid_fogExcludeSky, g_Settings.fog_exclude_sky ? 1 : 0);
-        pglUniform1i(u_loc_grid_fogHeightEnable, g_Settings.fog_height_enable ? 1 : 0);
-        pglUniform1f(u_loc_grid_fogHeightStart, g_Settings.fog_height_start);
-        pglUniform1f(u_loc_grid_fogHeightEnd, g_Settings.fog_height_end);
-    }
-    else
-    {
-        if (isDownscaling)
-            snprintf(g_szActiveBackend, sizeof(g_szActiveBackend), "Scene FBO Blit Scale [%dx%d -> %dx%d]", targetW, targetH, screenW, screenH);
-        else
-            snprintf(g_szActiveBackend, sizeof(g_szActiveBackend), "Scene FBO Zero-Copy [3K Native 100 FPS]");
-
-        pglUseProgram(g_uiFastPostProcessProgram);
-
-        // Unit 0: Color
-        pglActiveTexture(GL_TEXTURE0);
-        glEnable(GL_TEXTURE_2D);
-        glBindTexture(GL_TEXTURE_2D, sampleColorTex);
-        pglUniform1i(u_loc_fast_screenTex, 0);
-        pglUniform2f(u_loc_fast_screenSize, (float)screenW, (float)screenH);
-        pglUniform1f(u_loc_fast_time, flTime);
-
-        // Unit 1: Depth Texture
-        pglActiveTexture(GL_TEXTURE1);
-        glEnable(GL_TEXTURE_2D);
-        glBindTexture(GL_TEXTURE_2D, g_uiSceneDepthTex);
-        pglUniform1i(u_loc_fast_depthTex, 1);
-
-        // Unit 2: Custom Sky Texture
-        pglActiveTexture(GL_TEXTURE2);
-        glEnable(GL_TEXTURE_2D);
-        glBindTexture(GL_TEXTURE_2D, currentSkyTex);
-        pglUniform1i(u_loc_fast_skyTex, 2);
-
-        // Unit 3: Binary Sky Mask Texture
-        pglActiveTexture(GL_TEXTURE3);
-        glEnable(GL_TEXTURE_2D);
-        glBindTexture(GL_TEXTURE_2D, g_uiSkyMaskTex);
-        pglUniform1i(u_loc_fast_skyMaskTex, 3);
-
-        pglUniformMatrix4fv(u_loc_fast_invViewProj, 1, GL_FALSE, g_matInvViewProj);
-        pglUniform3f(u_loc_fast_camPos, g_vecCameraPos[0], g_vecCameraPos[1], g_vecCameraPos[2]);
-
-        // Sky Uniforms
-        pglUniform1i(u_loc_fast_customSkyEnable, (g_Settings.master_enable && g_Settings.custom_sky_enable && currentSkyTex != 0) ? 1 : 0);
-        pglUniform1i(u_loc_fast_skyExcludeGrading, (g_Settings.master_enable && g_Settings.sky_exclude_grading) ? 1 : 0);
-        pglUniform1i(u_loc_fast_skyMode, (int)g_Settings.custom_sky_mode);
-        pglUniform1f(u_loc_fast_skyYawOffset, s_flSkyRotationAngle);
-        pglUniform1f(u_loc_fast_skyBrightness, g_Settings.custom_sky_brightness);
-        pglUniform1f(u_loc_fast_skyHorizon, g_Settings.custom_sky_horizon);
-        pglUniform1f(u_loc_fast_skyThreshold, 0.99920f);
-
-        // Lighting & Grading
-        pglUniform1i(u_loc_fast_nightEnable, (g_Settings.master_enable && g_Settings.night_enable) ? 1 : 0);
-        pglUniform1f(u_loc_fast_nightDarkness, g_Settings.night_darkness);
-        pglUniform3f(u_loc_fast_nightTint, g_Settings.night_tint[0], g_Settings.night_tint[1], g_Settings.night_tint[2]);
-        pglUniform1f(u_loc_fast_nightGlowBoost, g_Settings.night_glow_boost);
-
-        pglUniform1i(u_loc_fast_sunsetEnable, (g_Settings.master_enable && g_Settings.sunset_enable) ? 1 : 0);
-        pglUniform1f(u_loc_fast_sunsetWarmth, g_Settings.sunset_warmth);
-        pglUniform3f(u_loc_fast_sunsetGolden, g_Settings.sunset_golden[0], g_Settings.sunset_golden[1], g_Settings.sunset_golden[2]);
-        pglUniform3f(u_loc_fast_sunsetDusk, g_Settings.sunset_dusk[0], g_Settings.sunset_dusk[1], g_Settings.sunset_dusk[2]);
-
-        pglUniform1i(u_loc_fast_asphaltEnable, (g_Settings.master_enable && g_Settings.asphalt_enable) ? 1 : 0);
-        pglUniform1f(u_loc_fast_asphaltDarkness, g_Settings.asphalt_darkness);
-        pglUniform1f(u_loc_fast_asphaltDesat, g_Settings.asphalt_desat);
-
-        pglUniform1i(u_loc_fast_gradingEnable, (g_Settings.master_enable && g_Settings.grading_enable) ? 1 : 0);
-        pglUniform1f(u_loc_fast_saturation, g_Settings.saturation);
-        pglUniform1f(u_loc_fast_contrast, g_Settings.contrast);
-        pglUniform1f(u_loc_fast_brightness, g_Settings.brightness);
-        pglUniform1f(u_loc_fast_temperature, g_Settings.temperature);
-        pglUniform1f(u_loc_fast_tint, g_Settings.tint);
-        pglUniform1f(u_loc_fast_sharpen, g_Settings.sharpen);
-        pglUniform1i(u_loc_fast_fastSharpen, g_Settings.fast_sharpen ? 1 : 0);
-
-        pglUniform1i(u_loc_fast_fogEnable, (g_Settings.master_enable && g_Settings.fog_enable) ? 1 : 0);
-        pglUniform1f(u_loc_fast_fogDensity, g_Settings.fog_density);
-        pglUniform1f(u_loc_fast_fogStart, g_Settings.fog_start);
-        pglUniform1f(u_loc_fast_fogEnd, g_Settings.fog_end);
-        pglUniform3f(u_loc_fast_fogColor, g_Settings.fog_color[0], g_Settings.fog_color[1], g_Settings.fog_color[2]);
-        pglUniform1i(u_loc_fast_fogCurve, g_Settings.fog_curve);
-        pglUniform1i(u_loc_fast_fogExcludeWorld, g_Settings.fog_exclude_world ? 1 : 0);
-        pglUniform1i(u_loc_fast_fogExcludeSky, g_Settings.fog_exclude_sky ? 1 : 0);
-        pglUniform1i(u_loc_fast_fogHeightEnable, g_Settings.fog_height_enable ? 1 : 0);
-        pglUniform1f(u_loc_fast_fogHeightStart, g_Settings.fog_height_start);
-        pglUniform1f(u_loc_fast_fogHeightEnd, g_Settings.fog_height_end);
-    }
+    bool useGridDirect = (gridActive && g_uiGridPostProcessProgram != 0);
+    snprintf(g_szActiveBackend, sizeof(g_szActiveBackend),
+             useGridDirect ? "Scene FBO Zero-Copy + Tron Grid [3K Native 100 FPS]" : "Scene FBO Zero-Copy [3K Native 100 FPS]");
+    BindAndUploadPostProcessProgram(useGridDirect, sampleColorTex, currentSkyTex, sceneW, sceneH, flTime, sunDir);
 
     // Render Fullscreen Quad to FBO 0
     glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
@@ -4795,6 +7499,22 @@ void WorldShader_ExecutePostProcess(int screenW, int screenH, bool useSavedTarge
     // Clean up states
     if (pglActiveTexture)
     {
+        pglActiveTexture(GL_TEXTURE7);
+        glBindTexture(GL_TEXTURE_2D, 0);
+        glDisable(GL_TEXTURE_2D);
+
+        pglActiveTexture(GL_TEXTURE6);
+        glBindTexture(GL_TEXTURE_2D, 0);
+        glDisable(GL_TEXTURE_2D);
+
+        pglActiveTexture(GL_TEXTURE5);
+        glBindTexture(GL_TEXTURE_2D, 0);
+        glDisable(GL_TEXTURE_2D);
+
+        pglActiveTexture(GL_TEXTURE4);
+        glBindTexture(GL_TEXTURE_2D, 0);
+        glDisable(GL_TEXTURE_2D);
+
         pglActiveTexture(GL_TEXTURE3);
         glBindTexture(GL_TEXTURE_2D, 0);
         glDisable(GL_TEXTURE_2D);
@@ -4813,6 +7533,16 @@ void WorldShader_ExecutePostProcess(int screenW, int screenH, bool useSavedTarge
     if (pglUseProgram)
         pglUseProgram(0);
 
+    // Direct Native path: render post-sky 4-layer volumetric 3D Rain/Snow + subtle specular edge droplets
+    if (WorldWeather_IsActive())
+    {
+        WorldWeather_RenderOverlay(screenW, screenH, flTime, g_uiSceneDepthTex, g_uiSkyMaskTex);
+        if (WorldWeather_ShouldRenderLensDrops())
+        {
+            WorldWeather_RenderLensDrops(screenW, screenH, flTime, 0);
+        }
+    }
+
     glMatrixMode(GL_PROJECTION);
     glPopMatrix();
     glMatrixMode(GL_MODELVIEW);
@@ -4820,6 +7550,7 @@ void WorldShader_ExecutePostProcess(int screenW, int screenH, bool useSavedTarge
 
     // Fully restore all OpenGL states (depth test, depth mask, blend, alpha test, culling, viewport)
     glPopAttrib();
+    WorldShader_SetViewportRaw(0, 0, screenW, screenH);
     glDisable(GL_DEPTH_TEST);
     glDepthMask(GL_FALSE);
 }
@@ -4957,13 +7688,34 @@ void WorldShader_InstallHooks(metahook_api_t* pAPI)
     static bool s_bHooksInstalled = false;
     if (s_bHooksInstalled) return;
 
+    bool bDrawBufInline = false;
+    bool bReadBufInline = false;
+    bool bViewportInline = false;
+
     HMODULE hOpengl = GetModuleHandleA("opengl32.dll");
     if (hOpengl)
     {
+        void* pfnDrawBuf = (void*)GetProcAddress(hOpengl, "glDrawBuffer");
+        void* pfnReadBuf = (void*)GetProcAddress(hOpengl, "glReadBuffer");
+        void* pfnViewport = (void*)GetProcAddress(hOpengl, "glViewport");
+
         if (!g_pfnOrig_glDrawBuffer)
-            g_pfnOrig_glDrawBuffer = (void (APIENTRY *)(GLenum))GetProcAddress(hOpengl, "glDrawBuffer");
+            g_pfnOrig_glDrawBuffer = (void (APIENTRY *)(GLenum))pfnDrawBuf;
         if (!g_pfnOrig_glReadBuffer)
-            g_pfnOrig_glReadBuffer = (void (APIENTRY *)(GLenum))GetProcAddress(hOpengl, "glReadBuffer");
+            g_pfnOrig_glReadBuffer = (void (APIENTRY *)(GLenum))pfnReadBuf;
+        if (!g_pfnOrig_glViewport)
+            g_pfnOrig_glViewport = (void (APIENTRY *)(GLint, GLint, GLsizei, GLsizei))pfnViewport;
+
+        // Inline hooks on opengl32.dll procs intercept BOTH qgl* pointers (via SDL_GL_GetProcAddress) and IAT callers
+        if (pAPI && pAPI->InlineHook)
+        {
+            if (pfnDrawBuf && pAPI->InlineHook(pfnDrawBuf, (void*)Hook_glDrawBuffer, (void**)&g_pfnOrig_glDrawBuffer))
+                bDrawBufInline = true;
+            if (pfnReadBuf && pAPI->InlineHook(pfnReadBuf, (void*)Hook_glReadBuffer, (void**)&g_pfnOrig_glReadBuffer))
+                bReadBufInline = true;
+            if (pfnViewport && pAPI->InlineHook(pfnViewport, (void*)Hook_glViewport, (void**)&g_pfnOrig_glViewport))
+                bViewportInline = true;
+        }
 
         // Inline hook on wglSwapBuffers for standalone / driver-direct presentation
         void* pfnWglSwap = (void*)GetProcAddress(hOpengl, "wglSwapBuffers");
@@ -4991,8 +7743,13 @@ void WorldShader_InstallHooks(metahook_api_t* pAPI)
 
     if (hEngine)
     {
-        pAPI->IATHook(hEngine, "opengl32.dll", "glDrawBuffer", (void*)Hook_glDrawBuffer, (void**)&g_pfnOrig_glDrawBuffer);
-        pAPI->IATHook(hEngine, "opengl32.dll", "glReadBuffer", (void*)Hook_glReadBuffer, (void**)&g_pfnOrig_glReadBuffer);
+        // Only install IAT hooks if opengl32.dll InlineHook did not attach (avoids overwriting InlineHook trampolines)
+        if (!bDrawBufInline)
+            pAPI->IATHook(hEngine, "opengl32.dll", "glDrawBuffer", (void*)Hook_glDrawBuffer, (void**)&g_pfnOrig_glDrawBuffer);
+        if (!bReadBufInline)
+            pAPI->IATHook(hEngine, "opengl32.dll", "glReadBuffer", (void*)Hook_glReadBuffer, (void**)&g_pfnOrig_glReadBuffer);
+        if (!bViewportInline)
+            pAPI->IATHook(hEngine, "opengl32.dll", "glViewport", (void*)Hook_glViewport, (void**)&g_pfnOrig_glViewport);
 
         // CRITICAL FIX: Hook SDL_GL_SwapWindow on hw.dll IAT to guarantee frame presentation on buffer swap
         pAPI->IATHook(hEngine, "SDL2.dll", "SDL_GL_SwapWindow", (void*)Hook_SDL_GL_SwapWindow, (void**)&g_pfnOrig_SDL_GL_SwapWindow);
@@ -5001,16 +7758,10 @@ void WorldShader_InstallHooks(metahook_api_t* pAPI)
         pAPI->IATHook(hEngine, "gdi32.dll", "SwapBuffers", (void*)Hook_SwapBuffers_IAT, (void**)&g_pfnOrig_SwapBuffers_IAT);
         pAPI->IATHook(hEngine, "opengl32.dll", "wglSwapBuffers", (void*)Hook_wglSwapBuffers_IAT, (void**)&g_pfnOrig_wglSwapBuffers_IAT);
 
-        // Install R_DrawSkyBox Inline Hook to suppress default 6-face cube when custom sky is active.
-        // NOTE: In GoldSrc hw.dll, "\x55\x8B\xEC\x81\xEC\xC0\x0B\x00\x00" is R_DrawTextureChains, which
-        // renders all world BSP surfaces (walls, floors, ceilings). Hooking R_DrawTextureChains directly
-        // caused the entire world geometry to be suppressed when custom sky was active!
-        // The real R_DrawSkyBox is called from R_DrawTextureChains near the end of the function (via 'call rel32').
-        // We find R_DrawTextureChains first, then parse the call instruction to resolve the real R_DrawSkyBox.
+        // Install R_DrawSkyChain Inline Hook (HL25 hw.dll RVA 0x2513c0) for deterministic skybox stencil tagging & custom sky rendering.
         if (pAPI->InlineHook)
         {
-            void* pfnSky = NULL;
-            void* pfnTexChains = NULL;
+            void* pfnSkyChain = NULL;
             void* pBase = (pAPI->GetEngineBase) ? pAPI->GetEngineBase() : (void*)hEngine;
             DWORD dwSize = (pAPI->GetEngineSize) ? pAPI->GetEngineSize() : 0;
             if (!dwSize && hEngine)
@@ -5019,56 +7770,38 @@ void WorldShader_InstallHooks(metahook_api_t* pAPI)
                 dwSize = nt->OptionalHeader.SizeOfImage;
             }
 
-            const char sigTexChains[] = "\x55\x8B\xEC\x81\xEC\xC0\x0B\x00\x00";
-            if (pBase && dwSize > 0)
+            if (pBase && dwSize > 32)
             {
-                if (pAPI->SearchPattern)
+                static const BYTE kSkyChainPat[] = {
+                    0x55, 0x8B, 0xEC, 0x81, 0xEC, 0x10, 0x03, 0x00, 0x00,
+                    0xA1, 0x00, 0x00, 0x00, 0x00,
+                    0x33, 0xC5, 0x89, 0x45, 0xFC, 0x53, 0x8B, 0x5D, 0x08, 0xE8
+                };
+                static const char kSkyChainMask[] = "xxxxxxxxxx????xxxxxxxxxx";
+                BYTE* base = (BYTE*)pBase;
+                const DWORD patLen = (DWORD)sizeof(kSkyChainPat);
+                for (DWORD i = 0; i <= dwSize - patLen; i++)
                 {
-                    pfnTexChains = pAPI->SearchPattern(pBase, dwSize, sigTexChains, 9);
-                }
-                if (!pfnTexChains)
-                {
-                    BYTE* base = (BYTE*)pBase;
-                    for (DWORD i = 0; i < dwSize - 10; i++)
+                    bool match = true;
+                    for (DWORD j = 0; j < patLen; j++)
                     {
-                        if (base[i] == 0x55 && base[i+1] == 0x8B && base[i+2] == 0xEC &&
-                            base[i+3] == 0x81 && base[i+4] == 0xEC && base[i+5] == 0xC0 &&
-                            base[i+6] == 0x0B && base[i+7] == 0x00 && base[i+8] == 0x00)
+                        if (kSkyChainMask[j] == 'x' && base[i + j] != kSkyChainPat[j])
                         {
-                            pfnTexChains = base + i;
+                            match = false;
                             break;
                         }
                     }
-                }
-            }
-
-            if (pfnTexChains && pBase && dwSize > 0)
-            {
-                BYTE* pScan = (BYTE*)pfnTexChains;
-                BYTE* pBaseByte = (BYTE*)pBase;
-                // Scan for the unique call to R_DrawSkyBox within R_DrawTextureChains (preceded by add esp, 4: 83 C4 04 E8)
-                for (DWORD i = 0; i < 0x500; i++)
-                {
-                    if (pScan[i] == 0x83 && pScan[i+1] == 0xC4 && pScan[i+2] == 0x04 && pScan[i+3] == 0xE8)
+                    if (match)
                     {
-                        int32_t rel = *(int32_t*)(pScan + i + 4);
-                        BYTE* target = (pScan + i + 3) + 5 + rel;
-                        if (target >= pBaseByte && target < pBaseByte + dwSize - 32)
-                        {
-                            if (target[0] == 0x55 && target[1] == 0x8B && target[2] == 0xEC &&
-                                target[3] == 0x83 && target[4] == 0xEC && target[5] == 0x28)
-                            {
-                                pfnSky = (void*)target;
-                                break;
-                            }
-                        }
+                        pfnSkyChain = base + i;
+                        break;
                     }
                 }
             }
 
-            if (pfnSky)
+            if (pfnSkyChain)
             {
-                pAPI->InlineHook(pfnSky, (void*)Hook_R_DrawSkyBox, (void**)&g_pfnOrig_R_DrawSkyBox);
+                pAPI->InlineHook(pfnSkyChain, (void*)Hook_R_DrawSkyChain, (void**)&g_pfnOrig_R_DrawSkyChain);
             }
 
             // HL25 hw.dll GL_EndRendering hook: flush Scene FBO into engine s_BackBufferFBO/s_MSAAFBO
@@ -5106,6 +7839,37 @@ void WorldShader_InstallHooks(metahook_api_t* pAPI)
                 if (pfnEndRendering)
                 {
                     pAPI->InlineHook(pfnEndRendering, (void*)Hook_GL_EndRendering, (void**)&g_pfnOrig_GL_EndRendering);
+                }
+
+                // HL25 hw.dll R_DrawBrushModel hook (RVA 0x249960): stencil-tag opaque BSP brush entities (bit 0x04)
+                static const BYTE kBrushModelPat[] = {
+                    0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x5C, 0xA1,
+                    0x00, 0x00, 0x00, 0x00,
+                    0x33, 0xC5, 0x89, 0x45, 0xFC, 0x56, 0x57, 0x8B, 0x7D, 0x08, 0x0F, 0x57, 0xC9
+                };
+                static const char kBrushModelMask[] = "xxxxxxx????xxxxxxxxxxxxx";
+                void* pfnBrushModel = NULL;
+                const DWORD brushPatLen = (DWORD)sizeof(kBrushModelPat);
+                for (DWORD i = 0; i <= dwSize - brushPatLen; i++)
+                {
+                    bool match = true;
+                    for (DWORD j = 0; j < brushPatLen; j++)
+                    {
+                        if (kBrushModelMask[j] == 'x' && base[i + j] != kBrushModelPat[j])
+                        {
+                            match = false;
+                            break;
+                        }
+                    }
+                    if (match)
+                    {
+                        pfnBrushModel = base + i;
+                        break;
+                    }
+                }
+                if (pfnBrushModel)
+                {
+                    pAPI->InlineHook(pfnBrushModel, (void*)Hook_R_DrawBrushModel, (void**)&g_pfnOrig_R_DrawBrushModel);
                 }
             }
         }

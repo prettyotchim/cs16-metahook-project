@@ -51,7 +51,13 @@
 #define CSW_KNIFE       29
 #define CSW_P90         30
 
-#define OBS_IN_EYE      4
+#define OBS_NONE         0
+#define OBS_CHASE_LOCKED 1
+#define OBS_CHASE_FREE   2
+#define OBS_ROAMING      3
+#define OBS_IN_EYE       4
+#define OBS_MAP_FREE     5
+#define OBS_MAP_CHASE    6
 
 // Primary Crosshair CVars
 static cvar_t *ch_enable = NULL;
@@ -138,6 +144,28 @@ static float g_flLastTracerTime = 0.0f;
 static int   g_iTracerCount = 0;
 static bool  g_bHasTracerHit = false;
 
+// Recoil crosshair animation & fade state (reset cleanly on respawn / ResetHUD / VidInit)
+static float g_flCurrentRecoilX = -1.0f;
+static float g_flCurrentRecoilY = -1.0f;
+static float g_flRecoilLastFrameTime = 0.0f;
+static int   g_iLastRecoilTracerCount = 0;
+static float g_flRecoilAlpha = -1.0f;
+
+// Immediate respawn state tracking (bridges ResetHUD/Health -> next HUD_TxferPredictionData)
+static bool  g_bRespawnPending = false;
+static float g_flRespawnPendingUntil = 0.0f;
+
+static void Crosshair_ResetRecoilState(void)
+{
+	g_flCurrentRecoilX = -1.0f;
+	g_flCurrentRecoilY = -1.0f;
+	g_flRecoilLastFrameTime = 0.0f;
+	g_iLastRecoilTracerCount = g_iTracerCount;
+	g_flRecoilAlpha = -1.0f;
+	g_bHasTracerHit = false;
+	g_flLastTracerTime = 0.0f;
+}
+
 static void* g_pfnDrawCrosshair = NULL;
 static BYTE g_bOriginalByte = 0x55;
 static bool g_bDefaultCrosshairHooked = false;
@@ -189,6 +217,87 @@ static int __MsgFunc_Damage(const char *pszName, int iSize, void *pbuf)
 	return 0;
 }
 
+// UserMessage Hook for ResetHUD (player spawn / round reset -> immediate alive state on frame 0)
+static pfnUserMsgHook g_pfnOrigResetHUD = NULL;
+static int __MsgFunc_ResetHUD(const char *pszName, int iSize, void *pbuf)
+{
+	g_ClientData.deadflag = 0;
+	if (g_ClientData.health <= 0.0f)
+		g_ClientData.health = 100.0f;
+	g_ClientData.iuser1 = OBS_NONE;
+	if (g_ClientData.fov > 0.0f && g_ClientData.fov < 45.0f)
+		g_ClientData.fov = 90.0f;
+	memset(g_ClientData.punchangle, 0, sizeof(g_ClientData.punchangle));
+
+	float curTime = gEngfuncs.GetClientTime ? (float)gEngfuncs.GetClientTime() : 0.0f;
+	g_bRespawnPending = true;
+	g_flRespawnPendingUntil = curTime + 0.25f;
+	Crosshair_ResetRecoilState();
+
+	if (g_pfnOrigResetHUD)
+		return g_pfnOrigResetHUD(pszName, iSize, pbuf);
+	return 0;
+}
+
+// UserMessage Hook for Health (immediate HP / alive detection on respawn)
+static pfnUserMsgHook g_pfnOrigHealth = NULL;
+static int __MsgFunc_Health(const char *pszName, int iSize, void *pbuf)
+{
+	if (pbuf && iSize >= 1)
+	{
+		const unsigned char *b = (const unsigned char *)pbuf;
+		int hp = (int)b[0];
+		bool wasDead = (g_ClientData.deadflag != 0 || g_ClientData.health <= 0.0f);
+		g_ClientData.health = (float)hp;
+
+		if (hp > 0)
+		{
+			g_ClientData.deadflag = 0;
+			if (wasDead)
+			{
+				g_ClientData.iuser1 = OBS_NONE;
+				float curTime = gEngfuncs.GetClientTime ? (float)gEngfuncs.GetClientTime() : 0.0f;
+				g_bRespawnPending = true;
+				g_flRespawnPendingUntil = curTime + 0.25f;
+				Crosshair_ResetRecoilState();
+			}
+		}
+		else
+		{
+			g_bRespawnPending = false;
+			g_flRespawnPendingUntil = 0.0f;
+		}
+	}
+
+	if (g_pfnOrigHealth)
+		return g_pfnOrigHealth(pszName, iSize, pbuf);
+	return 0;
+}
+
+// UserMessage Hook for DeathMsg (immediate death detection for local player)
+static pfnUserMsgHook g_pfnOrigDeathMsg = NULL;
+static int __MsgFunc_DeathMsg(const char *pszName, int iSize, void *pbuf)
+{
+	if (pbuf && iSize >= 2)
+	{
+		const unsigned char *data = (const unsigned char *)pbuf;
+		int victim = (int)data[1];
+		cl_entity_t *pLocal = gEngfuncs.GetLocalPlayer ? gEngfuncs.GetLocalPlayer() : NULL;
+		if (pLocal && victim == pLocal->index)
+		{
+			g_bRespawnPending = false;
+			g_flRespawnPendingUntil = 0.0f;
+			g_ClientData.deadflag = 1;
+			g_ClientData.health = 0.0f;
+			g_bHasTracerHit = false;
+		}
+	}
+
+	if (g_pfnOrigDeathMsg)
+		return g_pfnOrigDeathMsg(pszName, iSize, pbuf);
+	return 0;
+}
+
 // Intercept DirectorMessage (DRC_CMD_MESSAGE = 6) used by custom_fog.sma (send_dhud_reliable / send_dhud_tracer)
 void Crosshair_DirectorMessage(int iSize, void *pbuf)
 {
@@ -199,10 +308,15 @@ void Crosshair_DirectorMessage(int iSize, void *pbuf)
 	// Director message layout: data[0] is command opcode (DRC_CMD_MESSAGE = 6)
 	if (data[0] == 6)
 	{
-		// 0. Ignore Valorant Combat Report packets (handled by valorant_hud.dll)
+		// 0. Ignore Valorant Combat Report & game-mode/upgrade packets (handled by valorant_hud / spec_xray)
 		for (int i = 1; i <= iSize - 5; i++)
 		{
-			if (data[i] == 'V' && data[i + 1] == 'R' && data[i + 2] == 'E' && data[i + 3] == 'P')
+			if ((data[i] == 'V' && data[i + 1] == 'R' && data[i + 2] == 'E' && data[i + 3] == 'P') ||
+				memcmp(data + i, "DMKP:", 5) == 0 ||
+				memcmp(data + i, "VIPB:", 5) == 0 ||
+				memcmp(data + i, "RETK:", 5) == 0 ||
+				memcmp(data + i, "ESCA:", 5) == 0 ||
+				memcmp(data + i, "ESCB:", 5) == 0)
 				return;
 		}
 
@@ -461,12 +575,15 @@ void Crosshair_Init(void)
 	gEngfuncs.pfnAddCommand("dmg_test", Cmd_Damage_Test);
 	gEngfuncs.pfnAddCommand("damage_test", Cmd_Damage_Test);
 
-	// Hook in-game chat to trigger GUI on /crosshair
+	// Hook in-game chat and player lifecycle user messages
 	if (g_pMetaHookAPI && g_pMetaHookAPI->HookUserMsg)
 	{
-		g_pfnOrigSayText = g_pMetaHookAPI->HookUserMsg("SayText", __MsgFunc_SayText);
-		g_pfnOrigMetaDmg = g_pMetaHookAPI->HookUserMsg("MetaDmg", __MsgFunc_MetaDmg);
-		g_pfnOrigDamage  = g_pMetaHookAPI->HookUserMsg("Damage", __MsgFunc_Damage);
+		g_pfnOrigSayText  = g_pMetaHookAPI->HookUserMsg("SayText", __MsgFunc_SayText);
+		g_pfnOrigMetaDmg  = g_pMetaHookAPI->HookUserMsg("MetaDmg", __MsgFunc_MetaDmg);
+		g_pfnOrigDamage   = g_pMetaHookAPI->HookUserMsg("Damage", __MsgFunc_Damage);
+		g_pfnOrigResetHUD = g_pMetaHookAPI->HookUserMsg("ResetHUD", __MsgFunc_ResetHUD);
+		g_pfnOrigHealth   = g_pMetaHookAPI->HookUserMsg("Health", __MsgFunc_Health);
+		g_pfnOrigDeathMsg = g_pMetaHookAPI->HookUserMsg("DeathMsg", __MsgFunc_DeathMsg);
 	}
 
 	memset(&g_ClientData, 0, sizeof(g_ClientData));
@@ -1484,6 +1601,9 @@ static void MotionBlur_ExecutePass(void)
 void Crosshair_VidInit(void)
 {
 	g_iLastHideState = -1;
+	g_bRespawnPending = false;
+	g_flRespawnPendingUntil = 0.0f;
+	Crosshair_ResetRecoilState();
 	MotionBlur_ShutdownGL();
 	g_bHasPrevCamState = false;
 	CrosshairGUI_VidInit();
@@ -1494,6 +1614,8 @@ void Crosshair_Reset(void)
 	CrosshairGUI_Close();
 	g_bHasClientData = false;
 	g_bHasRefParams = false;
+	g_bRespawnPending = false;
+	g_flRespawnPendingUntil = 0.0f;
 	g_bHasTracerHit = false;
 	g_bHasPrevCamState = false;
 	g_bHasPreRefdefAngles = false;
@@ -1511,6 +1633,7 @@ void Crosshair_Reset(void)
 	g_ClientData.health = 100.0f;
 	g_ClientData.deadflag = 0;
 	g_ClientData.iuser1 = 0;
+	Crosshair_ResetRecoilState();
 }
 
 void Crosshair_PreCalcRefdef(struct ref_params_s *pparams)
@@ -1608,7 +1731,27 @@ void Crosshair_TxferPredictionData(struct clientdata_s *pcd)
 {
 	if (pcd)
 	{
-		memcpy(&g_ClientData, pcd, sizeof(g_ClientData));
+		bool pcdAlive = (pcd->deadflag == 0 && pcd->health > 0.0f);
+		if (pcdAlive)
+		{
+			g_bRespawnPending = false;
+			g_flRespawnPendingUntil = 0.0f;
+			memcpy(&g_ClientData, pcd, sizeof(g_ClientData));
+		}
+		else if (g_bRespawnPending && gEngfuncs.GetClientTime && (float)gEngfuncs.GetClientTime() < g_flRespawnPendingUntil)
+		{
+			float savedHealth = g_ClientData.health;
+			memcpy(&g_ClientData, pcd, sizeof(g_ClientData));
+			g_ClientData.deadflag = 0;
+			g_ClientData.health = (savedHealth > 0.0f) ? savedHealth : 100.0f;
+			g_ClientData.iuser1 = OBS_NONE;
+		}
+		else
+		{
+			g_bRespawnPending = false;
+			g_flRespawnPendingUntil = 0.0f;
+			memcpy(&g_ClientData, pcd, sizeof(g_ClientData));
+		}
 		g_bHasClientData = true;
 	}
 }
@@ -1915,6 +2058,33 @@ void Crosshair_Redraw(float time, int intermission)
 	// Render In-Game GUI Overlay if active
 	CrosshairGUI_Render(time);
 
+	// Fill the hardcoded center gap left by CS 1.6 HL25 CHudSniperScope::Draw()
+	// (client_orig.dll calls GetProportionalScaledValue(10) and draws 1px black lines
+	//  at x = w/2 - 1 and y = h/2 + 1 with a ±gap hole around the center).
+	if (intermission == 0 && g_bHasClientData && g_ClientData.fov > 0.0f && g_ClientData.fov < 45.0f)
+	{
+		bool isDead = (g_ClientData.deadflag != 0 || g_ClientData.health <= 0.0f);
+		bool inScopeView = (!isDead && g_ClientData.iuser1 == OBS_NONE) || (g_ClientData.iuser1 == OBS_IN_EYE);
+		if (inScopeView)
+		{
+			SCREENINFO sc;
+			memset(&sc, 0, sizeof(sc));
+			sc.iSize = sizeof(sc);
+			gEngfuncs.pfnGetScreenInfo(&sc);
+			if (sc.iWidth > 0 && sc.iHeight > 0)
+			{
+				int bx = sc.iWidth / 2;
+				int by = sc.iHeight / 2;
+				int gap = (int)(10.0f * ((float)sc.iHeight / 480.0f)) + 6;
+				if (gap < 16) gap = 16;
+
+				// Exact 1px match to client_orig.dll vertical (x = bx-1) and horizontal (y = by+1) lines
+				DrawBox(bx - 1, by - gap, 1, gap * 2, 0, 0, 0, 255);
+				DrawBox(bx - gap, by + 1, gap * 2, 1, 0, 0, 0, 255);
+			}
+		}
+	}
+
 	if (!ch_enable || ch_enable->value <= 0.0f)
 		return;
 
@@ -1933,22 +2103,30 @@ void Crosshair_Redraw(float time, int intermission)
 			if (!ch_spectator || ch_spectator->value <= 0.0f)
 				return;
 
-			if (g_ClientData.iuser1 != OBS_IN_EYE)
+			int obsMode = g_ClientData.iuser1;
+			if (obsMode != OBS_NONE &&
+				obsMode != OBS_CHASE_LOCKED &&
+				obsMode != OBS_CHASE_FREE &&
+				obsMode != OBS_ROAMING &&
+				obsMode != OBS_IN_EYE)
 				return;
 		}
 
-		int weaponId = g_ClientData.m_iId;
-		bool isSniper = (weaponId == CSW_AWP || weaponId == CSW_SCOUT || weaponId == CSW_G3SG1 || weaponId == CSW_SG550);
+		if (!isDead || g_ClientData.iuser1 == OBS_IN_EYE)
+		{
+			int weaponId = g_ClientData.m_iId;
+			bool isSniper = (weaponId == CSW_AWP || weaponId == CSW_SCOUT || weaponId == CSW_G3SG1 || weaponId == CSW_SG550);
 
-		if (g_ClientData.fov > 0.0f && g_ClientData.fov < 45.0f)
-		{
-			if (!ch_sniper || ch_sniper->value <= 0.0f)
-				return;
-		}
-		else if (isSniper && (weaponId == CSW_AWP || weaponId == CSW_SCOUT))
-		{
-			if (!ch_sniper_crosshair || ch_sniper_crosshair->value <= 0.0f)
-				return;
+			if (g_ClientData.fov > 0.0f && g_ClientData.fov < 45.0f)
+			{
+				if (!ch_sniper || ch_sniper->value <= 0.0f)
+					return;
+			}
+			else if (isSniper && (weaponId == CSW_AWP || weaponId == CSW_SCOUT))
+			{
+				if (!ch_sniper_crosshair || ch_sniper_crosshair->value <= 0.0f)
+					return;
+			}
 		}
 	}
 
@@ -2098,20 +2276,15 @@ void Crosshair_Redraw(float time, int intermission)
 	// 2. Draw Second Dynamic Recoil Crosshair (Follow Recoil)
 	if (ch_recoil && ch_recoil->value > 0.0f)
 	{
-		static float s_flCurrentRecoilX = -1.0f;
-		static float s_flCurrentRecoilY = -1.0f;
-		static float s_flLastFrameTime = 0.0f;
-		static int   s_iLastTracerCount = 0;
-
 		float curTime = (float)gEngfuncs.GetClientTime();
-		float dt = time - s_flLastFrameTime;
+		float dt = time - g_flRecoilLastFrameTime;
 		if (dt <= 0.0f || dt > 0.1f) dt = 0.016f;
-		s_flLastFrameTime = time;
+		g_flRecoilLastFrameTime = time;
 
-		if (s_flCurrentRecoilX < 0.0f)
+		if (g_flCurrentRecoilX < 0.0f)
 		{
-			s_flCurrentRecoilX = (float)cx;
-			s_flCurrentRecoilY = (float)cy;
+			g_flCurrentRecoilX = (float)cx;
+			g_flCurrentRecoilY = (float)cy;
 		}
 
 		float fov = (g_ClientData.fov > 0.0f) ? g_ClientData.fov : 90.0f;
@@ -2123,8 +2296,8 @@ void Crosshair_Redraw(float time, int intermission)
 		float target_rx = (float)cx;
 		float target_ry = (float)cy;
 		bool bIsShooting = false;
-		bool bNewTracerShot = (g_iTracerCount != s_iLastTracerCount);
-		s_iLastTracerCount = g_iTracerCount;
+		bool bNewTracerShot = (g_iTracerCount != g_iLastRecoilTracerCount);
+		g_iLastRecoilTracerCount = g_iTracerCount;
 
 		float timeSinceTracer = curTime - g_flLastTracerTime;
 
@@ -2181,13 +2354,13 @@ void Crosshair_Redraw(float time, int intermission)
 			{
 				// Fluid, organic animation between bullet recoil positions (no lag, 38/sec covers ~80% in 40ms)
 				float factor = 1.0f - expf(-smoothSpeed * dt);
-				s_flCurrentRecoilX += (target_rx - s_flCurrentRecoilX) * factor;
-				s_flCurrentRecoilY += (target_ry - s_flCurrentRecoilY) * factor;
+				g_flCurrentRecoilX += (target_rx - g_flCurrentRecoilX) * factor;
+				g_flCurrentRecoilY += (target_ry - g_flCurrentRecoilY) * factor;
 			}
 			else
 			{
-				s_flCurrentRecoilX = target_rx;
-				s_flCurrentRecoilY = target_ry;
+				g_flCurrentRecoilX = target_rx;
+				g_flCurrentRecoilY = target_ry;
 			}
 		}
 		else
@@ -2195,18 +2368,18 @@ void Crosshair_Redraw(float time, int intermission)
 			// Firing stopped: crisp, smooth decay back to center (NO twitching or lingering!)
 			float returnSpeed = 22.0f;
 			float factor = 1.0f - expf(-returnSpeed * dt);
-			s_flCurrentRecoilX += ((float)cx - s_flCurrentRecoilX) * factor;
-			s_flCurrentRecoilY += ((float)cy - s_flCurrentRecoilY) * factor;
+			g_flCurrentRecoilX += ((float)cx - g_flCurrentRecoilX) * factor;
+			g_flCurrentRecoilY += ((float)cy - g_flCurrentRecoilY) * factor;
 
-			if (fabsf(s_flCurrentRecoilX - (float)cx) < 0.5f && fabsf(s_flCurrentRecoilY - (float)cy) < 0.5f)
+			if (fabsf(g_flCurrentRecoilX - (float)cx) < 0.5f && fabsf(g_flCurrentRecoilY - (float)cy) < 0.5f)
 			{
-				s_flCurrentRecoilX = (float)cx;
-				s_flCurrentRecoilY = (float)cy;
+				g_flCurrentRecoilX = (float)cx;
+				g_flCurrentRecoilY = (float)cy;
 			}
 		}
 
-		int rx = (int)(s_flCurrentRecoilX + 0.5f);
-		int ry = (int)(s_flCurrentRecoilY + 0.5f);
+		int rx = (int)(g_flCurrentRecoilX + 0.5f);
+		int ry = (int)(g_flCurrentRecoilY + 0.5f);
 
 		if (rx < 0) rx = 0;
 		if (rx >= scrinfo.iWidth) rx = scrinfo.iWidth - 1;
@@ -2296,12 +2469,18 @@ void Crosshair_Redraw(float time, int intermission)
 		if (rec_a < 0) rec_a = 0; if (rec_a > 255) rec_a = 255;
 
 		// Smooth alpha fade in/out so the recoil crosshair doesn't pop in abruptly
-		static float s_flRecoilAlpha = 0.0f;
 		float maxAlpha = (float)rec_a;
 		float targetAlpha = (hideIdle && !bIsShooting && !hasRecoil) ? 0.0f : maxAlpha;
-		float alphaSpeed = bIsShooting ? 35.0f : 18.0f;
-		s_flRecoilAlpha += (targetAlpha - s_flRecoilAlpha) * (1.0f - expf(-alphaSpeed * dt));
-		int drawAlpha = (int)(s_flRecoilAlpha + 0.5f);
+		if (g_flRecoilAlpha < 0.0f)
+		{
+			g_flRecoilAlpha = targetAlpha;
+		}
+		else
+		{
+			float alphaSpeed = bIsShooting ? 35.0f : 18.0f;
+			g_flRecoilAlpha += (targetAlpha - g_flRecoilAlpha) * (1.0f - expf(-alphaSpeed * dt));
+		}
+		int drawAlpha = (int)(g_flRecoilAlpha + 0.5f);
 		if (drawAlpha < 0) drawAlpha = 0;
 		if (drawAlpha > 255) drawAlpha = 255;
 

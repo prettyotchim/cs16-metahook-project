@@ -37,6 +37,114 @@ void DrawTab_Visuals(float scale, HWND hGameWnd, bool* pbWaitingTPKey, bool* pbW
     Tac_Segmented("##vis_subtabs", &s_iSubTabVisuals, subTabs, 3, 28.0f);
     ImGui::Dummy(ImVec2(1.0f, 6.0f * scale));
 
+    // Pinned, non-scrolling X-Ray Target Filter bar (applies to Player ESP and Chams / Glow)
+    if (s_iSubTabVisuals == 0 || s_iSubTabVisuals == 1)
+    {
+        const TacPalette& p = MasterTheme_GetPalette();
+        bool bHumansOnly = GetCVarBool("spec_xray_humans_only", false);
+
+        float barW = ImMax(1.0f, ImGui::GetContentRegionAvail().x);
+        float barH = 44.0f * scale;
+        float rounding = 2.0f * scale;
+        ImVec2 barPos = ImGui::GetCursorScreenPos();
+        ImVec2 barMax(barPos.x + barW, barPos.y + barH);
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+
+        // Hard offset drop shadow (matches Tac_EndModuleCard)
+        float shOff = 3.0f * scale;
+        dl->AddRectFilled(
+            ImVec2(barPos.x + shOff, barPos.y + shOff),
+            ImVec2(barMax.x + shOff, barMax.y + shOff),
+            ImGui::ColorConvertFloat4ToU32(p.ShadowHard),
+            rounding);
+
+        // Panel background + subtle accent tint wash when active
+        dl->AddRectFilled(barPos, barMax, ImGui::ColorConvertFloat4ToU32(p.Panel), rounding);
+        if (bHumansOnly)
+        {
+            ImVec4 tint = p.Accent;
+            tint.w = MasterTheme_IsDark() ? 0.10f : 0.08f;
+            dl->AddRectFilled(barPos, barMax, ImGui::ColorConvertFloat4ToU32(tint), rounding);
+        }
+
+        // Crisp border & left accent indicator strip
+        ImU32 borderCol = ImGui::ColorConvertFloat4ToU32(bHumansOnly ? p.Accent : p.BorderInk);
+        ImU32 stripCol  = ImGui::ColorConvertFloat4ToU32(bHumansOnly ? p.Accent : p.Muted);
+        dl->AddRect(barPos, barMax, borderCol, rounding, 0, bHumansOnly ? 1.8f : 1.5f);
+        dl->AddRectFilled(barPos, ImVec2(barPos.x + 4.0f * scale, barMax.y), stripCol);
+
+        // 1px top inner bevel
+        dl->AddLine(
+            ImVec2(barPos.x + 4.0f * scale, barPos.y + 1.0f),
+            ImVec2(barMax.x - 1.0f, barPos.y + 1.0f),
+            ImGui::ColorConvertFloat4ToU32(p.Bevel), 1.0f);
+
+        // Right-aligned segmented switch
+        float padR = 10.0f * scale;
+        float segW = barW * 0.38f;
+        if (segW < 220.0f * scale) segW = 220.0f * scale;
+        if (segW > 290.0f * scale) segW = 290.0f * scale;
+        if (segW > barW * 0.56f) segW = ImMax(1.0f, barW * 0.56f);
+        float segH = 26.0f;
+        float segX = barMax.x - padR - segW;
+        float segY = barPos.y + (barH - segH * scale) * 0.5f;
+
+        // Left text stack (title + concise status hint)
+        float textX = barPos.x + 14.0f * scale;
+        float maxTextW = ImMax(1.0f, segX - textX - 14.0f * scale);
+
+        ImFont* boldFont = MasterTheme_GetFontBold();
+        if (!boldFont) boldFont = ImGui::GetFont();
+        ImFont* regFont = MasterTheme_GetFontRegular();
+        if (!regFont) regFont = ImGui::GetFont();
+
+        const char* titleTxt = Loc("ФИЛЬТР ЦЕЛЕЙ X-RAY", "X-RAY TARGET FILTER");
+        const char* descTxt = bHumansOnly
+            ? Loc("Боксы, скелет, лучи и Glow скрыты на ботах", "Boxes, skeleton, rays & Glow hidden on bots")
+            : Loc("X-Ray и Glow отображаются на людях и ботах", "X-Ray & Glow shown on humans and bots");
+
+        float titleY = barPos.y + 6.0f * scale;
+        float descY  = barPos.y + 24.0f * scale;
+        float titleSize = boldFont->FontSize;
+        float descSize  = ImMin(regFont->FontSize, 12.5f * scale);
+
+        Tac_DrawTruncatedText(
+            dl, boldFont, titleSize,
+            ImVec2(textX, titleY), maxTextW,
+            ImGui::ColorConvertFloat4ToU32(bHumansOnly ? p.Accent : p.Ink),
+            titleTxt);
+
+        Tac_DrawTruncatedText(
+            dl, regFont, descSize,
+            ImVec2(textX, descY), maxTextW,
+            ImGui::ColorConvertFloat4ToU32(p.InkSoft),
+            descTxt);
+
+        // Place segmented switch inside the bar with zero child padding
+        ImGui::SetCursorScreenPos(ImVec2(segX, segY));
+        int filterIdx = bHumansOnly ? 1 : 0;
+        const char* filterItems[] = {
+            Loc("ВСЕ", "ALL"),
+            Loc("ТОЛЬКО ЛЮДИ", "HUMANS ONLY")
+        };
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 0.0f));
+        if (ImGui::BeginChild("##xray_target_filter_seg", ImVec2(segW, segH * scale), false,
+                              ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoBackground))
+        {
+            if (Tac_Segmented("##xray_humans_only_seg", &filterIdx, filterItems, 2, segH))
+            {
+                SetCVarBool("spec_xray_humans_only", (filterIdx == 1));
+            }
+        }
+        ImGui::EndChild();
+        ImGui::PopStyleVar(2);
+
+        // Advance layout cursor cleanly below the banner + shadow
+        ImGui::SetCursorScreenPos(ImVec2(barPos.x, barMax.y + 8.0f * scale));
+        ImGui::Dummy(ImVec2(barW, 1.0f));
+    }
+
     float wsW = ImMax(1.0f, ImGui::GetContentRegionAvail().x);
     float availH = ImMax(1.0f, ImGui::GetContentRegionAvail().y);
     float gapW = 14.0f * scale;
@@ -336,6 +444,18 @@ void DrawTab_Visuals(float scale, HWND hGameWnd, bool* pbWaitingTPKey, bool* pbW
                     MasterMenu_MarkDirty(true);
                 }
 
+                bool bLockVmFov = GetCVarBool("spec_custom_fov_lock_vm", false);
+                if (Tac_Toggle(Loc("Не отдалять руки (FOV 90°)", "Lock Viewmodel Distance (90°)"), &bLockVmFov))
+                {
+                    SetCVarBool("spec_custom_fov_lock_vm", bLockVmFov);
+                    MasterMenu_MarkDirty(true);
+                }
+                if (ImGui::IsItemHovered())
+                {
+                    ImGui::SetTooltip("%s", Loc("При высоком FOV руки и оружие остаются на стандартной дистанции (90°)",
+                                                "Keep arms and weapon at standard distance (90°) at high FOV"));
+                }
+
                 if (!bCustomFov)
                     ImGui::EndDisabled();
             }
@@ -349,9 +469,14 @@ void DrawTab_Visuals(float scale, HWND hGameWnd, bool* pbWaitingTPKey, bool* pbW
                 if (Tac_Toggle(Loc("Включить вид от 3-го лица", "Enable Third-Person View"), &bTp))
                     SetCVarBool("spec_tp", bTp);
 
-                int tpKey = GetCVarInt("spec_tp_key", 86);
+                int tpKey = GetCVarInt("spec_tp_key", 69);
                 char tpKeyDisp[64] = { 0 };
-                FormatVKDisplay(tpKey, tpKeyDisp, sizeof(tpKeyDisp));
+                if (tpKey > 0)
+                    FormatVKDisplay(tpKey, tpKeyDisp, sizeof(tpKeyDisp));
+                else if (g_ServerAbilities[5].boundKey[0])
+                    FormatKeyDisplay(g_ServerAbilities[5].boundKey, tpKeyDisp, sizeof(tpKeyDisp));
+                else
+                    FormatKeyDisplay("", tpKeyDisp, sizeof(tpKeyDisp));
                 bool bWaitingTP = (pbWaitingTPKey != nullptr) && *pbWaitingTPKey;
                 bool bClearTP = false;
                 if (Tac_KeybindRow("tp_toggle_key", Loc("Клавиша 3-го лица", "Third-Person Key"), tpKeyDisp, bWaitingTP, &bClearTP))
@@ -361,9 +486,7 @@ void DrawTab_Visuals(float scale, HWND hGameWnd, bool* pbWaitingTPKey, bool* pbW
                 }
                 if (bClearTP)
                 {
-                    SetCVarInt("spec_tp_key", 0);
-                    SetCVarInt("spec_tp_key_mods", 0);
-                    ExecCmd("spec_tp_key 0");
+                    MasterMenu_SyncThirdPersonFromVK(0);
                 }
 
                 int swapKey = GetCVarInt("spec_tp_swap_key", 72);

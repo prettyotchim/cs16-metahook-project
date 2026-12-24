@@ -242,6 +242,7 @@ int  ValorantEndScreen_FindSlotByPlayerId(int playerId);
 void ValorantEndScreen_GetSlotFacingYaw(int slotIdx, float &outYaw);
 void ValorantEndScreen_GetSlotFeetWorld(int slotIdx, float outFeet[3]);
 void ValorantEndScreen_ApplyBoneEmote(int slotIdx, void *pHdrVoid, float (*boneMat)[3][4]);
+void ValorantEndScreen_ResetDebugLog(void);
 
 bool ValorantHUD_IsPlayerBot(int playerIndex);
 void ValorantHUD_AddKillNotice(const char* killer, const char* victim, const char* weapon, int killerId, int victimId, int kTeam, int vTeam, bool isHs, bool isLocal, int streak, int isKillerBot = -1, int isVictimBot = -1);

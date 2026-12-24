@@ -2,17 +2,19 @@
 setlocal
 
 :: Detect GCC location
+if not "%GCC%"=="" goto GCC_OK
 if exist "C:\w64devkit\w64devkit\bin\g++.exe" (
-    set GCC=C:\w64devkit\w64devkit\bin\g++.exe
+    if "%GCC%"=="" set GCC=C:\w64devkit\w64devkit\bin\g++.exe
 ) else if exist "C:\w64devkit\bin\g++.exe" (
     set GCC=C:\w64devkit\bin\g++.exe
 ) else (
     echo [ERROR] GCC compiler not found in C:\w64devkit
     exit /b 1
 )
+:GCC_OK
 
-set SDK=C:\MetaHookSDK
-set OUT=C:\Program Files (x86)\Steam\steamapps\common\Half-Life\cstrike\metahook\plugins\master_menu.dll
+if "%SDK%"=="" set SDK=C:\MetaHookSDK
+if "%OUT%"=="" set OUT=%~dp0..\..\plugins\master_menu.dll
 set LOCAL_OUT=master_menu_local.dll
 
 :: Release game locks
@@ -52,6 +54,7 @@ echo Building %LOCAL_OUT%...
   "tab_world.cpp" ^
   "tab_interface.cpp" ^
   "tab_match.cpp" ^
+  "tab_weapons_bots.cpp" ^
   "tab_abilities.cpp" ^
   "tab_maps.cpp" ^
   "tab_skins.cpp" ^

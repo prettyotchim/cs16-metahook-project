@@ -1,6 +1,0 @@
-# Reviewer Context
-
-- Agent: teamwork_preview_reviewer_3
-- Target Project: C:\Program Files (x86)\Steam\steamapps\common\Half-Life\cstrike\metahook\source\world_mod
-- Working Directory: C:\Program Files (x86)\Steam\steamapps\common\Half-Life\cstrike\metahook\.agents\teamwork\teamwork_preview_reviewer_3
-- Parent Orchestrator: 3292baf7-52b7-411b-88df-4fb823708b9c

@@ -209,6 +209,9 @@ const char* VirtualKeyToGoldSrcKey(int vk, char* outBuf, size_t bufSize)
     }
     switch (vk)
     {
+    case VK_MBUTTON:    return "mouse3";
+    case VK_XBUTTON1:   return "mouse4";
+    case VK_XBUTTON2:   return "mouse5";
     case VK_SHIFT:
     case VK_LSHIFT:
     case VK_RSHIFT:     return "shift";
@@ -423,6 +426,8 @@ bool Tac_KeybindRow(const char* id, const char* label, const char* keyDisplay, b
     float btnY = pos.y + (rowH - btnH) * 0.5f;
     ImGui::SetCursorScreenPos(ImVec2(keyBtnX, btnY));
     bool clicked = ImGui::InvisibleButton("##bind", ImVec2(keyBtnW, btnH));
+    if (clicked)
+        MasterMenu_PlayClickSFX();
     bool hovered = ImGui::IsItemHovered();
     bool held = ImGui::IsItemActive();
 

@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
+#include <ctype.h>
 #include "gl_framework.h"
 #include "plugins.h"
 #include "world_dust.h"
@@ -70,6 +71,9 @@ static int s_NumWinterTextures = 0;
 
 static bool s_bLoaded = false;
 static bool s_bCurrentlyWinter = false;
+static bool s_bWorldDustRegisteredCvar = false;
+static bool s_bInitMatchedIni = false;
+static bool s_bSyncedIniOnFirstVidInit = false;
 
 static model_t *s_pLastAppliedModel = NULL;
 static int s_iLastAppliedState = -1; // -1: unapplied, 0: default, 1: winter
@@ -228,6 +232,115 @@ static FILE* OpenWadWithFallbacks(const char* relPath)
     return NULL;
 }
 
+static FILE* OpenConfigWithFallbacks(const char* relPath)
+{
+    if (!relPath || !*relPath)
+        return NULL;
+
+    const char* pGameDir = (gEngfuncs.pfnGetGameDirectory) ? gEngfuncs.pfnGetGameDirectory() : "cstrike";
+    char pathBuf[MAX_PATH];
+
+    if (pGameDir && *pGameDir)
+    {
+        snprintf(pathBuf, sizeof(pathBuf), "%s/%s", pGameDir, relPath);
+        FILE* fp = fopen(pathBuf, "rt");
+        if (fp) return fp;
+    }
+
+    FILE* fp = fopen(relPath, "rt");
+    if (fp) return fp;
+
+    snprintf(pathBuf, sizeof(pathBuf), "cstrike/%s", relPath);
+    fp = fopen(pathBuf, "rt");
+    if (fp) return fp;
+
+    snprintf(pathBuf, sizeof(pathBuf), "c:/Program Files (x86)/Steam/steamapps/common/Half-Life/cstrike/%s", relPath);
+    fp = fopen(pathBuf, "rt");
+    if (fp) return fp;
+
+    return NULL;
+}
+
+static bool ParseWinterDustFromIniFile(FILE* fp, const char* requiredSection, bool* outWinterDust)
+{
+    if (!fp)
+        return false;
+
+    char currentSection[64] = "";
+    char line[512];
+    bool found = false;
+
+    while (fgets(line, sizeof(line), fp))
+    {
+        char* p = line;
+        while (*p && isspace((unsigned char)*p))
+            p++;
+
+        if (*p == ';' || *p == '#' || *p == '\0')
+            continue;
+
+        if (*p == '[')
+        {
+            char* end = strchr(p + 1, ']');
+            if (end)
+            {
+                *end = '\0';
+                char* sec = p + 1;
+                while (*sec && isspace((unsigned char)*sec)) sec++;
+                size_t len = strlen(sec);
+                while (len > 0 && isspace((unsigned char)sec[len - 1]))
+                    sec[--len] = '\0';
+                strncpy(currentSection, sec, sizeof(currentSection) - 1);
+                currentSection[sizeof(currentSection) - 1] = '\0';
+            }
+            continue;
+        }
+
+        char* eq = strchr(p, '=');
+        if (!eq)
+            continue;
+
+        *eq = '\0';
+        char* key = p;
+        char* val = eq + 1;
+
+        size_t keyLen = strlen(key);
+        while (keyLen > 0 && isspace((unsigned char)key[keyLen - 1]))
+            key[--keyLen] = '\0';
+
+        while (*val && isspace((unsigned char)*val))
+            val++;
+        size_t valLen = strlen(val);
+        while (valLen > 0 && isspace((unsigned char)val[valLen - 1]))
+            val[--valLen] = '\0';
+
+        if ((!requiredSection || _stricmp(currentSection, requiredSection) == 0) &&
+            _stricmp(key, "winter_dust") == 0)
+        {
+            if (outWinterDust)
+                *outWinterDust = (atoi(val) != 0);
+            found = true;
+            break;
+        }
+    }
+
+    fclose(fp);
+    return found;
+}
+
+static bool ReadWinterDustFromIni(bool* outWinterDust)
+{
+    FILE* fp = OpenConfigWithFallbacks("metahook/configs/master_menu.ini");
+    if (fp && ParseWinterDustFromIniFile(fp, "World", outWinterDust))
+        return true;
+
+    fp = OpenConfigWithFallbacks("metahook/configs/world_mod.ini");
+    if (fp && ParseWinterDustFromIniFile(fp, NULL, outWinterDust))
+        return true;
+
+    return false;
+}
+
 static int LoadWadFile(const char* path, DustTextureEntry* outTex, int maxTex)
 {
     FILE* fp = OpenWadWithFallbacks(path);
@@ -335,11 +448,23 @@ void WorldDust_Init(void)
     if (s_bLoaded)
         return;
 
-    // Register CVar wm_winter_dust if not already registered
-    if (gEngfuncs.pfnGetCvarPointer && !gEngfuncs.pfnGetCvarPointer("wm_winter_dust"))
+    // Register CVar wm_winter_dust (without FCVAR_ARCHIVE) if not already registered by master_menu
+    cvar_t *cv = gEngfuncs.pfnGetCvarPointer ? gEngfuncs.pfnGetCvarPointer("wm_winter_dust") : NULL;
+    if (!cv)
     {
+        bool bIniWinter = true;
+        ReadWinterDustFromIni(&bIniWinter);
         if (gEngfuncs.pfnRegisterVariable)
-            gEngfuncs.pfnRegisterVariable((char*)"wm_winter_dust", (char*)"1", FCVAR_ARCHIVE);
+        {
+            gEngfuncs.pfnRegisterVariable((char*)"wm_winter_dust", (char*)(bIniWinter ? "1" : "0"), 0);
+            s_bWorldDustRegisteredCvar = true;
+        }
+    }
+    else
+    {
+        bool bIniWinter = true;
+        if (ReadWinterDustFromIni(&bIniWinter))
+            s_bInitMatchedIni = ((cv->value != 0.0f) == bIniWinter);
     }
 
     const char* pGameDir = (gEngfuncs.pfnGetGameDirectory) ? gEngfuncs.pfnGetGameDirectory() : "cstrike";
@@ -591,6 +716,34 @@ void WorldDust_VidInit(void)
     cvar_t *cv = gEngfuncs.pfnGetCvarPointer ? gEngfuncs.pfnGetCvarPointer("wm_winter_dust") : NULL;
     bool bWantWinter = cv ? (cv->value != 0.0f) : true;
 
+    if (!s_bSyncedIniOnFirstVidInit)
+    {
+        s_bSyncedIniOnFirstVidInit = true;
+        bool bIniWinter = bWantWinter;
+        if (ReadWinterDustFromIni(&bIniWinter))
+        {
+            // Sync from INI if master_menu did not register/override wm_winter_dust,
+            // or if stale config.cfg clobbered the value between HUD_Init and HUD_VidInit.
+            if (s_bWorldDustRegisteredCvar || !cv || (s_bInitMatchedIni && bWantWinter != bIniWinter))
+            {
+                bWantWinter = bIniWinter;
+                if (!cv && gEngfuncs.pfnRegisterVariable)
+                {
+                    cv = gEngfuncs.pfnRegisterVariable((char*)"wm_winter_dust", (char*)(bIniWinter ? "1" : "0"), 0);
+                    s_bWorldDustRegisteredCvar = true;
+                }
+                if (cv)
+                {
+                    cv->value = bIniWinter ? 1.0f : 0.0f;
+                    if (gEngfuncs.Cvar_SetValue)
+                        gEngfuncs.Cvar_SetValue("wm_winter_dust", cv->value);
+                    if (gEngfuncs.Cvar_Set)
+                        gEngfuncs.Cvar_Set("wm_winter_dust", (char*)(bIniWinter ? "1" : "0"));
+                }
+            }
+        }
+    }
+
     WorldDust_Apply(bWantWinter);
 }
 
@@ -638,28 +791,9 @@ void WorldDust_Frame(void)
 
     if (bModelOrMapChanged || bStateChanged)
     {
-        if (bWantWinter)
-        {
-            WorldDust_Apply(true);
-        }
-        else if (s_iLastAppliedState == 1)
-        {
-            // Winter was active before; swap back to default dust textures
-            WorldDust_Apply(false);
-        }
-        else
-        {
-            // Winter is disabled, engine already loaded default textures; record current state
-            s_pLastAppliedModel = pWorld;
-            s_iLastAppliedState = 0;
-            s_bCurrentlyWinter = false;
-            s_uLastFirstTexNum = firstTexNum;
-            if (pWorld->name[0])
-            {
-                strncpy(s_szLastAppliedMap, pWorld->name, sizeof(s_szLastAppliedMap) - 1);
-                s_szLastAppliedMap[sizeof(s_szLastAppliedMap) - 1] = '\0';
-            }
-        }
+        // Always upload the requested WAD (winter or default) instead of assuming
+        // the base cstrike/cs_dust.wad contains default (non-winter) textures.
+        WorldDust_Apply(bWantWinter);
     }
 }
 

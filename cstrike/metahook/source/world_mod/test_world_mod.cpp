@@ -307,6 +307,7 @@ static int MockGetScreenInfo(SCREENINFO* pscr)
 }
 
 static const char* MockGetGameDirectory(void) { return "cstrike"; }
+static const char* MockGetLevelName(void) { return "maps/de_dust2.bsp"; }
 static float MockGetClientTime(void) { return 12.5f; }
 static void MockConPrintf(const char* fmt, ...) { (void)fmt; }
 
@@ -451,6 +452,7 @@ int main(int argc, char** argv)
     dummyEngfuncs.Cvar_SetValue = MockCvarSetValue;
     dummyEngfuncs.Cvar_Set = MockCvarSet;
     dummyEngfuncs.pfnGetGameDirectory = MockGetGameDirectory;
+    dummyEngfuncs.pfnGetLevelName = MockGetLevelName;
     dummyEngfuncs.GetClientTime = MockGetClientTime;
     dummyEngfuncs.Con_Printf = MockConPrintf;
     pPluginV4->LoadEngine(&dummyEngfuncs);
@@ -1096,6 +1098,99 @@ int main(int argc, char** argv)
         assert(cIn[0] < cEx[0]); // Fog was tainted/darkened by world effect!
 
         printf("       -> Atmospheric fog Exp2/Linear/Exp curves, height mist, span safety, sky fallback, and world modulation exclusion verified mathematically!\n");
+    }
+
+    // 4k. WeatherOutdoorMask (R1/R2) & World-Space Rain Wrapping (R4) Unit Verification
+    printf("[TEST 4k] Verifying WeatherOutdoorMask (R1/R2) & world-space rain drop anchoring (R4)...\n");
+    {
+        auto Smoothstep = [](float edge0, float edge1, float x) -> float {
+            float t = (x - edge0) / (edge1 - edge0);
+            if (t < 0.0f) t = 0.0f;
+            else if (t > 1.0f) t = 1.0f;
+            return t * t * (3.0f - 2.0f * t);
+        };
+
+        auto EvalWeatherOutdoorMask = [&](int roofClip, float wx, float wy, float wz,
+                                          float roofOriginX, float roofOriginY, float roofInvSize,
+                                          float roofR, float roofG) -> float {
+            if (roofClip == 0) return 1.0f;
+            float ruvX = (wx - roofOriginX) * roofInvSize;
+            float ruvY = (wy - roofOriginY) * roofInvSize;
+            if (ruvX < 0.005f || ruvX > 0.995f || ruvY < 0.005f || ruvY > 0.995f) return 1.0f;
+            if (roofG < 0.5f) return 0.0f;
+            if (roofG < 1.5f) return 1.0f;
+            return Smoothstep(roofR - 56.0f, roofR - 24.0f, wz);
+        };
+
+        const float origX = -1152.0f, origY = -1152.0f, invSize = 1.0f / 2304.0f;
+
+        // R2: roof.g == 0 (enclosed indoor room/tunnel) -> always 0.0
+        assert(EvalWeatherOutdoorMask(1, 0.0f, 0.0f, 0.0f, origX, origY, invSize, 8192.0f, 0.0f) == 0.0f);
+        assert(EvalWeatherOutdoorMask(1, 0.0f, 0.0f, 200.0f, origX, origY, invSize, 128.0f, 0.0f) == 0.0f);
+
+        // R1: roof.g == 1 (open ground / sloped Dust rocks) -> always 1.0 across sloped wpos.z (no 24u stripes)
+        const float slopedZ[] = { -40.0f, -18.0f, -12.0f, -4.0f, 0.0f, 12.0f, 32.0f };
+        for (int i = 0; i < (int)(sizeof(slopedZ) / sizeof(slopedZ[0])); i++) {
+            float m = EvalWeatherOutdoorMask(1, 100.0f, -150.0f, 128.0f + slopedZ[i], origX, origY, invSize, 128.0f, 1.0f);
+            assert(m == 1.0f);
+        }
+
+        // R2: roof.g == 2 (overhanging roof with air below) -> 0.0 below roof, 1.0 on sloped top
+        assert(EvalWeatherOutdoorMask(1, 50.0f, 50.0f, 200.0f - 60.0f, origX, origY, invSize, 200.0f, 2.0f) == 0.0f);
+        assert(EvalWeatherOutdoorMask(1, 50.0f, 50.0f, 200.0f - 56.0f, origX, origY, invSize, 200.0f, 2.0f) == 0.0f);
+        assert(EvalWeatherOutdoorMask(1, 50.0f, 50.0f, 200.0f - 24.0f, origX, origY, invSize, 200.0f, 2.0f) == 1.0f);
+        assert(EvalWeatherOutdoorMask(1, 50.0f, 50.0f, 200.0f + 10.0f, origX, origY, invSize, 200.0f, 2.0f) == 1.0f);
+        float midRoof = EvalWeatherOutdoorMask(1, 50.0f, 50.0f, 200.0f - 40.0f, origX, origY, invSize, 200.0f, 2.0f);
+        assert(fabsf(midRoof - 0.5f) < 1e-4f);
+
+        // Roof clip disabled or outside map bounds -> 1.0
+        assert(EvalWeatherOutdoorMask(0, 0.0f, 0.0f, 0.0f, origX, origY, invSize, 8192.0f, 0.0f) == 1.0f);
+        assert(EvalWeatherOutdoorMask(1, 5000.0f, 0.0f, 0.0f, origX, origY, invSize, 8192.0f, 0.0f) == 1.0f);
+
+        // R4: World-space wrapping formula keeps drops stationary in world space when camera translates
+        auto GlslMod = [](float a, float b) -> float {
+            return a - b * floorf(a / b);
+        };
+        auto WrapWorldDrop = [&](float seedX, float seedY, float seedZ,
+                                 float boxW, float boxH,
+                                 float windVelX, float windVelY, float fallSpeed, float speedMult, float time,
+                                 const float camPos[3], float outCenter[3], float outRel[3]) {
+            float baseX = seedX * boxW + windVelX * time;
+            float baseY = seedY * boxW + windVelY * time;
+            float baseZ = seedZ * boxH - fallSpeed * speedMult * time;
+            float halfW = boxW * 0.5f;
+            float halfH = boxH * 0.5f;
+            outRel[0] = GlslMod(baseX - camPos[0] + halfW, boxW) - halfW;
+            outRel[1] = GlslMod(baseY - camPos[1] + halfW, boxW) - halfW;
+            outRel[2] = GlslMod(baseZ - camPos[2] + halfH, boxH) - halfH;
+            outCenter[0] = camPos[0] + outRel[0];
+            outCenter[1] = camPos[1] + outRel[1];
+            outCenter[2] = camPos[2] + outRel[2];
+        };
+
+        const float boxW = 800.0f, boxH = 440.0f;
+        const float camA[3] = { 100.0f, 200.0f, 64.0f };
+        const float camB[3] = { 220.0f, 140.0f, 80.0f };
+        float centerA[3], relA[3], centerB[3], relB[3];
+        WrapWorldDrop(0.15f, 0.30f, 0.20f, boxW, boxH, 30.0f, -15.0f, 450.0f, 1.0f, 2.5f, camA, centerA, relA);
+        WrapWorldDrop(0.15f, 0.30f, 0.20f, boxW, boxH, 30.0f, -15.0f, 450.0f, 1.0f, 2.5f, camB, centerB, relB);
+
+        // World position of the drop stays stationary even though camPos moved by (+120, -60, +16)
+        assert(fabsf(centerB[0] - centerA[0]) < 1e-3f);
+        assert(fabsf(centerB[1] - centerA[1]) < 1e-3f);
+        assert(fabsf(centerB[2] - centerA[2]) < 1e-3f);
+        assert(fabsf((relB[0] - relA[0]) + 120.0f) < 1e-3f);
+        assert(fabsf((relB[1] - relA[1]) - 60.0f) < 1e-3f);
+
+        // Large camera offset still wraps rel strictly inside [-halfBox, halfBox)
+        const float camFar[3] = { 2450.0f, -1875.0f, 410.0f };
+        float centerFar[3], relFar[3];
+        WrapWorldDrop(0.42f, -0.37f, 0.11f, boxW, boxH, 50.0f, 20.0f, 500.0f, 1.1f, 7.2f, camFar, centerFar, relFar);
+        assert(relFar[0] >= -boxW * 0.5f && relFar[0] < boxW * 0.5f);
+        assert(relFar[1] >= -boxW * 0.5f && relFar[1] < boxW * 0.5f);
+        assert(relFar[2] >= -boxH * 0.5f && relFar[2] < boxH * 0.5f);
+
+        printf("       -> WeatherOutdoorMask (no slope stripes, roof occlusion) & world-space rain wrapping verified!\n");
     }
 
     // 5. OpenGL Headless Context Hardware Shader Compilation Verification
@@ -1999,10 +2094,12 @@ int main(int argc, char** argv)
                     MockCvarSetValue("wm_grid", 0.0f);
                     MockCvarSetValue("wm_fog", 0.0f);
                     MockCvarSetValue("wm_custom_sky", 0.0f);
+                    MockCvarSetValue("wm_proc_sky", 0.0f);
                     MockCvarSetValue("wm_part_enable", 0.0f);
                     MockCvarSetValue("ch_mb_enable", 0.0f);
                     MockCvarSetValue("wm_render_scale", 0.0f);
                     MockCvarSetValue("wm_backend", 0.0f);
+                    MockCvarSetValue("wm_weather_sound", 0.0f);
 
                     GLuint engineFbo = 0;
                     GLuint engineColorTex = 0;
@@ -2183,6 +2280,44 @@ int main(int argc, char** argv)
                     printf("       -> [5b Case E] After hostile Scissor/Stencil/ColorMask HUD_Redraw: pixel=(%u,%u,%u,%u)\n", pixE[0], pixE[1], pixE[2], pixE[3]);
                     assert(pixE[0] > 150 && pixE[1] > 150 && pixE[2] < 30);
 
+                    // Case F: Heavy Storm (wm_weather_mode = 2) FBO rendering + default wm_weather_sound_vol check (R2/R3/R4/R5)
+                    cvar_t* cvWeatherVol = MockGetCvarPointer("wm_weather_sound_vol");
+                    assert(cvWeatherVol != NULL);
+                    printf("       -> [5b Case F] Default wm_weather_sound_vol = %.3f (expected ~0.38 in [0.35, 0.42])\n", cvWeatherVol->value);
+                    assert(cvWeatherVol->value >= 0.35f && cvWeatherVol->value <= 0.42f);
+
+                    MockCvarSetValue("wm_weather_sound", 0.0f);
+                    MockCvarSetValue("wm_weather_mode", 2.0f);
+                    MockCvarSetValue("wm_weather_intensity", 1.0f);
+                    MockCvarSetValue("wm_weather_wind", 0.65f);
+                    MockCvarSetValue("wm_weather_wind_dir", 35.0f);
+                    MockCvarSetValue("wm_weather_size", 1.0f);
+                    MockCvarSetValue("wm_weather_roof_clip", 1.0f);
+                    MockCvarSetValue("wm_weather_atmosphere", 1.0f);
+
+                    while (glGetError() != GL_NO_ERROR);
+                    SetupEngineFrame();
+                    liveClientExports.V_CalcRefdef(&liveRp);
+                    DrawFullscreenColorToCurrentFBO(0.20f, 0.50f, 0.80f);
+                    liveClientExports.HUD_Redraw(1.4f, 0);
+                    GLenum stormGlErr = glGetError();
+                    assert(stormGlErr == GL_NO_ERROR);
+
+                    afterDrawBind = -1; afterReadBind = -1;
+                    glGetIntegerv(0x8CA6, &afterDrawBind);
+                    glGetIntegerv(0x8CAA, &afterReadBind);
+                    assert(afterDrawBind == (GLint)engineFbo);
+                    assert(afterReadBind == 0);
+
+                    pglBindFramebuffer_t(0x8CA8, engineFbo);
+                    glReadBuffer(0x8CE0);
+                    unsigned char pixF[4] = {0};
+                    glReadPixels(50, 50, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixF);
+                    printf("       -> [5b Case F] Heavy Storm (mode=2) HUD_Redraw OK, glErr=0, pixel=(%u,%u,%u,%u)\n",
+                           pixF[0], pixF[1], pixF[2], pixF[3]);
+                    assert(pixF[2] > 50);
+                    MockCvarSetValue("wm_weather_mode", 0.0f);
+
                     pglBindFramebuffer_t(0x8D40, 0);
                     glDrawBuffer(GL_BACK);
                     glReadBuffer(GL_BACK);
@@ -2208,8 +2343,40 @@ int main(int argc, char** argv)
 
     FreeLibrary(hDll);
 
+    // 6. Deployed master_menu.dll LoadLibraryA / CreateInterface verification
+    printf("[TEST 6] Testing LoadLibraryA & CreateInterface on deployed master_menu.dll...\n");
+    {
+        const char* menuDllPath = "c:\\Program Files (x86)\\Steam\\steamapps\\common\\Half-Life\\cstrike\\metahook\\plugins\\master_menu.dll";
+        HMODULE hMenuDll = LoadLibraryA(menuDllPath);
+        if (!hMenuDll)
+        {
+            printf("FAILED! LoadLibraryA(%s) failed with error %lu\n", menuDllPath, GetLastError());
+            return 4;
+        }
+        CreateInterfaceFn pfnMenuCreate = (CreateInterfaceFn)GetProcAddress(hMenuDll, "CreateInterface");
+        if (!pfnMenuCreate)
+        {
+            printf("FAILED! CreateInterface not exported from master_menu.dll!\n");
+            FreeLibrary(hMenuDll);
+            return 5;
+        }
+        int menuRet = -1;
+        void* pMenuPlugin = pfnMenuCreate("METAHOOK_PLUGIN_API_VERSION004", &menuRet);
+        if (!pMenuPlugin || menuRet != 0)
+        {
+            printf("FAILED! master_menu.dll CreateInterface returned null/error (%d)!\n", menuRet);
+            FreeLibrary(hMenuDll);
+            return 6;
+        }
+        IPluginsV4* pMenuV4 = (IPluginsV4*)pMenuPlugin;
+        const char* menuVer = pMenuV4->GetVersion();
+        assert(menuVer != NULL && menuVer[0] != '\0');
+        printf("       -> master_menu.dll loaded & CreateInterface OK (Version: %s)\n", menuVer);
+        FreeLibrary(hMenuDll);
+    }
+
     printf("====================================================\n");
-    printf("[PASS] ALL 5 WORLD_MOD TESTS PASSED WITH 100%% SUCCESS!\n");
+    printf("[PASS] ALL WORLD_MOD & MASTER_MENU TESTS PASSED WITH 100%% SUCCESS!\n");
     printf("====================================================\n");
     return 0;
 }

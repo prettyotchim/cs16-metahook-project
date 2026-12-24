@@ -58,6 +58,7 @@ cvar_t *spec_xray_alpha = NULL;          // General alpha (50 - 255)
 cvar_t *spec_xray_fade_dist = NULL;      // Fade out beyond distance in meters (0=no fade, 50-200)
 cvar_t *spec_xray_badge_style = NULL;    // 0=CS2 modern badge, 1=Minimal text only, 2=Dark card
 cvar_t *spec_xray_unblock_pvs = NULL;    // 0=off, 1=on (Patches mp.dll PVS check so all players are replicated)
+cvar_t *spec_xray_humans_only = NULL;    // 0=off (all players + bots), 1=on (only real human players)
 cvar_t *spec_xray_hp_fill_alpha = NULL;  // 5 - 80% opacity for health fill inside box
 cvar_t *spec_xray_rays = NULL;           // 0=off, 1=on: dynamic rays from model feet to enemies
 cvar_t *spec_xray_team_rays = NULL;      // 0=off, 1=on: dynamic rays from model feet to teammates
@@ -72,6 +73,10 @@ cvar_t *spec_xray_glow_team = NULL;      // Alias for master menu
 cvar_t *spec_xray_glow_wall = NULL;      // 0=vis only, 1=through walls, 2=two-color
 cvar_t *spec_xray_cull_hidden = NULL;    // 0=off, 1=on: skip 3D mesh/weapon/shadow GL draws for safely occluded players while preserving 100% native bone capture
 cvar_t *spec_xray_perf = NULL;           // 0=off, 1=on: compact live micro-profiler overlay (ms breakdown & culled model counters)
+
+// Escalation Round-Start Spawn WH Box CVars
+cvar_t *esca_spawn_box = NULL;           // 0=off, 1=on: round-start spawn WH boxes in Escalation
+cvar_t *esca_spawn_box_dur = NULL;       // 0.5..2.0s: duration of Escalation spawn WH boxes
 
 // Third-Person Mode CVars
 cvar_t *spec_tp = NULL;                  // 0=off, 1=on: Third-Person camera mode
@@ -89,7 +94,7 @@ cvar_t *spec_tp_close_fade = NULL;       // 0=off, 1=on: auto fade player model 
 cvar_t *spec_tp_pitch_anim = NULL;       // 0=off, 1=on: sync local player upper-body pitch & yaw with live aim
 cvar_t *spec_tp_laser = NULL;            // 0=off, 1=3D laser, 2=aim dot, 3=laser + dot
 cvar_t *spec_tp_laser_color = NULL;      // RGB string (default "0 255 140")
-cvar_t *spec_tp_key = NULL;              // VK code for quick 3rd-person toggle (default 86 = 'V')
+cvar_t *spec_tp_key = NULL;              // VK code for quick 3rd-person toggle (default 69 = 'E')
 cvar_t *spec_tp_key_mods = NULL;         // Modifiers for spec_tp_key
 cvar_t *spec_tp_swap_key = NULL;         // VK code for quick shoulder swap (default 72 = 'H')
 cvar_t *spec_tp_swap_key_mods = NULL;    // Modifiers for spec_tp_swap_key
@@ -112,11 +117,336 @@ static float g_vecTPRawViewAngles[3] = { 0.0f, 0.0f, 0.0f };
 static float g_vecTPConvergedAngles[3] = { 0.0f, 0.0f, 0.0f };
 static bool  g_bTPAimPointValid = false;
 
+// DM Kill-Pulse WH, VIP Bounty, Escalation Spawn WH & Retake 3D C4 Marker transient state (cleared on VidInit/Reset)
+static float g_flKillPulseEnd = 0.0f;
+static float g_flKillPulseDur = 0.0f;
+static bool  g_bKillPulseFFA  = false;
+static bool  g_bBountyActive  = false;
+static int   g_iBountyTarget  = 0;
+
+static float g_flEscaBoxEnd   = 0.0f;
+static float g_flEscaBoxDur   = 0.0f;
+static int   g_iEscaBoxTeam   = 0;
+
+static bool  g_bRetakeC4Active = false;
+static int   g_iRetakeC4State = 0;
+static char  g_szRetakeC4Site[4] = "A";
+static float g_vecRetakeC4Pos[3] = { 0.0f, 0.0f, 0.0f };
+static float g_flRetakeC4BombLeft = 0.0f;
+static float g_flRetakeC4LastUpdate = 0.0f;
+static float g_flRetakeRoundStart = 0.0f;
+
+static bool  g_bEndScreenActive = false;
+static float g_flEndScreenStart = 0.0f;
+static float g_flEndScreenDur   = 0.0f;
+
+static void SpecXRay_ClearTransientModeState(void)
+{
+	g_flKillPulseEnd = 0.0f;
+	g_flKillPulseDur = 0.0f;
+	g_bKillPulseFFA  = false;
+	g_bBountyActive  = false;
+	g_iBountyTarget  = 0;
+	g_flEscaBoxEnd   = 0.0f;
+	g_flEscaBoxDur   = 0.0f;
+	g_iEscaBoxTeam   = 0;
+	g_bRetakeC4Active = false;
+	g_iRetakeC4State = 0;
+	g_szRetakeC4Site[0] = 'A';
+	g_szRetakeC4Site[1] = '\0';
+	g_vecRetakeC4Pos[0] = g_vecRetakeC4Pos[1] = g_vecRetakeC4Pos[2] = 0.0f;
+	g_flRetakeC4BombLeft = 0.0f;
+	g_flRetakeC4LastUpdate = 0.0f;
+	g_flRetakeRoundStart = 0.0f;
+	g_bEndScreenActive = false;
+	g_flEndScreenStart = 0.0f;
+	g_flEndScreenDur   = 0.0f;
+}
+
+bool SpecXRay_IsEndScreenActive(void)
+{
+	cvar_t *pEndScreen = gEngfuncs.pfnGetCvarPointer ? gEngfuncs.pfnGetCvarPointer("vh_endscreen") : NULL;
+	if (pEndScreen && pEndScreen->value <= 0.0f)
+		return false;
+	if (!g_bEndScreenActive)
+		return false;
+
+	float curTime = (float)gEngfuncs.GetClientTime();
+	if (g_flEndScreenDur > 0.0f && curTime - g_flEndScreenStart > g_flEndScreenDur + 2.0f)
+	{
+		g_bEndScreenActive = false;
+		g_flEndScreenStart = 0.0f;
+		g_flEndScreenDur   = 0.0f;
+		return false;
+	}
+	return true;
+}
+
+bool SpecXRay_IsRetakeC4Active(void)
+{
+	if (SpecXRay_IsEndScreenActive())
+		return false;
+	return (g_bRetakeC4Active && g_iRetakeC4State == 1);
+}
+
+bool SpecXRay_IsKillPulseActive(void)
+{
+	if (SpecXRay_IsEndScreenActive())
+		return false;
+	if (g_flKillPulseDur <= 0.0f || g_flKillPulseEnd <= 0.0f)
+		return false;
+	float curTime = (float)gEngfuncs.GetClientTime();
+	return (curTime < g_flKillPulseEnd);
+}
+
+float SpecXRay_GetKillPulseAlphaFactor(void)
+{
+	if (g_flKillPulseDur <= 0.0f || g_flKillPulseEnd <= 0.0f)
+		return 0.0f;
+	float curTime = (float)gEngfuncs.GetClientTime();
+	if (curTime >= g_flKillPulseEnd)
+		return 0.0f;
+	// Hold crisp 100% visibility for the first 60% of the pulse, then smoothly fade out over final 40%
+	float remFrac = (g_flKillPulseEnd - curTime) / g_flKillPulseDur;
+	if (remFrac >= 0.40f)
+		return 1.0f;
+	float f = remFrac / 0.40f;
+	if (f < 0.0f) f = 0.0f;
+	if (f > 1.0f) f = 1.0f;
+	return f;
+}
+
+bool SpecXRay_IsBountyActive(void)
+{
+	if (SpecXRay_IsEndScreenActive())
+		return false;
+	return (g_bBountyActive && g_iBountyTarget >= 1 && g_iBountyTarget <= 32);
+}
+
+int SpecXRay_GetBountyTarget(void)
+{
+	return SpecXRay_IsBountyActive() ? g_iBountyTarget : 0;
+}
+
+bool SpecXRay_IsBountyTarget(int playerIndex)
+{
+	if (SpecXRay_IsEndScreenActive())
+		return false;
+	return (g_bBountyActive && playerIndex >= 1 && playerIndex <= 32 && playerIndex == g_iBountyTarget);
+}
+
+bool SpecXRay_IsEscaBoxActive(void)
+{
+	if (SpecXRay_IsEndScreenActive())
+		return false;
+	if (g_flEscaBoxDur <= 0.0f || g_flEscaBoxEnd <= 0.0f)
+		return false;
+	float curTime = (float)gEngfuncs.GetClientTime();
+	return (curTime < g_flEscaBoxEnd);
+}
+
+float SpecXRay_GetEscaBoxAlphaFactor(void)
+{
+	if (g_flEscaBoxDur <= 0.0f || g_flEscaBoxEnd <= 0.0f)
+		return 0.0f;
+	float curTime = (float)gEngfuncs.GetClientTime();
+	if (curTime >= g_flEscaBoxEnd)
+		return 0.0f;
+	float rem = g_flEscaBoxEnd - curTime;
+	float fadeWin = (g_flEscaBoxDur < 0.25f) ? g_flEscaBoxDur : 0.25f;
+	if (fadeWin <= 0.0f || rem >= fadeWin)
+		return 1.0f;
+	float f = rem / fadeWin;
+	if (f < 0.0f) f = 0.0f;
+	if (f > 1.0f) f = 1.0f;
+	return f;
+}
+
+void SpecXRay_DirectorMessage(int iSize, void *pbuf)
+{
+	if (!pbuf || iSize < 6)
+		return;
+
+	const unsigned char *data = (const unsigned char *)pbuf;
+	if (data[0] != 6) // DRC_CMD_MESSAGE
+		return;
+
+	for (int i = 1; i <= iSize - 5; i++)
+	{
+		if (memcmp(data + i, "DMKP:", 5) == 0)
+		{
+			char payload[64];
+			int rem = iSize - (i + 5);
+			int copyLen = (rem < (int)sizeof(payload) - 1) ? rem : (int)sizeof(payload) - 1;
+			if (copyLen > 0)
+				memcpy(payload, data + i + 5, copyLen);
+			payload[copyLen] = '\0';
+
+			float dur = 0.0f;
+			int ffa = 1;
+			int parsed = sscanf(payload, "%f:%d", &dur, &ffa);
+			if (parsed >= 1)
+			{
+				if (dur <= 0.0f)
+				{
+					g_flKillPulseEnd = 0.0f;
+					g_flKillPulseDur = 0.0f;
+					g_bKillPulseFFA  = false;
+				}
+				else
+				{
+					float curTime = (float)gEngfuncs.GetClientTime();
+					g_flKillPulseDur = dur;
+					g_flKillPulseEnd = curTime + dur;
+					g_bKillPulseFFA  = (parsed >= 2) ? (ffa != 0) : true;
+				}
+			}
+			return;
+		}
+
+		if (memcmp(data + i, "VIPB:", 5) == 0)
+		{
+			char payload[128];
+			int rem = iSize - (i + 5);
+			int copyLen = (rem < (int)sizeof(payload) - 1) ? rem : (int)sizeof(payload) - 1;
+			if (copyLen > 0)
+				memcpy(payload, data + i + 5, copyLen);
+			payload[copyLen] = '\0';
+
+			int active = 0;
+			int targetEnt = 0;
+			float timeLeft = 0.0f;
+			int streak = 0;
+			int mapRecord = 0;
+			float maxTime = 0.0f;
+			if (sscanf(payload, "%d:%d:%f:%d:%d:%f", &active, &targetEnt, &timeLeft, &streak, &mapRecord, &maxTime) >= 2)
+			{
+				if (active > 0)
+				{
+					g_bBountyActive = true;
+					g_iBountyTarget = (targetEnt >= 1 && targetEnt <= 32) ? targetEnt : 0;
+				}
+				else
+				{
+					g_bBountyActive = false;
+					g_iBountyTarget = 0;
+				}
+			}
+			return;
+		}
+
+		if (memcmp(data + i, "ESCB:", 5) == 0)
+		{
+			char payload[64];
+			int rem = iSize - (i + 5);
+			int copyLen = (rem < (int)sizeof(payload) - 1) ? rem : (int)sizeof(payload) - 1;
+			if (copyLen > 0)
+				memcpy(payload, data + i + 5, copyLen);
+			payload[copyLen] = '\0';
+
+			float dur = 0.0f;
+			int team = 0;
+			int parsed = sscanf(payload, "%f:%d", &dur, &team);
+			if (parsed >= 1)
+			{
+				if (dur <= 0.0f)
+				{
+					g_flEscaBoxEnd = 0.0f;
+					g_flEscaBoxDur = 0.0f;
+					g_iEscaBoxTeam = 0;
+				}
+				else
+				{
+					float curTime = (float)gEngfuncs.GetClientTime();
+					g_flEscaBoxDur = dur;
+					g_flEscaBoxEnd = curTime + dur;
+					g_iEscaBoxTeam = (parsed >= 2) ? team : 0;
+				}
+			}
+			return;
+		}
+
+		if (memcmp(data + i, "RETK:", 5) == 0)
+		{
+			char payload[160];
+			int rem = iSize - (i + 5);
+			int copyLen = (rem < (int)sizeof(payload) - 1) ? rem : (int)sizeof(payload) - 1;
+			if (copyLen > 0)
+				memcpy(payload, data + i + 5, copyLen);
+			payload[copyLen] = '\0';
+
+			int active = 0, aliveBots = 0, wins = 0, streak = 0, state = 0;
+			char siteBuf[8] = "A";
+			float bombLeft = 0.0f, bx = 0.0f, by = 0.0f, bz = 0.0f;
+			int parsed = sscanf(payload, "%d:%7[^:]:%d:%f:%d:%d:%d:%f:%f:%f",
+				&active, siteBuf, &aliveBots, &bombLeft, &wins, &streak, &state, &bx, &by, &bz);
+			if (parsed >= 7)
+			{
+				float curTime = (float)gEngfuncs.GetClientTime();
+				bool wasLive = (g_bRetakeC4Active && g_iRetakeC4State == 1);
+				bool posChanged = false;
+				if (parsed >= 10)
+				{
+					float dx = bx - g_vecRetakeC4Pos[0];
+					float dy = by - g_vecRetakeC4Pos[1];
+					float dz = bz - g_vecRetakeC4Pos[2];
+					posChanged = (dx * dx + dy * dy + dz * dz > 1024.0f);
+					g_vecRetakeC4Pos[0] = bx;
+					g_vecRetakeC4Pos[1] = by;
+					g_vecRetakeC4Pos[2] = bz;
+				}
+				g_bRetakeC4Active = (active != 0 && parsed >= 10);
+				g_iRetakeC4State = state;
+				g_szRetakeC4Site[0] = siteBuf[0] ? siteBuf[0] : 'A';
+				g_szRetakeC4Site[1] = '\0';
+				g_flRetakeC4BombLeft = bombLeft;
+				g_flRetakeC4LastUpdate = curTime;
+				if (g_bRetakeC4Active && state == 1 && (!wasLive || posChanged))
+				{
+					g_flRetakeRoundStart = curTime;
+				}
+			}
+			return;
+		}
+
+		if (memcmp(data + i, "ENDM:", 5) == 0)
+		{
+			char payload[64];
+			int rem = iSize - (i + 5);
+			int copyLen = (rem < (int)sizeof(payload) - 1) ? rem : (int)sizeof(payload) - 1;
+			if (copyLen > 0)
+				memcpy(payload, data + i + 5, copyLen);
+			payload[copyLen] = '\0';
+
+			int active = 0;
+			float dur = 0.0f;
+			int parsed = sscanf(payload, "%d:%f", &active, &dur);
+			if (parsed >= 1)
+			{
+				if (!active)
+				{
+					g_bEndScreenActive = false;
+					g_flEndScreenStart = 0.0f;
+					g_flEndScreenDur   = 0.0f;
+				}
+				else
+				{
+					g_bEndScreenActive = true;
+					g_flEndScreenStart = (float)gEngfuncs.GetClientTime();
+					g_flEndScreenDur   = (parsed >= 2 && dur >= 1.0f) ? dur : 8.0f;
+				}
+			}
+			return;
+		}
+	}
+}
+
 // Player tracking state
 struct PlayerInfoState
 {
 	bool active;
 	bool alive;
+	bool hasScoreAttrib;
 	int  team;        // 1 = T, 2 = CT, 3 = SPEC
 	int  health;      // 0 - 100
 	char name[64];
@@ -124,6 +454,7 @@ struct PlayerInfoState
 	float lastOrigin[3];
 	float lastUpdateTime;
 	int   lastMessageNum;
+	int   deadAtMessageNum;
 };
 
 static PlayerInfoState g_Players[MAX_PLAYERS];
@@ -817,15 +1148,27 @@ static int __MsgFunc_ScoreAttrib(const char *pszName, int iSize, void *pbuf)
 		if (idx >= 1 && idx < MAX_PLAYERS)
 		{
 			bool bWasDead = !g_Players[idx].alive;
+			g_Players[idx].hasScoreAttrib = true;
 			g_Players[idx].alive = !(flags & 1);
 			if (!g_Players[idx].alive)
 			{
 				g_Players[idx].health = 0;
+				cl_entity_t *pEnt = gEngfuncs.GetEntityByIndex ? gEngfuncs.GetEntityByIndex(idx) : NULL;
+				cl_entity_t *pLoc = gEngfuncs.GetLocalPlayer ? gEngfuncs.GetLocalPlayer() : NULL;
+				int snapMsg = (pEnt && pEnt->curstate.messagenum > 0) ? pEnt->curstate.messagenum :
+				              ((pLoc && pLoc->curstate.messagenum > 0) ? pLoc->curstate.messagenum : 0);
+				g_Players[idx].deadAtMessageNum = snapMsg;
+				g_PlayerBones[idx].valid = false;
+				g_PlayerBones[idx].head.valid = false;
 			}
-			else if (bWasDead && g_Players[idx].health <= 0)
+			else
 			{
-				// Newly respawned alive player: reset health baseline
-				g_Players[idx].health = 100;
+				g_Players[idx].deadAtMessageNum = 0;
+				if (bWasDead && g_Players[idx].health <= 0)
+				{
+					// Newly respawned alive player: reset health baseline
+					g_Players[idx].health = 100;
+				}
 			}
 		}
 	}
@@ -875,13 +1218,15 @@ static int __MsgFunc_Health(const char *pszName, int iSize, void *pbuf)
 
 static int __MsgFunc_ResetHUD(const char *pszName, int iSize, void *pbuf)
 {
-	for (int i = 1; i < MAX_PLAYERS; i++)
+	// ResetHUD fires only for the local player spawning; never blindly revive dead bots here
+	// (other players' alive status is tracked authoritatively via ScoreAttrib).
+	cl_entity_t *pLocal = gEngfuncs.GetLocalPlayer ? gEngfuncs.GetLocalPlayer() : NULL;
+	if (pLocal && pLocal->index >= 1 && pLocal->index < MAX_PLAYERS)
 	{
-		if (g_Players[i].active && g_Players[i].team != 3)
-		{
-			g_Players[i].health = 100;
-			g_Players[i].alive = true;
-		}
+		g_Players[pLocal->index].health = 100;
+		g_Players[pLocal->index].alive = true;
+		g_Players[pLocal->index].hasScoreAttrib = true;
+		g_Players[pLocal->index].deadAtMessageNum = 0;
 	}
 
 	if (g_pfnOrigResetHUD)
@@ -1062,6 +1407,7 @@ void SpecXRay_Init(void)
 	spec_xray_fade_dist= RegisterCVar("spec_xray_fade_dist", "0", FCVAR_ARCHIVE);
 	spec_xray_badge_style = RegisterCVar("spec_xray_badge_style", "0", FCVAR_ARCHIVE); // 0=Modern CS2, 1=Minimal
 	spec_xray_unblock_pvs = RegisterCVar("spec_xray_unblock_pvs", "1", FCVAR_ARCHIVE); // 1=Unblock PVS in mp.dll
+	spec_xray_humans_only = RegisterCVar("spec_xray_humans_only", "0", FCVAR_ARCHIVE); // 0=all, 1=only real human players
 	spec_xray_hp_fill_alpha = RegisterCVar("spec_xray_hp_fill_alpha", "25", FCVAR_ARCHIVE); // 5 - 80% HP fill opacity
 	spec_xray_rays        = RegisterCVar("spec_xray_rays", "0", FCVAR_ARCHIVE); // 0=off, 1=on: enemy tracer rays
 	spec_xray_team_rays   = RegisterCVar("spec_xray_team_rays", "0", FCVAR_ARCHIVE); // 0=off, 1=on: teammate tracer rays
@@ -1076,6 +1422,8 @@ void SpecXRay_Init(void)
 	spec_xray_glow_wall       = RegisterCVar("spec_xray_glow_wall", "0", FCVAR_ARCHIVE); // 0=vis only, 1=through walls, 2=two-color
 	spec_xray_cull_hidden     = RegisterCVar("spec_xray_cull_hidden", "1", FCVAR_ARCHIVE); // 1=skip hidden 3D meshes while keeping 100% native bones
 	spec_xray_perf            = RegisterCVar("spec_xray_perf", "0", 0); // 1=show live ms profiler overlay
+	esca_spawn_box            = RegisterCVar("esca_spawn_box", "0", FCVAR_ARCHIVE);
+	esca_spawn_box_dur        = RegisterCVar("esca_spawn_box_dur", "1.2", FCVAR_ARCHIVE);
 
 	// Third-Person Mode CVars
 	spec_tp               = RegisterCVar("spec_tp", "0", FCVAR_ARCHIVE);
@@ -1093,7 +1441,7 @@ void SpecXRay_Init(void)
 	spec_tp_pitch_anim    = RegisterCVar("spec_tp_pitch_anim", "1", FCVAR_ARCHIVE);
 	spec_tp_laser         = RegisterCVar("spec_tp_laser", "0", FCVAR_ARCHIVE);
 	spec_tp_laser_color   = RegisterCVar("spec_tp_laser_color", "0 255 140", FCVAR_ARCHIVE);
-	spec_tp_key           = RegisterCVar("spec_tp_key", "86", FCVAR_ARCHIVE);      // VK 'V' = 86
+	spec_tp_key           = RegisterCVar("spec_tp_key", "69", FCVAR_ARCHIVE);      // VK 'E' = 69
 	spec_tp_key_mods      = RegisterCVar("spec_tp_key_mods", "0", FCVAR_ARCHIVE);
 	spec_tp_swap_key      = RegisterCVar("spec_tp_swap_key", "72", FCVAR_ARCHIVE); // VK 'H' = 72
 	spec_tp_swap_key_mods = RegisterCVar("spec_tp_swap_key_mods", "0", FCVAR_ARCHIVE);
@@ -1118,9 +1466,11 @@ void SpecXRay_Init(void)
 	for (int i = 1; i < MAX_PLAYERS; i++)
 	{
 		g_Players[i].health = 100;
-		g_Players[i].alive = true;
+		g_Players[i].alive = false;
+		g_Players[i].hasScoreAttrib = false;
 		g_Players[i].lastMessageNum = 0;
 		g_Players[i].lastUpdateTime = 0.0f;
+		g_Players[i].deadAtMessageNum = 0;
 	}
 
 	gEngfuncs.pfnConsolePrint("[Caster X-Ray v2.6] Plugin initialized (Smart Occlusion Culling + Fast Matrix W2S). Press [X] for X-Ray, [V] for Third-Person, [F5] for Settings GUI.\n");
@@ -1128,6 +1478,7 @@ void SpecXRay_Init(void)
 
 void SpecXRay_VidInit(void)
 {
+	SpecXRay_ClearTransientModeState();
 	if (g_pMetaHookAPI && g_pMetaHookAPI->HookUserMsg)
 	{
 		if (!g_pfnOrigSpecHealth)
@@ -1144,6 +1495,7 @@ void SpecXRay_VidInit(void)
 
 void SpecXRay_Shutdown(void)
 {
+	SpecXRay_ClearTransientModeState();
 	s_iLastSyncedPvs = -1;
 	SpecXRay_ApplyPvsPatch(false);
 	ClearAvatarCache();
@@ -1171,12 +1523,15 @@ void SpecXRay_TxferPredictionData(struct clientdata_s *pcd)
 
 void SpecXRay_Reset(void)
 {
+	SpecXRay_ClearTransientModeState();
 	for (int i = 1; i < MAX_PLAYERS; i++)
 	{
 		g_Players[i].health = 100;
-		g_Players[i].alive = true;
+		g_Players[i].alive = false;
+		g_Players[i].hasScoreAttrib = false;
 		g_Players[i].lastMessageNum = 0;
 		g_Players[i].lastUpdateTime = 0.0f;
+		g_Players[i].deadAtMessageNum = 0;
 	}
 	memset(g_PlayerBones, 0, sizeof(g_PlayerBones));
 	memset(g_PlayerOcclusionCache, 0, sizeof(g_PlayerOcclusionCache));
@@ -1357,10 +1712,16 @@ bool SpecXRay_IsSpectator(void)
 
 bool SpecXRay_IsActive(void)
 {
-	if (!spec_xray || spec_xray->value <= 0.0f)
+	if (SpecXRay_IsEndScreenActive())
 		return false;
 
-	return true;
+	if (spec_xray && spec_xray->value > 0.0f)
+		return true;
+
+	if (SpecXRay_IsKillPulseActive() || SpecXRay_IsBountyActive() || SpecXRay_IsEscaBoxActive())
+		return true;
+
+	return false;
 }
 
 // ----------------------------------------------------------------------------
@@ -1432,6 +1793,9 @@ static inline float TP_NormalizeAngle(float a)
 
 bool SpecXRay_IsThirdPersonActive(void)
 {
+	if (SpecXRay_IsEndScreenActive())
+		return false;
+
 	if (!spec_tp || spec_tp->value <= 0.0f)
 		return false;
 
@@ -2381,6 +2745,9 @@ int SpecXRay_EvaluatePlayerRenderMode(int playerIndex, struct entity_state_s *pp
 {
 	(void)pplayer;
 
+	if (SpecXRay_IsEndScreenActive())
+		return SPEC_RENDER_FULL_VISIBLE;
+
 	if (!spec_xray_cull_hidden || spec_xray_cull_hidden->value <= 0.0f)
 		return SPEC_RENDER_FULL_VISIBLE;
 
@@ -2449,15 +2816,17 @@ int SpecXRay_EvaluatePlayerRenderMode(int playerIndex, struct entity_state_s *pp
 		return SPEC_RENDER_SKIP_ALL;
 	}
 
-	// If X-Ray is OFF, we don't even need bones -> skip StudioDrawPlayer completely.
-	if (!SpecXRay_IsActive())
+	// If X-Ray is OFF (and player is neither Kill-Pulse enemy nor Bounty target), skip StudioDrawPlayer completely.
+	bool bNormalXRay = (spec_xray && spec_xray->value > 0.0f);
+	bool bSpecialTarget = SpecXRay_IsBountyTarget(playerIndex) || (SpecXRay_IsKillPulseActive() && SpecXRay_IsPlayerEnemy(playerIndex));
+	if (!bNormalXRay && !bSpecialTarget)
 	{
 		return SPEC_RENDER_SKIP_ALL;
 	}
 
-	// Beyond X-Ray fade distance -> X-Ray won't draw them anyway
+	// Beyond X-Ray fade distance -> X-Ray won't draw them anyway (never cull Kill-Pulse/Bounty targets)
 	float maxFadeDist = (spec_xray_fade_dist && spec_xray_fade_dist->value > 10.0f) ? spec_xray_fade_dist->value : 0.0f;
-	if (maxFadeDist > 10.0f)
+	if (!bSpecialTarget && maxFadeDist > 10.0f)
 	{
 		float maxUnits = maxFadeDist / 0.0254f;
 		if (distSq >= (maxUnits * maxUnits))
@@ -2521,6 +2890,41 @@ static int InferTeamFromModel(const char *model)
 	return 0;
 }
 
+bool SpecXRay_IsEscaBoxTarget(int playerIndex)
+{
+	if (playerIndex < 1 || playerIndex >= MAX_PLAYERS)
+		return false;
+	if (!SpecXRay_IsEscaBoxActive())
+		return false;
+	if (!SpecXRay_IsPlayerEnemy(playerIndex))
+		return false;
+
+	if (g_iEscaBoxTeam == 1 || g_iEscaBoxTeam == 2)
+	{
+		int targetTeam = g_Players[playerIndex].team;
+		if (targetTeam == 0)
+		{
+			hud_player_info_t info;
+			memset(&info, 0, sizeof(info));
+			gEngfuncs.pfnGetPlayerInfo(playerIndex, &info);
+			if (info.model && info.model[0])
+				targetTeam = InferTeamFromModel(info.model);
+			if (targetTeam == 0)
+			{
+				cl_entity_t *pEnt = gEngfuncs.GetEntityByIndex ? gEngfuncs.GetEntityByIndex(playerIndex) : NULL;
+				if (pEnt && pEnt->model && pEnt->model->name)
+					targetTeam = InferTeamFromModel(pEnt->model->name);
+			}
+			if (targetTeam != 0)
+				g_Players[playerIndex].team = targetTeam;
+		}
+		if (targetTeam != 0 && targetTeam != g_iEscaBoxTeam)
+			return false;
+	}
+
+	return true;
+}
+
 bool SpecXRay_IsPlayerEnemy(int playerIndex)
 {
 	if (playerIndex < 1 || playerIndex >= MAX_PLAYERS)
@@ -2546,6 +2950,14 @@ bool SpecXRay_IsPlayerEnemy(int playerIndex)
 	if (playerIndex == sourceIdx || playerIndex == pLocal->index)
 		return false;
 
+	// VIP Bounty target is ALWAYS treated as an enemy (even if same CS team)
+	if (SpecXRay_IsBountyTarget(playerIndex))
+		return true;
+
+	// Server-authoritative FFA flag sent inside DMKP:<dur>:<ffa> (works on dedicated servers where csdm_ffa/mp_freeforall are server-only)
+	if (SpecXRay_IsKillPulseActive() && g_bKillPulseFFA)
+		return true;
+
 	int sourceTeam = (sourceIdx >= 1 && sourceIdx < MAX_PLAYERS) ? g_Players[sourceIdx].team : 0;
 	int targetTeam = (playerIndex >= 1 && playerIndex < MAX_PLAYERS) ? g_Players[playerIndex].team : 0;
 
@@ -2567,6 +2979,17 @@ bool SpecXRay_IsPlayerEnemy(int playerIndex)
 		}
 		if (targetTeam != 0)
 			g_Players[playerIndex].team = targetTeam;
+	}
+
+	if (targetTeam == 3)
+		return false;
+
+	// In CSDM FFA / mp_freeforall, any non-local active player is an enemy
+	cvar_t *cvFfa = gEngfuncs.pfnGetCvarPointer ? gEngfuncs.pfnGetCvarPointer("csdm_ffa") : NULL;
+	cvar_t *cvMpFfa = gEngfuncs.pfnGetCvarPointer ? gEngfuncs.pfnGetCvarPointer("mp_freeforall") : NULL;
+	if ((cvFfa && cvFfa->value > 0.0f) || (cvMpFfa && cvMpFfa->value > 0.0f))
+	{
+		return true;
 	}
 
 	// If playing as a team member or watching a specific player
@@ -2729,6 +3152,12 @@ bool SpecXRay_IsPlayerVisible(int playerIndex, struct cl_entity_s *pEnt, float *
 
 void SpecXRay_GetPlayerGlowColor(int playerIndex, int &r, int &g, int &b)
 {
+	if (SpecXRay_IsBountyTarget(playerIndex))
+	{
+		r = 255; g = 215; b = 0;
+		return;
+	}
+
 	cvar_t* cvTeam = gEngfuncs.pfnGetCvarPointer ? gEngfuncs.pfnGetCvarPointer("spec_xray_glow_team_col") : spec_xray_glow_team_col;
 	cvar_t* cvTeamAlias = gEngfuncs.pfnGetCvarPointer ? gEngfuncs.pfnGetCvarPointer("spec_xray_glow_team") : spec_xray_glow_team;
 
@@ -2802,12 +3231,53 @@ void SpecXRay_GetPlayerGlowColor(int playerIndex, int &r, int &g, int &b)
 	}
 }
 
-bool SpecXRay_ShouldGlowPlayer(int playerIndex, struct cl_entity_s *pEnt)
+bool SpecXRay_IsPlayerAliveAndFresh(int playerIndex, struct cl_entity_s *pEnt, bool bRequireCurrentSnapshot)
 {
-	if (!spec_xray_glow || spec_xray_glow->value <= 0.0f)
+	if (playerIndex < 1 || playerIndex >= MAX_PLAYERS)
 		return false;
 
-	if (!spec_xray || spec_xray->value <= 0.0f)
+	if (!pEnt)
+		pEnt = gEngfuncs.GetEntityByIndex ? gEngfuncs.GetEntityByIndex(playerIndex) : NULL;
+	if (!SpecXRay_IsValidUserPtr(pEnt))
+		return false;
+
+	if (g_Players[playerIndex].team == 3)
+		return false;
+
+	if (pEnt->curstate.solid == 0 || (pEnt->model == NULL && pEnt->curstate.modelindex == 0) || (pEnt->curstate.effects & 128))
+		return false;
+
+	cl_entity_t *pLocal = gEngfuncs.GetLocalPlayer ? gEngfuncs.GetLocalPlayer() : NULL;
+	int localMsg = (pLocal && pLocal->curstate.messagenum > 0) ? pLocal->curstate.messagenum : 0;
+	int entMsg = pEnt->curstate.messagenum;
+
+	// Authoritative ScoreAttrib check: never render dead/silent-killed players from frozen client entity state
+	if (g_Players[playerIndex].hasScoreAttrib)
+	{
+		if (!g_Players[playerIndex].alive)
+			return false;
+		if (g_Players[playerIndex].deadAtMessageNum > 0 && entMsg > 0 && entMsg <= g_Players[playerIndex].deadAtMessageNum)
+			return false;
+	}
+	else if (localMsg > 0)
+	{
+		// Before first ScoreAttrib arrives for this slot, only accept live current-snapshot entities
+		if (entMsg <= 0 || (localMsg - entMsg) > 10)
+			return false;
+	}
+
+	if (bRequireCurrentSnapshot && localMsg > 0)
+	{
+		if (entMsg <= 0 || (localMsg - entMsg) > 25)
+			return false;
+	}
+
+	return true;
+}
+
+bool SpecXRay_ShouldGlowPlayer(int playerIndex, struct cl_entity_s *pEnt)
+{
+	if (SpecXRay_IsEndScreenActive())
 		return false;
 
 	if (playerIndex < 1 || playerIndex >= MAX_PLAYERS)
@@ -2818,19 +3288,24 @@ bool SpecXRay_ShouldGlowPlayer(int playerIndex, struct cl_entity_s *pEnt)
 		pEnt = gEngfuncs.GetEntityByIndex(playerIndex);
 	}
 
-	bool bAlive = g_Players[playerIndex].alive || (g_Players[playerIndex].health > 0);
-	if (!bAlive && pEnt && pEnt->curstate.solid != 0 && pEnt->model != NULL)
-	{
-		bAlive = true;
-	}
-	if (!bAlive)
+	bool bBounty = SpecXRay_IsBountyTarget(playerIndex);
+	bool bPulse = SpecXRay_IsKillPulseActive();
+	bool bNormalGlow = (spec_xray && spec_xray->value > 0.0f) && (spec_xray_glow && spec_xray_glow->value > 0.0f);
+
+	if (!bBounty && !bPulse && !bNormalGlow)
+		return false;
+
+	if (!bBounty && !bPulse && spec_xray_humans_only && spec_xray_humans_only->value > 0.0f && SpecXRay_IsPlayerBot(playerIndex))
+		return false;
+
+	if (!SpecXRay_IsPlayerAliveAndFresh(playerIndex, pEnt, bBounty || bPulse))
 		return false;
 
 	if (!SpecXRay_IsPlayerEnemy(playerIndex))
 		return false;
 
 	float maxFadeDist = (spec_xray_fade_dist && spec_xray_fade_dist->value > 10.0f) ? spec_xray_fade_dist->value : 0.0f;
-	if (maxFadeDist > 10.0f && pEnt)
+	if (!bBounty && !bPulse && maxFadeDist > 10.0f && pEnt)
 	{
 		float viewPos[3] = { 0 };
 		SpecXRay_GetCameraOrigin(viewPos);
@@ -2847,7 +3322,7 @@ bool SpecXRay_ShouldGlowPlayer(int playerIndex, struct cl_entity_s *pEnt)
 
 bool SpecXRay_ShouldGlowPlayerModel(int playerIndex, struct cl_entity_s *pEnt)
 {
-	if (!spec_xray_glow || spec_xray_glow->value <= 0.0f)
+	if (SpecXRay_IsEndScreenActive())
 		return false;
 
 	if (playerIndex < 1 || playerIndex >= MAX_PLAYERS)
@@ -2859,26 +3334,29 @@ bool SpecXRay_ShouldGlowPlayerModel(int playerIndex, struct cl_entity_s *pEnt)
 	if (!SpecXRay_IsValidUserPtr(pEnt))
 		return false;
 
-	// Ignore dead corpses on the ground (solid == 0 in CS 1.6)
-	if (pEnt->curstate.solid == 0)
-		return false;
-
-	bool bAlive = g_Players[playerIndex].alive || (g_Players[playerIndex].health > 0);
-	if (!bAlive && pEnt->model != NULL && !(pEnt->curstate.effects & 128))
-	{
-		bAlive = true;
-	}
-	if (!bAlive)
-		return false;
-
 	// Do not glow local player in first person
 	cl_entity_t *pLocal = gEngfuncs.GetLocalPlayer();
 	bool bIsLocalTP = (pLocal && playerIndex == pLocal->index && SpecXRay_IsThirdPersonActive());
 	if (pLocal && playerIndex == pLocal->index && !bIsLocalTP)
 		return false;
 
+	bool bBounty = SpecXRay_IsBountyTarget(playerIndex);
+	bool bPulse = SpecXRay_IsKillPulseActive() && SpecXRay_IsPlayerEnemy(playerIndex);
+	bool bNormalGlow = (spec_xray_glow && spec_xray_glow->value > 0.0f);
+
+	if (!bBounty && !bPulse && !bNormalGlow)
+		return false;
+
+	if (!bIsLocalTP && !bBounty && !bPulse && spec_xray_humans_only && spec_xray_humans_only->value > 0.0f && SpecXRay_IsPlayerBot(playerIndex))
+		return false;
+
+	if (!bIsLocalTP && !SpecXRay_IsPlayerAliveAndFresh(playerIndex, pEnt, bBounty || bPulse))
+		return false;
+	if (bIsLocalTP && pEnt->curstate.solid == 0)
+		return false;
+
 	float maxFadeDist = (spec_xray_fade_dist && spec_xray_fade_dist->value > 10.0f) ? spec_xray_fade_dist->value : 0.0f;
-	if (maxFadeDist > 10.0f)
+	if (!bBounty && !bPulse && maxFadeDist > 10.0f)
 	{
 		float viewPos[3] = { 0 };
 		SpecXRay_GetCameraOrigin(viewPos);
@@ -2895,6 +3373,9 @@ bool SpecXRay_ShouldGlowPlayerModel(int playerIndex, struct cl_entity_s *pEnt)
 
 bool SpecXRay_ShouldCaptureBonesForPlayer(int playerIndex, struct cl_entity_s *pEnt)
 {
+	if (SpecXRay_IsEndScreenActive())
+		return false;
+
 	if (playerIndex < 1 || playerIndex >= MAX_PLAYERS)
 		return false;
 
@@ -2906,26 +3387,30 @@ bool SpecXRay_ShouldCaptureBonesForPlayer(int playerIndex, struct cl_entity_s *p
 		return true;
 	}
 
-	if (!SpecXRay_IsActive())
+	bool bNormalXRay = (spec_xray && spec_xray->value > 0.0f);
+	bool bBounty = SpecXRay_IsBountyTarget(playerIndex);
+	bool bPulse = SpecXRay_IsKillPulseActive() && SpecXRay_IsPlayerEnemy(playerIndex);
+
+	if (!bNormalXRay && !bBounty && !bPulse)
 		return false;
 
-	if (spec_xray_unblock_pvs && spec_xray_unblock_pvs->value <= 0.0f)
+	if (!bBounty && !bPulse && spec_xray_humans_only && spec_xray_humans_only->value > 0.0f && SpecXRay_IsPlayerBot(playerIndex))
+		return false;
+
+	if (!bBounty && !bPulse && spec_xray_unblock_pvs && spec_xray_unblock_pvs->value <= 0.0f)
 	{
 		if (!SpecXRay_IsPlayerVisible(playerIndex, pEnt, NULL))
 			return false;
 	}
 
-	if (g_Players[playerIndex].team == 3)
-		return false;
-
-	if (!g_Players[playerIndex].alive && (!pEnt || pEnt->curstate.solid == 0))
+	if (!SpecXRay_IsPlayerAliveAndFresh(playerIndex, pEnt, bBounty || bPulse))
 		return false;
 
 	if (g_PlayerBones[playerIndex].valid && g_PlayerBones[playerIndex].captureFrame == g_SkeletonFrameCount)
 		return false;
 
 	float maxFadeDist = (spec_xray_fade_dist && spec_xray_fade_dist->value > 10.0f) ? spec_xray_fade_dist->value : 0.0f;
-	if (maxFadeDist > 0.0f && pEnt)
+	if (!bBounty && !bPulse && maxFadeDist > 0.0f && pEnt)
 	{
 		if (pLocal)
 		{
@@ -2991,6 +3476,12 @@ static bool MatchEngineKeyToVK(int keynum, int vk, int requiredMods)
 int SpecXRay_KeyEvent(int down, int keynum, const char *pszCurrentBinding)
 {
 	(void)pszCurrentBinding;
+
+	static cvar_t *s_pCvarMenuOpen = NULL;
+	if (!s_pCvarMenuOpen && gEngfuncs.pfnGetCvarPointer)
+		s_pCvarMenuOpen = gEngfuncs.pfnGetCvarPointer("mm_menu_open");
+	if (s_pCvarMenuOpen && s_pCvarMenuOpen->value > 0.5f)
+		return 0;
 
 	// 1. Check Third-Person Mode quick toggle hotkey
 	if (spec_tp_key && (int)spec_tp_key->value > 0)
@@ -4380,9 +4871,16 @@ static void DrawStudioSkeleton_ImGui(ImDrawList* drawList, int playerIndex, cl_e
 	int boneAlpha = curAlpha;
 	if (spec_xray_skeleton_alpha && spec_xray_skeleton_alpha->value > 0.0f)
 	{
-		boneAlpha = (int)spec_xray_skeleton_alpha->value;
-		if (boneAlpha < 10) boneAlpha = 10;
-		if (boneAlpha > 255) boneAlpha = 255;
+		int baseBoneA = (int)spec_xray_skeleton_alpha->value;
+		if (baseBoneA < 10) baseBoneA = 10;
+		if (baseBoneA > 255) baseBoneA = 255;
+		int overlayMaxAlpha = spec_xray_alpha ? (int)spec_xray_alpha->value : 225;
+		if (overlayMaxAlpha < 30) overlayMaxAlpha = 30;
+		if (overlayMaxAlpha > 255) overlayMaxAlpha = 255;
+		if (curAlpha < overlayMaxAlpha)
+			boneAlpha = (baseBoneA * curAlpha) / overlayMaxAlpha;
+		else
+			boneAlpha = baseBoneA;
 	}
 
 	float shadowOffset = (baseThick <= 0.8f) ? 0.6f : (baseThick <= 1.2f ? 0.9f : (baseThick <= 1.8f ? 1.3f : 1.6f));
@@ -5138,8 +5636,9 @@ void SpecXRay_Redraw(float time, int intermission)
 		g_szToastMsg[0] = '\0';
 	}
 
-	// Sync PVS unblocker (mp.dll patch + listen-server AMXX cvar) on state change
-	bool bWantPvs = SpecXRay_IsActive() && (!spec_xray_unblock_pvs || spec_xray_unblock_pvs->value > 0.0f);
+	// Sync PVS unblocker (mp.dll patch + listen-server AMXX cvar) on state change ONLY for normal X-Ray
+	// (Kill-Pulse & VIP Bounty use selective server-side caster_pvs_set_pulse / caster_pvs_set_bounty natives)
+	bool bWantPvs = (spec_xray && spec_xray->value > 0.0f) && (!spec_xray_unblock_pvs || spec_xray_unblock_pvs->value > 0.0f);
 	int wantPvsState = bWantPvs ? 1 : 0;
 	if (wantPvsState != s_iLastSyncedPvs)
 	{
@@ -5158,9 +5657,17 @@ void SpecXRay_RenderInGameHUD(ImDrawList* drawList, int screenW, int screenH, fl
 	if (!drawList)
 		return;
 
-	bool bXRayActive = SpecXRay_IsActive();
-	bool bTPActive   = SpecXRay_IsThirdPersonActive();
-	if (!bXRayActive && !bTPActive)
+	if (SpecXRay_IsEndScreenActive())
+		return;
+
+	bool bNormalXRay    = (spec_xray && spec_xray->value > 0.0f);
+	bool bPulseActive   = SpecXRay_IsKillPulseActive();
+	bool bBountyActive  = SpecXRay_IsBountyActive();
+	bool bEscaBoxActive = SpecXRay_IsEscaBoxActive();
+	bool bXRayActive    = bNormalXRay || bPulseActive || bBountyActive || bEscaBoxActive;
+	bool bTPActive      = SpecXRay_IsThirdPersonActive();
+	bool bRetakeC4      = SpecXRay_IsRetakeC4Active();
+	if (!bXRayActive && !bTPActive && !bRetakeC4)
 		return;
 
 	cl_entity_t *pLocal = gEngfuncs.GetLocalPlayer();
@@ -5221,6 +5728,194 @@ void SpecXRay_RenderInGameHUD(ImDrawList* drawList, int screenW, int screenH, fl
 		}
 	}
 
+	// Render CS2-style dynamic 3D Retake C4 Site Marker (works even when WH is OFF, fades near crosshair)
+	if (bRetakeC4)
+	{
+		float curTime = (float)gEngfuncs.GetClientTime();
+		float roundAge = curTime - g_flRetakeRoundStart;
+		if (roundAge < 0.0f) roundAge = 0.0f;
+
+		float elapsed = curTime - g_flRetakeC4LastUpdate;
+		if (elapsed < 0.0f) elapsed = 0.0f;
+		float bombRem = g_flRetakeC4BombLeft - elapsed;
+		if (bombRem < 0.0f) bombRem = 0.0f;
+
+		float camPos[3] = { 0 };
+		float camFwd[3] = { 0 };
+		SpecXRay_GetCameraOrigin(camPos);
+		SpecXRay_GetCameraForward(camFwd);
+
+		float markerWorld[3] = {
+			g_vecRetakeC4Pos[0],
+			g_vecRetakeC4Pos[1],
+			g_vecRetakeC4Pos[2] + 26.0f
+		};
+
+		float dx = markerWorld[0] - camPos[0];
+		float dy = markerWorld[1] - camPos[1];
+		float dz = markerWorld[2] - camPos[2];
+		float distUnits = sqrtf(dx * dx + dy * dy + dz * dz);
+		float distMeters = distUnits / 39.37f;
+
+		// Round-start prominence -> smooth fade to subtle ambient anchor
+		float baseAlpha = 0.34f;
+		if (roundAge < 2.8f)
+		{
+			baseAlpha = 0.90f;
+		}
+		else if (roundAge < 4.5f)
+		{
+			float t = (roundAge - 2.8f) / 1.7f;
+			baseAlpha = 0.90f * (1.0f - t) + 0.34f * t;
+		}
+
+		bool isUrgent = (bombRem > 0.0f && bombRem <= 10.0f);
+		float urgentPulse = isUrgent ? (0.78f + 0.22f * sinf(curTime * 9.0f)) : 1.0f;
+		int accR = isUrgent ? 255 : 245;
+		int accG = isUrgent ? 75 : 178;
+		int accB = isUrgent ? 90 : 48;
+
+		float sx = 0.0f, sy = 0.0f;
+		bool onScreen = WorldToScreen(markerWorld, sx, sy, screenW, screenH);
+		bool inBounds = onScreen && sx >= 20.0f && sx <= (float)screenW - 20.0f && sy >= 20.0f && sy <= (float)screenH - 20.0f;
+
+		if (inBounds)
+		{
+			// Crosshair Fade: protect aim completely so marker NEVER blocks enemies near bomb
+			float cx = (float)screenW * 0.5f;
+			float cy = (float)screenH * 0.5f;
+			float chDist = sqrtf((sx - cx) * (sx - cx) + (sy - cy) * (sy - cy));
+			float chMin = 28.0f * scale;
+			float chMax = 115.0f * scale;
+			float chFade = 1.0f;
+			if (chDist < chMax)
+			{
+				float u = (chDist - chMin) / (chMax - chMin);
+				if (u < 0.0f) u = 0.0f;
+				if (u > 1.0f) u = 1.0f;
+				chFade = 0.14f + 0.86f * u;
+			}
+
+			// Keep alpha slightly readable during first 1.8s even if spawned looking toward site
+			if (roundAge < 1.8f && chFade < 0.45f)
+				chFade = 0.45f;
+
+			float finalAlpha = baseAlpha * chFade * urgentPulse;
+			int aMain = (int)(finalAlpha * 255.0f);
+			int aBg   = (int)(finalAlpha * 165.0f);
+			if (aMain > 255) aMain = 255;
+			if (aMain < 18) aMain = 18;
+			if (aBg > 200) aBg = 200;
+
+			// Diamond size shrinks slightly when very close
+			float r = (distUnits < 140.0f) ? (11.5f * scale) : (14.5f * scale);
+
+			// Expanding subtle ping diamond on round start (0.0 .. 1.1s)
+			if (roundAge < 1.1f)
+			{
+				float pt = roundAge / 1.1f;
+				float pr = r * (1.0f + pt * 1.45f);
+				int pa = (int)((1.0f - pt) * 190.0f * chFade);
+				if (pa > 5)
+				{
+					ImVec2 pPts[4] = {
+						ImVec2(sx, sy - pr),
+						ImVec2(sx + pr, sy),
+						ImVec2(sx, sy + pr),
+						ImVec2(sx - pr, sy)
+					};
+					drawList->AddPolyline(pPts, 4, IM_COL32(accR, accG, accB, pa), ImDrawFlags_Closed, 1.6f * scale);
+				}
+			}
+
+			ImVec2 dPts[4] = {
+				ImVec2(sx, sy - r),
+				ImVec2(sx + r, sy),
+				ImVec2(sx, sy + r),
+				ImVec2(sx - r, sy)
+			};
+
+			// Dark translucent diamond + crisp colored border
+			drawList->AddConvexPolyFilled(dPts, 4, IM_COL32(12, 16, 24, aBg));
+			drawList->AddPolyline(dPts, 4, IM_COL32(accR, accG, accB, aMain), ImDrawFlags_Closed, 1.7f * scale);
+
+			// Site letter ('A' / 'B') centered inside diamond
+			ImFont* siteFont = pFontBoldSmall ? pFontBoldSmall : (pFontSmall ? pFontSmall : ImGui::GetFont());
+			if (siteFont)
+			{
+				float fSz = siteFont->FontSize * (distUnits < 140.0f ? 0.92f : 1.05f);
+				ImVec2 tSz = siteFont->CalcTextSizeA(fSz, FLT_MAX, 0.0f, g_szRetakeC4Site);
+				drawList->AddText(siteFont, fSz, ImVec2(sx - tSz.x * 0.5f + 1.0f, sy - tSz.y * 0.5f + 1.0f), IM_COL32(0, 0, 0, aBg), g_szRetakeC4Site);
+				drawList->AddText(siteFont, fSz, ImVec2(sx - tSz.x * 0.5f, sy - tSz.y * 0.5f), IM_COL32(255, 248, 230, aMain), g_szRetakeC4Site);
+
+				// Compact distance below diamond (or "[E]" defuse hint when right next to bomb)
+				ImFont* subFont = pFontSmall ? pFontSmall : siteFont;
+				char subText[20];
+				if (distUnits <= 84.0f)
+					snprintf(subText, sizeof(subText), "[E]");
+				else if (distMeters >= 4.0f)
+					snprintf(subText, sizeof(subText), "%dm", (int)(distMeters + 0.5f));
+				else
+					subText[0] = '\0';
+
+				if (subText[0] != '\0')
+				{
+					float sSz = subFont->FontSize * 0.85f;
+					ImVec2 mSz = subFont->CalcTextSizeA(sSz, FLT_MAX, 0.0f, subText);
+					float my = sy + r + 2.5f * scale;
+					drawList->AddText(subFont, sSz, ImVec2(sx - mSz.x * 0.5f + 1.0f, my + 1.0f), IM_COL32(0, 0, 0, aBg), subText);
+					drawList->AddText(subFont, sSz, ImVec2(sx - mSz.x * 0.5f, my),
+						(distUnits <= 84.0f) ? IM_COL32(110, 255, 210, aMain) : IM_COL32(235, 240, 248, (aMain * 215) / 255), subText);
+				}
+			}
+		}
+		else if (roundAge < 3.6f)
+		{
+			// Off-screen directional chevron ONLY during first 3.6s of round so player immediately turns to site
+			float fadeOut = (roundAge < 2.6f) ? 1.0f : (1.0f - (roundAge - 2.6f));
+			if (fadeOut > 0.05f)
+			{
+				// Project relative direction onto camera horizontal plane
+				float invLen = (distUnits > 1.0f) ? (1.0f / distUnits) : 1.0f;
+				float dirX = dx * invLen, dirY = dy * invLen;
+				// Camera right vector on XY plane: (camFwd.y, -camFwd.x)
+				float fwdLen = sqrtf(camFwd[0] * camFwd[0] + camFwd[1] * camFwd[1]);
+				float fx = (fwdLen > 0.001f) ? (camFwd[0] / fwdLen) : 1.0f;
+				float fy = (fwdLen > 0.001f) ? (camFwd[1] / fwdLen) : 0.0f;
+				float rx = fy, ry = -fx;
+
+				float dotF = dirX * fx + dirY * fy;
+				float dotR = dirX * rx + dirY * ry;
+				float ang = atan2f(-dotF, dotR); // screen-space angle (right=+x, up=-y)
+
+				float cx = (float)screenW * 0.5f;
+				float cy = (float)screenH * 0.5f;
+				float orbit = ((screenW < screenH ? (float)screenW : (float)screenH) * 0.28f);
+				float ix = cx + cosf(ang) * orbit;
+				float iy = cy + sinf(ang) * orbit;
+
+				int aOff = (int)(fadeOut * 210.0f);
+				float sz = 9.0f * scale;
+				float ux = cosf(ang), uy = sinf(ang);
+				float px = -uy, py = ux;
+				ImVec2 tip(ix + ux * sz, iy + uy * sz);
+				ImVec2 left(ix - ux * (sz * 0.6f) + px * (sz * 0.75f), iy - uy * (sz * 0.6f) + py * (sz * 0.75f));
+				ImVec2 right(ix - ux * (sz * 0.6f) - px * (sz * 0.75f), iy - uy * (sz * 0.6f) - py * (sz * 0.75f));
+				drawList->AddTriangleFilled(tip, left, right, IM_COL32(accR, accG, accB, aOff));
+
+				ImFont* siteFont = pFontBoldSmall ? pFontBoldSmall : (pFontSmall ? pFontSmall : ImGui::GetFont());
+				if (siteFont)
+				{
+					float fSz = siteFont->FontSize * 0.9f;
+					ImVec2 tSz = siteFont->CalcTextSizeA(fSz, FLT_MAX, 0.0f, g_szRetakeC4Site);
+					float lx = ix - ux * (sz * 1.6f) - tSz.x * 0.5f;
+					float ly = iy - uy * (sz * 1.6f) - tSz.y * 0.5f;
+					drawList->AddText(siteFont, fSz, ImVec2(lx, ly), IM_COL32(255, 245, 220, aOff), g_szRetakeC4Site);
+				}
+			}
+		}
+	}
+
 	if (!bXRayActive)
 		return;
 
@@ -5265,8 +5960,9 @@ void SpecXRay_RenderInGameHUD(ImDrawList* drawList, int screenW, int screenH, fl
 
 	// Dynamic Rays Setup (Enemies and Teammates)
 	bool bDrawRays = (spec_xray_rays && spec_xray_rays->value > 0.0f);
-	bool bDrawTeamRays = (spec_xray_team_rays && spec_xray_team_rays->value > 0.0f);
+	bool bDrawTeamRays = bNormalXRay && (spec_xray_team_rays && spec_xray_team_rays->value > 0.0f);
 	bool bHumanPink = (spec_xray_rays_human_pink && spec_xray_rays_human_pink->value > 0.0f);
+	bool bHumansOnly = (spec_xray_humans_only && spec_xray_humans_only->value > 0.0f);
 	cl_entity_t *pSourceEnt = pLocal;
 	int sourceIdx = pLocal->index;
 	if (g_bHasClientData && g_ClientData.iuser1 > OBS_NONE && g_ClientData.iuser2 > 0 && g_ClientData.iuser2 < MAX_PLAYERS)
@@ -5351,23 +6047,26 @@ void SpecXRay_RenderInGameHUD(ImDrawList* drawList, int screenW, int screenH, fl
 		if (g_Players[i].team == 3)
 			continue; // Spectator team
 
-		if (!g_Players[i].alive && pEnt->curstate.solid == 0)
+		bool bIsBountyTarget  = bBountyActive && (i == g_iBountyTarget);
+		bool bIsPulseTarget   = bPulseActive && SpecXRay_IsPlayerEnemy(i);
+		bool bIsEscaBoxTarget = bEscaBoxActive && SpecXRay_IsEscaBoxTarget(i);
+		bool bEscaBoxOnly     = (!bNormalXRay && !bIsBountyTarget && !bIsPulseTarget && bIsEscaBoxTarget);
+
+		// When spec_xray <= 0: ONLY render Bounty target, Kill-Pulse enemies, or Escalation Spawn Box enemies
+		if (!bNormalXRay && !bIsBountyTarget && !bIsPulseTarget && !bIsEscaBoxTarget)
 			continue;
 
-		// 1. Entity must be solid
-		if (pEnt->curstate.solid == 0)
+		// Humans-only filter: hide all normal X-Ray overlays for bots
+		if (!bIsBountyTarget && !bIsPulseTarget && !bIsEscaBoxTarget && bHumansOnly && SpecXRay_IsPlayerBot(i))
 			continue;
 
-		// 2. Entity must have a model
-		if (pEnt->curstate.modelindex == 0)
-			continue;
-
-		// 3. Entity must not have EF_NODRAW
-		if (pEnt->curstate.effects & 128)
+		// Strict alive + freshness check (never render dead/silent-killed ghost entities)
+		if (!SpecXRay_IsPlayerAliveAndFresh(i, pEnt, bIsBountyTarget || bIsPulseTarget || bIsEscaBoxTarget))
 			continue;
 
 		// When PVS bypass is disabled, only draw players in current server snapshot and direct line-of-sight
-		if (spec_xray_unblock_pvs && spec_xray_unblock_pvs->value <= 0.0f)
+		// (Kill-Pulse, VIP Bounty & Escalation Spawn WH always bypass visibility-only skips)
+		if (!bIsBountyTarget && !bIsPulseTarget && !bIsEscaBoxTarget && spec_xray_unblock_pvs && spec_xray_unblock_pvs->value <= 0.0f)
 		{
 			if (pLocal->curstate.messagenum > 0 && pEnt->curstate.messagenum != pLocal->curstate.messagenum)
 				continue;
@@ -5394,9 +6093,10 @@ void SpecXRay_RenderInGameHUD(ImDrawList* drawList, int screenW, int screenH, fl
 		}
 		else
 		{
-			// Priority 2: Real-time network delta encoding from caster_xray_unblocker (0xA500 | hp)
+			bool bFreshSnap = (pLocal->curstate.messagenum <= 0 || pEnt->curstate.messagenum == pLocal->curstate.messagenum);
+			// Priority 2: Real-time network delta encoding from caster_xray_unblocker (0xA500 | hp) — ONLY on fresh snapshots!
 			int colormap = pEnt->curstate.colormap;
-			if (((colormap >> 8) & 0xFF) == 0xA5)
+			if (bFreshSnap && ((colormap >> 8) & 0xFF) == 0xA5)
 			{
 				int netHp = colormap & 0xFF;
 				g_Players[i].health = netHp;
@@ -5405,19 +6105,16 @@ void SpecXRay_RenderInGameHUD(ImDrawList* drawList, int screenW, int screenH, fl
 					g_Players[i].alive = false;
 					continue;
 				}
-				g_Players[i].alive = true;
 			}
 			// Priority 3: Direct entity state health if sent by engine
-			else if (pEnt->curstate.health > 0)
+			else if (bFreshSnap && pEnt->curstate.health > 0)
 			{
 				g_Players[i].health = pEnt->curstate.health;
-				g_Players[i].alive = true;
 			}
-			// Priority 4: Safe baseline for active player
+			// Priority 4: Safe baseline for active alive player
 			else if (g_Players[i].health <= 0)
 			{
 				g_Players[i].health = 100;
-				g_Players[i].alive = true;
 			}
 		}
 
@@ -5458,9 +6155,9 @@ void SpecXRay_RenderInGameHUD(ImDrawList* drawList, int screenW, int screenH, fl
 		if (distCam < 16.0f)
 			continue; // Behind or clipping through camera near plane
 
-		// Distance fade calculation
+		// Distance fade calculation (normal X-Ray only; never cull Kill-Pulse/Bounty/EscaBox targets)
 		int curAlpha = alpha;
-		if (maxFadeDist > 10.0f)
+		if (!bIsBountyTarget && !bIsPulseTarget && !bIsEscaBoxTarget && maxFadeDist > 10.0f)
 		{
 			if (distMeters >= maxFadeDist)
 				continue; // Out of range
@@ -5471,6 +6168,23 @@ void SpecXRay_RenderInGameHUD(ImDrawList* drawList, int screenW, int screenH, fl
 				curAlpha = (int)((float)alpha * f);
 				if (curAlpha < 20) continue;
 			}
+		}
+
+		// Smooth 100% -> 0% alpha decay for Kill-Pulse-only targets when spec_xray <= 0
+		if (!bNormalXRay && !bIsBountyTarget && bIsPulseTarget)
+		{
+			float pulseFactor = SpecXRay_GetKillPulseAlphaFactor();
+			curAlpha = (int)((float)curAlpha * pulseFactor);
+			if (curAlpha <= 1)
+				continue;
+		}
+		else if (bEscaBoxOnly)
+		{
+			float escaFactor = SpecXRay_GetEscaBoxAlphaFactor();
+			int escaBaseAlpha = (curAlpha < 200) ? 225 : curAlpha;
+			curAlpha = (int)((float)escaBaseAlpha * escaFactor);
+			if (curAlpha <= 1)
+				continue;
 		}
 
 		int hpR = 70, hpG = 215, hpB = 110;
@@ -5627,7 +6341,22 @@ void SpecXRay_RenderInGameHUD(ImDrawList* drawList, int screenW, int screenH, fl
 
 		int team = g_Players[i].team;
 		int r, g, b;
-		if (bCommonColor)
+		if (bIsBountyTarget)
+		{
+			r = 255; g = 215; b = 0; // VIP Bounty Gold override
+		}
+		else if (bEscaBoxOnly)
+		{
+			if (team == 1)
+			{
+				r = 255; g = 175; b = 45; // Escalation Spawn WH Amber accent (T)
+			}
+			else
+			{
+				r = 0; g = 225; b = 255; // Escalation Spawn WH Cyan accent (CT/Default)
+			}
+		}
+		else if (bCommonColor)
 		{
 			r = comR; g = comG; b = comB;
 		}
@@ -5644,17 +6373,25 @@ void SpecXRay_RenderInGameHUD(ImDrawList* drawList, int screenW, int screenH, fl
 		float outMaxY = boxY + boxH;
 
 		// Hardware-accelerated 3D Model Glow (Chams / Glow) is rendered directly in Hook_StudioDrawPoints (OpenGL)
+		bool bDrawBox = (spec_xray_box && spec_xray_box->value > 0.0f);
+		if (!bNormalXRay && (bIsBountyTarget || (!spec_xray_skeleton || spec_xray_skeleton->value <= 0.0f)))
+		{
+			bDrawBox = true;
+		}
+		bDrawBox |= bIsEscaBoxTarget;
 
 		// 3D Parallelepiped Box
-		if (spec_xray_box && spec_xray_box->value > 0.0f && boxStyle == BOX_STYLE_3D)
+		if (bDrawBox && boxStyle == BOX_STYLE_3D)
 		{
 			float minX = 0, minY = 0, maxX = 0, maxY = 0;
 			float entYaw = pEnt->angles[1];
 			if (entYaw == 0.0f && pEnt->curstate.angles[1] != 0.0f)
 				entYaw = pEnt->curstate.angles[1];
 
-			bool bSight = (spec_xray_sight_line && spec_xray_sight_line->value > 0.0f);
-			DrawBox3D_ImGui(drawList, origin, entYaw, isDucking, viewPos, camFwd, dynThick, r, g, b, curAlpha, screenW, screenH, bSight, minX, minY, maxX, maxY, hp, hpMode, hpR, hpG, hpB, hpFillAlpha);
+			bool bSight = bEscaBoxOnly ? false : (spec_xray_sight_line && spec_xray_sight_line->value > 0.0f);
+			int boxHp = bEscaBoxOnly ? -1 : hp;
+			int boxHpMode = bEscaBoxOnly ? 0 : hpMode;
+			DrawBox3D_ImGui(drawList, origin, entYaw, isDucking, viewPos, camFwd, dynThick, r, g, b, curAlpha, screenW, screenH, bSight, minX, minY, maxX, maxY, boxHp, boxHpMode, hpR, hpG, hpB, hpFillAlpha);
 
 			if (minX < maxX && minY < maxY)
 			{
@@ -5669,7 +6406,7 @@ void SpecXRay_RenderInGameHUD(ImDrawList* drawList, int screenW, int screenH, fl
 				screenX = (minX + maxX) * 0.5f;
 			}
 		}
-		else if (spec_xray_box && spec_xray_box->value > 0.0f)
+		else if (bDrawBox)
 		{
 			// 2D Box Styles
 			float boxShadowOff = (dynThick <= 0.8f) ? 0.6f : (dynThick <= 1.2f ? 0.9f : (dynThick <= 2.0f ? 1.3f : 1.7f));
@@ -5716,6 +6453,10 @@ void SpecXRay_RenderInGameHUD(ImDrawList* drawList, int screenW, int screenH, fl
 			}
 		}
 
+		// When normal X-Ray is OFF and target is Escalation Spawn WH only, draw ONLY the WH bounding box
+		if (bEscaBoxOnly)
+			continue;
+
 
 		// Anatomical Studio Bone Skeleton (Player posture, arms, legs, torso)
 		if (spec_xray_skeleton && spec_xray_skeleton->value > 0.0f)
@@ -5726,7 +6467,8 @@ void SpecXRay_RenderInGameHUD(ImDrawList* drawList, int screenW, int screenH, fl
 		// Anatomical Tournament Head Highlight (3D Hitbox, Volumetric Glow & Aura)
 		if (spec_xray_head && spec_xray_head->value > 0.0f)
 		{
-			DrawHeadHighlight_ImGui(drawList, i, pEnt, origin, viewPos, camFwd, scale, r, g, b, curAlpha, screenW, screenH, (int)spec_xray_head->value, bCustomHeadCol, headR, headG, headB, thickness);
+			bool bHeadCustom = bIsBountyTarget ? false : bCustomHeadCol;
+			DrawHeadHighlight_ImGui(drawList, i, pEnt, origin, viewPos, camFwd, scale, r, g, b, curAlpha, screenW, screenH, (int)spec_xray_head->value, bHeadCustom, headR, headG, headB, thickness);
 		}
 
 		if (outMaxX <= outMinX || outMaxY <= outMinY)
@@ -5737,9 +6479,7 @@ void SpecXRay_RenderInGameHUD(ImDrawList* drawList, int screenW, int screenH, fl
 			continue;
 
 		// 1. Dynamic Rays (from model feet to enemy or teammate feet)
-		bool bIsEnemy = true;
-		if (sourceTeam == 1 && g_Players[i].team == 1) bIsEnemy = false;
-		else if (sourceTeam == 2 && g_Players[i].team == 2) bIsEnemy = false;
+		bool bIsEnemy = SpecXRay_IsPlayerEnemy(i);
 
 		bool bShouldDrawRay = bCanDrawRays && i != sourceIdx && i != pLocal->index && ((bIsEnemy && bDrawRays) || (!bIsEnemy && bDrawTeamRays));
 		if (bShouldDrawRay)
@@ -5811,6 +6551,8 @@ void SpecXRay_RenderInGameHUD(ImDrawList* drawList, int screenW, int screenH, fl
 
 		// 4. Modern Esports Nickname Badge (Head Capsule - compact, sleek, Segoe UI)
 		// Only display nickname over REAL human players (skip bots)
+		bool bDrewNameBadge = false;
+		float nameBadgeH = 0.0f;
 		if (spec_xray_name && spec_xray_name->value > 0.0f && !SpecXRay_IsPlayerBot(i))
 		{
 			bool bWantAvatar = (spec_xray_avatar && spec_xray_avatar->value > 0.0f);
@@ -5855,6 +6597,35 @@ void SpecXRay_RenderInGameHUD(ImDrawList* drawList, int screenW, int screenH, fl
 			float textY = badgeY + padY;
 			drawList->AddText(hudFont, fontSize, ImVec2(curDrawX + 1.0f, textY + 1.0f), IM_COL32(0, 0, 0, (curAlpha * 190) / 255), g_Players[i].name);
 			drawList->AddText(hudFont, fontSize, ImVec2(curDrawX, textY), IM_COL32(245, 248, 252, curAlpha), g_Players[i].name);
+			bDrewNameBadge = true;
+			nameBadgeH = badgeH;
+		}
+
+		// 4b. VIP Bounty Gold Tag (255, 215, 0)
+		if (bIsBountyTarget)
+		{
+			ImFont* tagFont = pFontBoldSmall ? pFontBoldSmall : hudFont;
+			float tagFontSize = tagFont ? tagFont->FontSize : fontSize;
+			const char* szBounty = "BOUNTY";
+			ImVec2 tagSz = tagFont->CalcTextSizeA(tagFontSize, FLT_MAX, 0.0f, szBounty);
+
+			float padX = 6.0f * scale;
+			float padY = 2.0f * scale;
+			float tagH = tagSz.y + padY * 2.0f;
+			float tagW = tagSz.x + padX * 2.0f + 2.5f * scale;
+			float tagX = (outMinX + outMaxX) * 0.5f - tagW * 0.5f;
+			float tagY = outMinY - tagH - 3.5f * scale;
+			if (bDrewNameBadge)
+				tagY -= (nameBadgeH + 3.0f * scale);
+
+			drawList->AddRectFilled(ImVec2(tagX, tagY), ImVec2(tagX + tagW, tagY + tagH), IM_COL32(18, 15, 10, (curAlpha * 215) / 255), 4.0f * scale);
+			drawList->AddRectFilled(ImVec2(tagX, tagY), ImVec2(tagX + 2.5f * scale, tagY + tagH), IM_COL32(255, 215, 0, curAlpha), 4.0f * scale, ImDrawFlags_RoundCornersLeft);
+			drawList->AddRect(ImVec2(tagX, tagY), ImVec2(tagX + tagW, tagY + tagH), IM_COL32(255, 215, 0, (curAlpha * 185) / 255), 4.0f * scale, 0, 1.0f);
+
+			float textX = tagX + padX + 2.0f * scale;
+			float textY = tagY + padY;
+			drawList->AddText(tagFont, tagFontSize, ImVec2(textX + 1.0f, textY + 1.0f), IM_COL32(0, 0, 0, (curAlpha * 200) / 255), szBounty);
+			drawList->AddText(tagFont, tagFontSize, ImVec2(textX, textY), IM_COL32(255, 215, 0, curAlpha), szBounty);
 		}
 
 		// 5. Distance (Inscribed directly into the bottom-right corner of the frame)

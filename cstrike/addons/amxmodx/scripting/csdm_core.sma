@@ -59,7 +59,6 @@ new g_pCvarDmgOpaque;
 new g_pCvarHeadshotSound;
 new g_pCvarKillVolume;
 new g_pCvarBotDifficulty;
-new g_pCvarArmsRace;
 new g_pCvarGameMode;
 new g_pCvarSmartSpawn;
 new g_pCvarHsRefill;
@@ -125,28 +124,40 @@ enum _:ArmsRaceWeaponData {
     AR_TYPE,
     AR_REQ_KILLS,
     AR_WEIGHT_HUMAN,
-    bool:AR_BOT_ALLOWED
+    bool:AR_BOT_ALLOWED,
+    bool:AR_IS_SNIPER
 };
 
+#define GG_MASK_PRIMARIES 0x07F
+#define GG_MASK_PISTOLS   0x380
+#define GG_MASK_KNIFE     0x400
+#define GG_MASK_ALL       0x7FF
+
 new const g_ArmsRaceWeapons[][ArmsRaceWeaponData] = {
-    // Основные оружия (2 фрага, разрешены ботам: M4A1, AK-47, MP5)
-    { "M4A1",         "weapon_m4a1",    AR_TYPE_PRIMARY, 2, 15, true  },
-    { "AK-47",        "weapon_ak47",    AR_TYPE_PRIMARY, 2, 15, true  },
-    { "AWP",          "weapon_awp",     AR_TYPE_PRIMARY, 2, 12, false },
-    { "Scout",        "weapon_scout",   AR_TYPE_PRIMARY, 2, 12, false },
-    { "FAMAS",        "weapon_famas",   AR_TYPE_PRIMARY, 2, 12, false },
-    { "MP5 Navy",     "weapon_mp5navy", AR_TYPE_PRIMARY, 2, 12, true  },
-    // Дробовик (повышенный шанс наравне с винтовками, 2 фрага, ботам запрещен)
-    { "M3 Super90",   "weapon_m3",      AR_TYPE_PRIMARY, 2, 12, false },
-    // Режим только с пистолетом (2 фрага, ботам запрещены)
-    { "USP .45",      "weapon_usp",     AR_TYPE_PISTOL,  2, 5,  false },
-    { "Desert Eagle", "weapon_deagle",  AR_TYPE_PISTOL,  2, 6,  false },
-    { "Glock 18",     "weapon_glock18", AR_TYPE_PISTOL,  2, 5,  false },
-    // Режим только с ножом (1 фраг, ботам запрещен)
-    { "Knife",        "weapon_knife",   AR_TYPE_KNIFE,   1, 4,  false }
+    // Основные оружия (bits 0..6, кол-во фрагов задаётся ползунками 1..10: обычное / снайперки)
+    { "M4A1",         "weapon_m4a1",    AR_TYPE_PRIMARY, 2, 15, true,  false },
+    { "AK-47",        "weapon_ak47",    AR_TYPE_PRIMARY, 2, 15, true,  false },
+    { "AWP",          "weapon_awp",     AR_TYPE_PRIMARY, 2, 12, false, true  },
+    { "Scout",        "weapon_scout",   AR_TYPE_PRIMARY, 2, 12, false, true  },
+    { "FAMAS",        "weapon_famas",   AR_TYPE_PRIMARY, 2, 12, false, false },
+    { "MP5 Navy",     "weapon_mp5navy", AR_TYPE_PRIMARY, 2, 12, true,  false },
+    // Дробовик (bits 0..6, повышенный шанс наравне с винтовками)
+    { "M3 Super90",   "weapon_m3",      AR_TYPE_PRIMARY, 2, 12, false, false },
+    // Режим только с пистолетом (bits 7..9 — порядок совпадает с g_szSecondaryEnts, ВСЕГДА 1 фраг)
+    { "Desert Eagle", "weapon_deagle",  AR_TYPE_PISTOL,  1, 6,  false, false },
+    { "USP .45",      "weapon_usp",     AR_TYPE_PISTOL,  1, 5,  false, false },
+    { "Glock 18",     "weapon_glock18", AR_TYPE_PISTOL,  1, 5,  false, false },
+    // Режим только с ножом (bit 10, ВСЕГДА 1 фраг)
+    { "Knife",        "weapon_knife",   AR_TYPE_KNIFE,   1, 4,  false, false }
 };
 
 #define NUM_ARMS_RACE_WEAPONS sizeof(g_ArmsRaceWeapons)
+
+// Строго персональные настройки и состояние гонки вооружений (НИКОГДА не влияют на других игроков или ботов)
+new bool:g_bArmsRaceEnabled[33];
+new g_iArmsRaceMask[33];
+new g_iArmsRaceRifleKills[33];
+new g_iArmsRaceSniperKills[33];
 
 new g_iArmsRaceWeapon[33];
 new g_iArmsRaceKills[33];
@@ -156,7 +167,14 @@ new g_iArmsRaceSecStreak[33];
 
 new g_iFakeTeam[33];
 #define OFFSET_TEAM 114
+#define OFFSET_MENU 205
 #define EXTRA_OFFSET 5
+#define MENU_CHOOSETEAM 1
+#define MENU_CHOOSEAPPEARANCE 3
+#define VGUI_MENU_CLASS_T 26
+#define VGUI_MENU_CLASS_CT 27
+
+new bool:g_bPendingAutoClass[33];
 
 new g_pCvarCustomModels;
 new g_pCvarSpawnGlow;
@@ -214,8 +232,9 @@ public plugin_precache() {
     precache_sound("valorant/headshot.wav");
     precache_sound("events/tutor_msg.wav");
     
-    // Precache custom player models
+    // Precache custom player models (human T = asuka, human CT = asuka_white)
     precache_model("models/player/asuka/asuka.mdl");
+    precache_model("models/player/asuka_white/asuka_white.mdl");
 }
 
 public plugin_init() {
@@ -242,13 +261,13 @@ public plugin_init() {
     register_event("DeathMsg", "Event_DeathMsg", "a");
     
     g_pCvarFFA = register_cvar("csdm_ffa", "0");
-    g_pCvarArmsRace = register_cvar("csdm_armsrace", "0");
+    register_cvar("csdm_armsrace", "0");
     g_pCvarGameMode = register_cvar("amx_gamemode", "0");
     g_pCvarSmartSpawn = register_cvar("csdm_smart_spawn", "1");
     g_pCvarHsRefill = register_cvar("dm_hs_refill", "0");
     g_pCvarBotsPaused = register_cvar("amx_bots_paused", "0");
     g_pCvarEndScreen = register_cvar("csdm_endscreen", "1");
-    g_pCvarEndScreenTime = register_cvar("csdm_endscreen_time", "10.0");
+    g_pCvarEndScreenTime = register_cvar("csdm_endscreen_time", "8.0");
     g_pCvarVisualSpawns = register_cvar("csdm_visual_spawns", "1");
     g_pCvarSpawnGlow = register_cvar("csdm_spawn_glow", "0");
     g_pCvarDamageIndicator = register_cvar("csdm_damage_indicator", "1");
@@ -283,6 +302,8 @@ public plugin_init() {
     g_pCvarCorpseForce = register_cvar("csdm_corpse_force", "450");
     
     g_msgScreenFade = get_user_msgid("ScreenFade");
+    register_message(get_user_msgid("VGUIMenu"), "Message_VGUIMenu");
+    register_message(get_user_msgid("ShowMenu"), "Message_ShowMenu");
     register_message(get_user_msgid("TeamInfo"), "Message_TeamInfo");
     register_message(get_user_msgid("ClCorpse"), "Message_ClCorpse");
     register_message(get_user_msgid("RoundTime"), "Message_RoundTime");
@@ -309,6 +330,7 @@ public plugin_init() {
     register_clcmd("csdm_set_m4a1_silencer", "Cmd_SetM4A1Silencer_Ext");
     register_clcmd("csdm_toggle_gungame", "Cmd_ToggleGunGame_Ext");
     register_clcmd("csdm_set_gungame", "Cmd_SetGunGame_Ext");
+    register_clcmd("csdm_set_gungame_cfg", "Cmd_SetGunGameConfig_Ext");
     register_clcmd("csdm_set_visual_spawns", "Cmd_SetVisualSpawns_Ext");
     register_concmd("csdm_set_smart_spawn", "Cmd_SetSmartSpawn_Ext");
     register_concmd("dm_set_hs_refill", "Cmd_SetHsRefill_Ext");
@@ -635,7 +657,7 @@ public plugin_end() {
 stock GetPlayerAuthKey(id, szOut[], maxLen) {
     get_user_authid(id, szOut, maxLen);
     if (equal(szOut, "STEAM_ID_LAN") || equal(szOut, "VALVE_ID_LAN") || !szOut[0]) {
-        copy(szOut, maxLen, "STEAM_0:1:841132893");
+        copy(szOut, maxLen, "LOCAL_PLAYER");
     }
 }
 
@@ -661,6 +683,21 @@ stock SaveCsdmSettings(id) {
 
     formatex(szKey, charsmax(szKey), "%s_m4silen", szAuth);
     nvault_set(g_hVaultCsdm, szKey, g_bM4A1Silencer[id] ? "1" : "0");
+
+    formatex(szKey, charsmax(szKey), "%s_gg_on", szAuth);
+    nvault_set(g_hVaultCsdm, szKey, g_bArmsRaceEnabled[id] ? "1" : "0");
+
+    formatex(szKey, charsmax(szKey), "%s_gg_mask", szAuth);
+    num_to_str(g_iArmsRaceMask[id], szVal, charsmax(szVal));
+    nvault_set(g_hVaultCsdm, szKey, szVal);
+
+    formatex(szKey, charsmax(szKey), "%s_gg_rkills", szAuth);
+    num_to_str(g_iArmsRaceRifleKills[id], szVal, charsmax(szVal));
+    nvault_set(g_hVaultCsdm, szKey, szVal);
+
+    formatex(szKey, charsmax(szKey), "%s_gg_skills", szAuth);
+    num_to_str(g_iArmsRaceSniperKills[id], szVal, charsmax(szVal));
+    nvault_set(g_hVaultCsdm, szKey, szVal);
 }
 
 public client_putinserver(id) {
@@ -672,6 +709,10 @@ public client_putinserver(id) {
     g_iSecondarySelected[id] = 0;
     g_iFakeTeam[id] = 0;
     g_KillCount[id] = 0;
+    g_bArmsRaceEnabled[id] = false;
+    g_iArmsRaceMask[id] = GG_MASK_ALL;
+    g_iArmsRaceRifleKills[id] = 2;
+    g_iArmsRaceSniperKills[id] = 2;
     g_iArmsRaceWeapon[id] = -1;
     g_iArmsRaceKills[id] = 0;
     g_iArmsRaceAssignedSec[id] = -1;
@@ -681,9 +722,10 @@ public client_putinserver(id) {
     g_flVoteMenuOpenTime[id] = 0.0;
     g_flMapsMenuOpenTime[id] = 0.0;
     g_iM3SavedFlags[id] = 0;
+    g_bPendingAutoClass[id] = false;
     
     if (!is_user_bot(id)) {
-        // Enforce native fast weapon switch and allow custom player models (asuka)
+        // Enforce native fast weapon switch and allow custom player models (asuka / asuka_white)
         client_cmd(id, "hud_fastswitch 1");
         client_cmd(id, "cl_minmodels 0");
         
@@ -718,6 +760,27 @@ public client_putinserver(id) {
             if (nvault_get(g_hVaultCsdm, szKey, szVal, charsmax(szVal))) {
                 g_bM4A1Silencer[id] = bool:str_to_num(szVal);
             }
+
+            formatex(szKey, charsmax(szKey), "%s_gg_on", szAuth);
+            if (nvault_get(g_hVaultCsdm, szKey, szVal, charsmax(szVal))) {
+                g_bArmsRaceEnabled[id] = bool:str_to_num(szVal);
+            }
+
+            formatex(szKey, charsmax(szKey), "%s_gg_mask", szAuth);
+            if (nvault_get(g_hVaultCsdm, szKey, szVal, charsmax(szVal))) {
+                new m = str_to_num(szVal) & GG_MASK_ALL;
+                g_iArmsRaceMask[id] = (m > 0) ? m : GG_MASK_ALL;
+            }
+
+            formatex(szKey, charsmax(szKey), "%s_gg_rkills", szAuth);
+            if (nvault_get(g_hVaultCsdm, szKey, szVal, charsmax(szVal))) {
+                g_iArmsRaceRifleKills[id] = clamp(str_to_num(szVal), 1, 10);
+            }
+
+            formatex(szKey, charsmax(szKey), "%s_gg_skills", szAuth);
+            if (nvault_get(g_hVaultCsdm, szKey, szVal, charsmax(szVal))) {
+                g_iArmsRaceSniperKills[id] = clamp(str_to_num(szVal), 1, 10);
+            }
         }
     } else {
         // Если подключился бот во время идущей игры (только в DM), запускаем проверку для респавна
@@ -730,6 +793,10 @@ public client_putinserver(id) {
 public client_disconnected(id) {
     g_bProtected[id] = false;
     g_KillCount[id] = 0;
+    g_bArmsRaceEnabled[id] = false;
+    g_iArmsRaceMask[id] = GG_MASK_ALL;
+    g_iArmsRaceRifleKills[id] = 2;
+    g_iArmsRaceSniperKills[id] = 2;
     g_iArmsRaceWeapon[id] = -1;
     g_iArmsRaceKills[id] = 0;
     g_iArmsRaceAssignedSec[id] = -1;
@@ -740,6 +807,7 @@ public client_disconnected(id) {
     g_flVoteMenuOpenTime[id] = 0.0;
     g_flMapsMenuOpenTime[id] = 0.0;
     g_iM3SavedFlags[id] = 0;
+    g_bPendingAutoClass[id] = false;
     for (new i = 1; i <= 32; i++) {
         g_iDamageDealtLife[id][i] = 0;
         g_iHitsDealtLife[id][i] = 0;
@@ -847,90 +915,152 @@ public Task_Respawn(id) {
 }
 
 // ----------------------------------------------------
-// МОДУЛЬ: Гонка вооружений (Arms Race)
+// МОДУЛЬ: Гонка вооружений (Arms Race) — СТРОГО ПЕРСОНАЛЬНО
 // ----------------------------------------------------
+stock bool:IsPlayerArmsRace(id) {
+    return (1 <= id <= 32 && !is_user_bot(id) && g_bArmsRaceEnabled[id]);
+}
+
+stock GetArmsRaceMask(id) {
+    new m = g_iArmsRaceMask[id] & GG_MASK_ALL;
+    return (m > 0) ? m : GG_MASK_ALL;
+}
+
+stock GetArmsRaceReqKills(id, wIdx) {
+    if (wIdx < 0 || wIdx >= NUM_ARMS_RACE_WEAPONS) return 1;
+    if (g_ArmsRaceWeapons[wIdx][AR_TYPE] == AR_TYPE_PRIMARY) {
+        if (g_ArmsRaceWeapons[wIdx][AR_IS_SNIPER]) {
+            return clamp(g_iArmsRaceSniperKills[id], 1, 10);
+        }
+        return clamp(g_iArmsRaceRifleKills[id], 1, 10);
+    }
+    // Пистолеты и нож ВСЕГДА требуют 1 фраг
+    return 1;
+}
+
+stock RestoreNormalLoadout(id, bool:preserveArmor = true) {
+    if (!is_user_alive(id)) return;
+    new curArmor = get_user_armor(id);
+    new CsArmorType:armorType;
+    cs_get_user_armor(id, armorType);
+
+    strip_user_weapons(id);
+    give_item(id, "weapon_knife");
+    give_item(id, "item_assaultsuit");
+    if (preserveArmor && curArmor > 0) {
+        cs_set_user_armor(id, curArmor, armorType);
+    }
+
+    EquipPlayer(id);
+    new pIdx = clamp(g_iPrimarySelected[id], 0, sizeof(g_szPrimaryEnts) - 1);
+    if (!is_user_bot(id)) {
+        client_cmd(id, "%s", g_szPrimaryEnts[pIdx]);
+    }
+    engclient_cmd(id, g_szPrimaryEnts[pIdx]);
+}
+
 public Cmd_Drop(id) {
-    if (get_pcvar_num(g_pCvarArmsRace)) {
+    if (IsPlayerArmsRace(id)) {
         return PLUGIN_HANDLED;
     }
     return PLUGIN_CONTINUE;
 }
 
 stock RollArmsRaceWeapon(id, prevIndex = -1) {
-    new bool:isBot = bool:is_user_bot(id);
+    new mask = GetArmsRaceMask(id);
     new totalWeight = 0;
-    
+
     for (new i = 0; i < NUM_ARMS_RACE_WEAPONS; i++) {
-        if (isBot && !g_ArmsRaceWeapons[i][AR_BOT_ALLOWED])
+        if (!(mask & (1 << i)))
             continue;
         if (i == prevIndex)
             continue;
-        
+
         totalWeight += g_ArmsRaceWeapons[i][AR_WEIGHT_HUMAN];
     }
-    
+
+    // Фоллбэк: если в пуле выбрано только 1 оружие (совпало с prevIndex)
     if (totalWeight <= 0) {
         for (new i = 0; i < NUM_ARMS_RACE_WEAPONS; i++) {
-            if (isBot && !g_ArmsRaceWeapons[i][AR_BOT_ALLOWED])
-                continue;
-            return i;
+            if (mask & (1 << i))
+                return i;
         }
         return 0;
     }
-    
+
     new randWeight = random_num(1, totalWeight);
     new currentWeight = 0;
-    
+
     for (new i = 0; i < NUM_ARMS_RACE_WEAPONS; i++) {
-        if (isBot && !g_ArmsRaceWeapons[i][AR_BOT_ALLOWED])
+        if (!(mask & (1 << i)))
             continue;
         if (i == prevIndex)
             continue;
-        
+
         currentWeight += g_ArmsRaceWeapons[i][AR_WEIGHT_HUMAN];
         if (randWeight <= currentWeight) {
             return i;
         }
     }
-    
+
     return 0;
 }
 
 stock RollArmsRaceSecondary(id) {
     new numSec = sizeof(g_szSecondaryEnts);
+    new mask = GetArmsRaceMask(id);
+    new enabled[3], enabledCount = 0;
+
+    // Биты пистолетов: 7=Deagle, 8=USP, 9=Glock18 (совпадает с g_szSecondaryEnts[0..2])
+    for (new i = 0; i < numSec; i++) {
+        if (mask & (1 << (7 + i))) {
+            enabled[enabledCount++] = i;
+        }
+    }
+
+    // Если все пистолеты отключены в пуле — выдаём выбранный игроком обычный пистолет в пару к винтовке
+    if (enabledCount == 0) {
+        new fallback = clamp(g_iSecondarySelected[id], 0, numSec - 1);
+        g_iArmsRaceAssignedSec[id] = fallback;
+        g_iArmsRaceSecLast[id] = fallback;
+        g_iArmsRaceSecStreak[id] = 1;
+        return fallback;
+    }
+
     new candidate;
-    
-    // Если один и тот же пистолет выпал уже 2 раза подряд, исключаем его (повтор максимум 2 раза подряд)
-    if (g_iArmsRaceSecStreak[id] >= 2 && g_iArmsRaceSecLast[id] >= 0 && g_iArmsRaceSecLast[id] < numSec) {
-        new available[3], count = 0;
-        for (new i = 0; i < numSec; i++) {
-            if (i != g_iArmsRaceSecLast[id]) {
-                available[count++] = i;
+    if (enabledCount == 1) {
+        candidate = enabled[0];
+    } else if (g_iArmsRaceSecStreak[id] >= 2 && g_iArmsRaceSecLast[id] >= 0 && g_iArmsRaceSecLast[id] < numSec) {
+        // Если один и тот же пистолет выпал уже 2 раза подряд, исключаем его
+        new available[3], availCount = 0;
+        for (new i = 0; i < enabledCount; i++) {
+            if (enabled[i] != g_iArmsRaceSecLast[id]) {
+                available[availCount++] = enabled[i];
             }
         }
-        candidate = available[random_num(0, count - 1)];
+        candidate = (availCount > 0) ? available[random_num(0, availCount - 1)] : enabled[random_num(0, enabledCount - 1)];
     } else {
-        candidate = random_num(0, numSec - 1);
+        candidate = enabled[random_num(0, enabledCount - 1)];
     }
-    
+
     if (candidate == g_iArmsRaceSecLast[id]) {
         g_iArmsRaceSecStreak[id]++;
     } else {
         g_iArmsRaceSecLast[id] = candidate;
         g_iArmsRaceSecStreak[id] = 1;
     }
-    
+
     g_iArmsRaceAssignedSec[id] = candidate;
     return candidate;
 }
 
 stock ShowArmsRaceStatus(id, bool:isNewWeapon = false) {
     if (!is_user_alive(id) || is_user_bot(id)) return;
-    
+
     new wIdx = g_iArmsRaceWeapon[id];
     if (wIdx < 0 || wIdx >= NUM_ARMS_RACE_WEAPONS) return;
-    
-    new reqKills = g_ArmsRaceWeapons[wIdx][AR_REQ_KILLS];
+
+    new reqKills = GetArmsRaceReqKills(id, wIdx);
     new kills = g_iArmsRaceKills[id];
     new type = g_ArmsRaceWeapons[wIdx][AR_TYPE];
     
@@ -962,7 +1092,8 @@ stock EquipArmsRaceWeapon(id, bool:preserveArmor = false) {
     if (!is_user_alive(id)) return;
     
     new wpnIdx = g_iArmsRaceWeapon[id];
-    if (wpnIdx < 0 || wpnIdx >= NUM_ARMS_RACE_WEAPONS) {
+    new mask = GetArmsRaceMask(id);
+    if (wpnIdx < 0 || wpnIdx >= NUM_ARMS_RACE_WEAPONS || !(mask & (1 << wpnIdx))) {
         wpnIdx = RollArmsRaceWeapon(id, -1);
         g_iArmsRaceWeapon[id] = wpnIdx;
         g_iArmsRaceKills[id] = 0;
@@ -1075,18 +1206,17 @@ public OnPlayerSpawn_Post(id) {
     give_item(id, "weapon_knife");
     give_item(id, "item_assaultsuit"); // Броня и шлем
     
-    // 4. Ограничение моделей: боты получают фиксированные легкие модели (gsg9/leet), игроки — asuka
+    // 4. Ограничение моделей: боты получают фиксированные легкие модели (gsg9/leet), люди — T: asuka, CT: asuka_white
     if (is_user_bot(id)) {
         cs_set_user_model(id, (cs_get_user_team(id) == CS_TEAM_CT) ? "gsg9" : "leet");
-    } else if (get_pcvar_num(g_pCvarCustomModels)) {
-        cs_set_user_model(id, "asuka");
     } else {
-        cs_reset_user_model(id);
+        ApplyHumanCustomModel(id, cs_get_user_team(id));
     }
     
-    // Логика выдачи оружия
-    if (get_pcvar_num(g_pCvarArmsRace)) {
-        if (g_iArmsRaceWeapon[id] < 0 || g_iArmsRaceWeapon[id] >= NUM_ARMS_RACE_WEAPONS) {
+    // Логика выдачи оружия (гонка вооружений — строго для конкретного игрока)
+    if (IsPlayerArmsRace(id)) {
+        new mask = GetArmsRaceMask(id);
+        if (g_iArmsRaceWeapon[id] < 0 || g_iArmsRaceWeapon[id] >= NUM_ARMS_RACE_WEAPONS || !(mask & (1 << g_iArmsRaceWeapon[id]))) {
             g_iArmsRaceWeapon[id] = RollArmsRaceWeapon(id, -1);
             g_iArmsRaceKills[id] = 0;
             if (g_ArmsRaceWeapons[g_iArmsRaceWeapon[id]][AR_TYPE] == AR_TYPE_PRIMARY) {
@@ -1371,34 +1501,81 @@ public Fwd_EndScreen_PostThink(id) {
 }
 
 // ----------------------------------------------------
-// МОДУЛЬ: Смена команды
+// МОДУЛЬ: Смена команды и модели игроков (только люди)
 // ----------------------------------------------------
+stock ApplyHumanCustomModel(id, CsTeams:team) {
+    if (!is_user_connected(id) || is_user_bot(id)) return;
+    if (get_pcvar_num(g_pCvarCustomModels)) {
+        if (team == CS_TEAM_T) {
+            cs_set_user_model(id, "asuka");
+        } else if (team == CS_TEAM_CT) {
+            cs_set_user_model(id, "asuka_white");
+        }
+    } else {
+        cs_reset_user_model(id);
+    }
+}
+
+public Message_VGUIMenu(msg_id, msg_dest, msg_entity) {
+    new id = msg_entity;
+    if (id < 1 || id > 32 || !is_user_connected(id) || is_user_bot(id)) {
+        return PLUGIN_CONTINUE;
+    }
+    new menuId = get_msg_arg_int(1);
+    if (menuId == VGUI_MENU_CLASS_T || menuId == VGUI_MENU_CLASS_CT) {
+        // Пропускаем меню выбора скина/класса: оставляем только дефолтное меню выбора команды
+        if (!g_bPendingAutoClass[id]) {
+            g_bPendingAutoClass[id] = true;
+            RequestFrame("Frame_AutoJoinClass", id);
+        }
+        return PLUGIN_HANDLED;
+    }
+    return PLUGIN_CONTINUE;
+}
+
+public Message_ShowMenu(msg_id, msg_dest, msg_entity) {
+    new id = msg_entity;
+    if (id < 1 || id > 32 || !is_user_connected(id) || is_user_bot(id)) {
+        return PLUGIN_CONTINUE;
+    }
+    new szMenu[64];
+    get_msg_arg_string(4, szMenu, charsmax(szMenu));
+    if (contain(szMenu, "#Terrorist_Select") != -1 || contain(szMenu, "#CT_Select") != -1) {
+        // Пропускаем текстовое меню выбора скина/класса (vgui_menus 0)
+        if (!g_bPendingAutoClass[id]) {
+            g_bPendingAutoClass[id] = true;
+            RequestFrame("Frame_AutoJoinClass", id);
+        }
+        return PLUGIN_HANDLED;
+    }
+    return PLUGIN_CONTINUE;
+}
+
+public Frame_AutoJoinClass(id) {
+    if (id < 1 || id > 32) return;
+    g_bPendingAutoClass[id] = false;
+    if (!is_user_connected(id) || is_user_bot(id)) return;
+
+    new CsTeams:team = cs_get_user_team(id);
+    if (team != CS_TEAM_T && team != CS_TEAM_CT) return;
+
+    if (get_pdata_int(id, OFFSET_MENU, EXTRA_OFFSET) == MENU_CHOOSEAPPEARANCE) {
+        engclient_cmd(id, "joinclass", "5");
+    }
+
+    ApplyHumanCustomModel(id, team);
+
+    if (GetGameMode() == 0 && !g_bMapChanging && !g_bEndScreenActive && !is_user_alive(id)) {
+        remove_task(id);
+        set_task(0.2, "Task_Respawn", id);
+    }
+}
+
 public Cmd_TeamChange(id) {
     if (GetGameMode() != 0) return PLUGIN_CONTINUE;
     if (is_user_connected(id)) {
-        new arg[16];
-        read_argv(1, arg, charsmax(arg));
-        new teamNum = str_to_num(arg);
-        if (teamNum == 1 || equali(arg, "1") || equali(arg, "terrorist") || equali(arg, "t")) {
-            set_pdata_int(id, 125, get_pdata_int(id, 125, EXTRA_OFFSET) & ~(1<<8), EXTRA_OFFSET);
-            cs_set_user_team(id, CS_TEAM_T);
-            cs_set_user_model(id, is_user_bot(id) ? "leet" : "terror");
-            teamNum = 1;
-        } else if (teamNum == 2 || equali(arg, "2") || equali(arg, "ct")) {
-            set_pdata_int(id, 125, get_pdata_int(id, 125, EXTRA_OFFSET) & ~(1<<8), EXTRA_OFFSET);
-            cs_set_user_team(id, CS_TEAM_CT);
-            cs_set_user_model(id, is_user_bot(id) ? "gsg9" : "urban");
-            teamNum = 2;
-        } else if (teamNum == 5 || equali(arg, "5") || equali(arg, "auto")) {
-            set_pdata_int(id, 125, get_pdata_int(id, 125, EXTRA_OFFSET) & ~(1<<8), EXTRA_OFFSET);
-            new CsTeams:t = (random_num(0, 1) == 0) ? CS_TEAM_T : CS_TEAM_CT;
-            cs_set_user_team(id, t);
-            cs_set_user_model(id, (t == CS_TEAM_T) ? (is_user_bot(id) ? "leet" : "terror") : (is_user_bot(id) ? "gsg9" : "urban"));
-            teamNum = 5;
-        }
-        if (teamNum > 0 && !is_user_alive(id)) {
-            set_task(0.2, "Task_Respawn", id);
-        }
+        // Снимаем ограничение одной смены команды за раунд, позволяя движку штатно обработать jointeam / chooseteam
+        set_pdata_int(id, 125, get_pdata_int(id, 125, EXTRA_OFFSET) & ~(1<<8), EXTRA_OFFSET);
     }
     return PLUGIN_CONTINUE;
 }
@@ -1419,7 +1596,11 @@ public Cmd_Play(id) {
         team = (tCount <= ctCount) ? CS_TEAM_T : CS_TEAM_CT;
         cs_set_user_team(id, team);
     }
-    cs_set_user_model(id, (team == CS_TEAM_T) ? "terror" : "urban");
+    if (is_user_bot(id)) {
+        cs_set_user_model(id, (team == CS_TEAM_T) ? "leet" : "gsg9");
+    } else {
+        ApplyHumanCustomModel(id, team);
+    }
     set_pdata_int(id, 125, get_pdata_int(id, 125, EXTRA_OFFSET) & ~(1<<8), EXTRA_OFFSET);
     set_pdata_int(id, 121, 0, EXTRA_OFFSET);
     set_pev(id, pev_velocity, Float:{0.0, 0.0, 0.0});
@@ -1432,9 +1613,16 @@ public Cmd_Play(id) {
 
 public Cmd_JoinClass(id) {
     if (GetGameMode() != 0) return PLUGIN_CONTINUE;
-    if (is_user_connected(id) && !is_user_alive(id)) {
-        // Запускаем респавн с небольшой задержкой, чтобы движок успел перевести игрока в команду
-        set_task(0.5, "Task_Respawn", id);
+    if (!is_user_connected(id)) return PLUGIN_CONTINUE;
+    if (get_pdata_int(id, OFFSET_MENU, EXTRA_OFFSET) == MENU_CHOOSETEAM) {
+        set_pdata_int(id, 125, get_pdata_int(id, 125, EXTRA_OFFSET) & ~(1<<8), EXTRA_OFFSET);
+    }
+    if (!is_user_alive(id)) {
+        new CsTeams:team = cs_get_user_team(id);
+        if (team == CS_TEAM_T || team == CS_TEAM_CT) {
+            // Запускаем респавн с небольшой задержкой, чтобы движок успел перевести игрока в команду
+            set_task(0.5, "Task_Respawn", id);
+        }
     }
     return PLUGIN_CONTINUE;
 }
@@ -1450,11 +1638,12 @@ public Cmd_Settings(id) {
 }
 
 public ShowArmsRaceMenu(id) {
-    new menu = menu_create("\yCSDM: Гонка вооружений", "ArmsRaceMenu_Handler");
+    new menu = menu_create("\yCSDM: Гонка вооружений (только для вас)", "ArmsRaceMenu_Handler");
     
     new szItem[128];
     new wIdx = g_iArmsRaceWeapon[id];
     if (wIdx >= 0 && wIdx < NUM_ARMS_RACE_WEAPONS) {
+        new reqKills = GetArmsRaceReqKills(id, wIdx);
         new type = g_ArmsRaceWeapons[wIdx][AR_TYPE];
         if (type == AR_TYPE_PRIMARY && g_iArmsRaceAssignedSec[id] >= 0 && g_iArmsRaceAssignedSec[id] < sizeof(g_szSecondaryNames)) {
             new sIdx = g_iArmsRaceAssignedSec[id];
@@ -1462,18 +1651,19 @@ public ShowArmsRaceMenu(id) {
                 g_ArmsRaceWeapons[wIdx][AR_NAME],
                 g_szSecondaryNames[sIdx],
                 g_iArmsRaceKills[id],
-                g_ArmsRaceWeapons[wIdx][AR_REQ_KILLS]);
+                reqKills);
         } else {
             formatex(szItem, charsmax(szItem), "Оружие: \y%s \d[%d/%d]\w",
                 g_ArmsRaceWeapons[wIdx][AR_NAME],
                 g_iArmsRaceKills[id],
-                g_ArmsRaceWeapons[wIdx][AR_REQ_KILLS]);
+                reqKills);
         }
     } else {
         copy(szItem, charsmax(szItem), "Режим: \yГонка вооружений активна\w");
     }
     menu_additem(menu, szItem, "1");
-    menu_additem(menu, "\rНастройки сервера \d(отключить/настроить)\w", "2");
+    menu_additem(menu, "\rВыключить гонку вооружений \d(только для себя)\w", "2");
+    menu_additem(menu, "Настройки сервера", "3");
     
     menu_setprop(menu, MPROP_EXIT, MEXIT_ALL);
     menu_display(id, menu, 0);
@@ -1490,9 +1680,11 @@ public ArmsRaceMenu_Handler(id, menu, item) {
     new key = str_to_num(data);
     
     if (key == 1) {
-        client_print(id, print_chat, "[CSDM] В режиме 'Гонка вооружений' оружие повышается автоматически за фраги!");
+        client_print(id, print_chat, "[CSDM] В режиме 'Гонка вооружений' оружие меняется автоматически за фраги!");
         ShowArmsRaceStatus(id, false);
     } else if (key == 2) {
+        SetPlayerArmsRace(id, false, false);
+    } else if (key == 3) {
         menu_destroy(menu);
         ShowSettingsMenu(id);
         return PLUGIN_HANDLED;
@@ -1506,7 +1698,7 @@ public Cmd_Guns(id) {
     if (!is_user_connected(id)) return PLUGIN_HANDLED;
     if (GetGameMode() != 0) return PLUGIN_HANDLED;
     
-    if (get_pcvar_num(g_pCvarArmsRace)) {
+    if (IsPlayerArmsRace(id)) {
         ShowArmsRaceMenu(id);
         return PLUGIN_HANDLED;
     }
@@ -1523,10 +1715,6 @@ public Cmd_Guns(id) {
 public Cmd_SetPrimary_Ext(id) {
     if (!is_user_connected(id)) return PLUGIN_HANDLED;
     new gm = GetGameMode();
-    if (gm == 0 && get_pcvar_num(g_pCvarArmsRace)) {
-        client_print(id, print_chat, "[CSDM] Выбор оружия недоступен в режиме 'Гонка вооружений'");
-        return PLUGIN_HANDLED;
-    }
     new arg[8];
     read_argv(1, arg, charsmax(arg));
     new p = str_to_num(arg);
@@ -1535,7 +1723,7 @@ public Cmd_SetPrimary_Ext(id) {
         g_bHasWeaponsSelected[id] = true;
         g_bAutoEquip[id] = true;
         SaveCsdmSettings(id);
-        if (gm == 0) {
+        if (gm == 0 && !IsPlayerArmsRace(id)) {
             if (is_user_alive(id)) {
                 EquipPlayerAfterSelect(id, true, false);
             }
@@ -1548,10 +1736,6 @@ public Cmd_SetPrimary_Ext(id) {
 public Cmd_SetSecondary_Ext(id) {
     if (!is_user_connected(id)) return PLUGIN_HANDLED;
     new gm = GetGameMode();
-    if (gm == 0 && get_pcvar_num(g_pCvarArmsRace)) {
-        client_print(id, print_chat, "[CSDM] Выбор оружия недоступен в режиме 'Гонка вооружений'");
-        return PLUGIN_HANDLED;
-    }
     new arg[8];
     read_argv(1, arg, charsmax(arg));
     new s = str_to_num(arg);
@@ -1560,7 +1744,7 @@ public Cmd_SetSecondary_Ext(id) {
         g_bHasWeaponsSelected[id] = true;
         g_bAutoEquip[id] = true;
         SaveCsdmSettings(id);
-        if (gm == 0) {
+        if (gm == 0 && !IsPlayerArmsRace(id)) {
             if (is_user_alive(id)) {
                 EquipPlayerAfterSelect(id, false, true);
             }
@@ -1602,10 +1786,6 @@ public Cmd_SetM4A1Silencer_Ext(id) {
 public Cmd_SetWeapons_Ext(id) {
     if (!is_user_connected(id)) return PLUGIN_HANDLED;
     new gm = GetGameMode();
-    if (gm == 0 && get_pcvar_num(g_pCvarArmsRace)) {
-        client_print(id, print_chat, "[CSDM] Выбор оружия недоступен в режиме 'Гонка вооружений'");
-        return PLUGIN_HANDLED;
-    }
     new arg1[8], arg2[8];
     read_argv(1, arg1, charsmax(arg1));
     read_argv(2, arg2, charsmax(arg2));
@@ -1624,7 +1804,7 @@ public Cmd_SetWeapons_Ext(id) {
         g_bHasWeaponsSelected[id] = true;
         g_bAutoEquip[id] = true;
         SaveCsdmSettings(id);
-        if (gm == 0) {
+        if (gm == 0 && !IsPlayerArmsRace(id)) {
             if (is_user_alive(id)) {
                 EquipPlayerAfterSelect(id, true, false);
             }
@@ -1634,48 +1814,149 @@ public Cmd_SetWeapons_Ext(id) {
     return PLUGIN_CONTINUE;
 }
 
-stock SetArmsRaceMode(bAR, bool:bForce = false) {
-    new curMode = get_pcvar_num(g_pCvarArmsRace);
-    if (!bForce && bAR == curMode) {
-        SaveSettings();
+stock SetPlayerArmsRaceConfig(id, bool:bEnable, mask, rifleKills, sniperKills, bool:bSilent = false) {
+    if (id < 1 || id > 32 || !is_user_connected(id) || is_user_bot(id)) {
         return;
     }
-    
-    set_pcvar_num(g_pCvarArmsRace, bAR);
-    SaveSettings();
-    client_print(0, print_chat, "[CSDM] Режим Gun Game (Гонка вооружений) %s!", bAR ? "ВКЛЮЧЕН" : "ВЫКЛЮЧЕН");
-    
-    for (new i = 1; i <= get_maxplayers(); i++) {
-        if (is_user_alive(i)) {
-            if (bAR) {
-                g_iArmsRaceWeapon[i] = RollArmsRaceWeapon(i, -1);
-                g_iArmsRaceKills[i] = 0;
-                if (g_ArmsRaceWeapons[g_iArmsRaceWeapon[i]][AR_TYPE] == AR_TYPE_PRIMARY) {
-                    RollArmsRaceSecondary(i);
+
+    mask &= GG_MASK_ALL;
+    if (mask == 0) mask = GG_MASK_ALL;
+    rifleKills = clamp(rifleKills, 1, 10);
+    sniperKills = clamp(sniperKills, 1, 10);
+
+    new bool:wasEnabled = g_bArmsRaceEnabled[id];
+    new oldMask = g_iArmsRaceMask[id];
+    new oldRifleKills = g_iArmsRaceRifleKills[id];
+    new oldSniperKills = g_iArmsRaceSniperKills[id];
+
+    g_bArmsRaceEnabled[id] = bEnable;
+    g_iArmsRaceMask[id] = mask;
+    g_iArmsRaceRifleKills[id] = rifleKills;
+    g_iArmsRaceSniperKills[id] = sniperKills;
+
+    if (wasEnabled != bEnable || oldMask != mask || oldRifleKills != rifleKills || oldSniperKills != sniperKills) {
+        SaveCsdmSettings(id);
+    }
+
+    if (GetGameMode() != 0) {
+        return;
+    }
+
+    if (bEnable != wasEnabled && !bSilent) {
+        client_print(id, print_chat, "[CSDM] Персональная гонка вооружений %s!", bEnable ? "ВКЛЮЧЕНА" : "ВЫКЛЮЧЕНА");
+    }
+
+    if (!is_user_alive(id)) {
+        if (bEnable && !wasEnabled) {
+            g_iArmsRaceWeapon[id] = RollArmsRaceWeapon(id, -1);
+            g_iArmsRaceKills[id] = 0;
+            if (g_ArmsRaceWeapons[g_iArmsRaceWeapon[id]][AR_TYPE] == AR_TYPE_PRIMARY) {
+                RollArmsRaceSecondary(id);
+            }
+        }
+        return;
+    }
+
+    if (bEnable && !wasEnabled) {
+        g_iArmsRaceWeapon[id] = RollArmsRaceWeapon(id, -1);
+        g_iArmsRaceKills[id] = 0;
+        if (g_ArmsRaceWeapons[g_iArmsRaceWeapon[id]][AR_TYPE] == AR_TYPE_PRIMARY) {
+            RollArmsRaceSecondary(id);
+        }
+        EquipArmsRaceWeapon(id, true);
+        if (!bSilent) ShowArmsRaceStatus(id, true);
+    } else if (!bEnable && wasEnabled) {
+        RestoreNormalLoadout(id, true);
+    } else if (bEnable) {
+        new curWpn = g_iArmsRaceWeapon[id];
+        if (curWpn < 0 || curWpn >= NUM_ARMS_RACE_WEAPONS || !(mask & (1 << curWpn))) {
+            new nextWpn = RollArmsRaceWeapon(id, curWpn);
+            g_iArmsRaceWeapon[id] = nextWpn;
+            g_iArmsRaceKills[id] = 0;
+            if (g_ArmsRaceWeapons[nextWpn][AR_TYPE] == AR_TYPE_PRIMARY) {
+                RollArmsRaceSecondary(id);
+            }
+            EquipArmsRaceWeapon(id, true);
+            if (!bSilent) ShowArmsRaceStatus(id, true);
+        } else if (g_ArmsRaceWeapons[curWpn][AR_TYPE] == AR_TYPE_PRIMARY) {
+            new bool:reEquipped = false;
+            new reqKills = GetArmsRaceReqKills(id, curWpn);
+            if (g_iArmsRaceKills[id] >= reqKills) {
+                new nextWpn = RollArmsRaceWeapon(id, curWpn);
+                g_iArmsRaceWeapon[id] = nextWpn;
+                g_iArmsRaceKills[id] = 0;
+                if (g_ArmsRaceWeapons[nextWpn][AR_TYPE] == AR_TYPE_PRIMARY) {
+                    RollArmsRaceSecondary(id);
                 }
-                EquipArmsRaceWeapon(i, true);
-                ShowArmsRaceStatus(i, true);
-            } else {
-                if (is_user_bot(i)) {
-                    new pIdx;
-                    do {
-                        pIdx = random_num(0, sizeof(g_szPrimaryEnts) - 1);
-                    } while (pIdx == 2 || pIdx == 3 || pIdx == 6);
-                    g_iPrimarySelected[i] = pIdx;
-                    g_iSecondarySelected[i] = random_num(0, sizeof(g_szSecondaryEnts) - 1);
-                    EquipPlayer(i);
-                } else {
-                    EquipPlayer(i);
-                }
+                EquipArmsRaceWeapon(id, true);
+                if (!bSilent) ShowArmsRaceStatus(id, true);
+                reEquipped = true;
+            } else if ((mask & GG_MASK_PISTOLS) && (g_iArmsRaceAssignedSec[id] < 0 || !(mask & (1 << (7 + g_iArmsRaceAssignedSec[id]))))) {
+                RollArmsRaceSecondary(id);
+                EquipArmsRaceWeapon(id, true);
+                reEquipped = true;
+            }
+
+            new bool:reqChanged = g_ArmsRaceWeapons[curWpn][AR_IS_SNIPER]
+                ? (oldSniperKills != sniperKills)
+                : (oldRifleKills != rifleKills);
+            if (!reEquipped && reqChanged && !bSilent) {
+                ShowArmsRaceStatus(id, false);
             }
         }
     }
 }
 
+stock SetPlayerArmsRace(id, bool:bEnable, bool:bSilent = false) {
+    SetPlayerArmsRaceConfig(id, bEnable, GetArmsRaceMask(id), g_iArmsRaceRifleKills[id], g_iArmsRaceSniperKills[id], bSilent);
+}
+
 public Cmd_ToggleGunGame_Ext(id) {
-    if (GetGameMode() != 0) return PLUGIN_HANDLED;
-    new bAR = !get_pcvar_num(g_pCvarArmsRace);
-    SetArmsRaceMode(bAR, true);
+    if (id < 1 || id > 32 || !is_user_connected(id) || is_user_bot(id)) return PLUGIN_HANDLED;
+    SetPlayerArmsRace(id, !g_bArmsRaceEnabled[id], false);
+    return PLUGIN_HANDLED;
+}
+
+public Cmd_SetGunGameConfig_Ext(id) {
+    if (id < 1 || id > 32 || !is_user_connected(id) || is_user_bot(id)) return PLUGIN_HANDLED;
+    if (read_argc() < 2) return PLUGIN_HANDLED;
+
+    new argEn[8], argMask[16], argRKills[8], argSKills[8], argSilent[8];
+    read_argv(1, argEn, charsmax(argEn));
+    new bool:bEnable = (str_to_num(argEn) != 0);
+
+    new mask = GetArmsRaceMask(id);
+    if (read_argc() >= 3) {
+        read_argv(2, argMask, charsmax(argMask));
+        if (argMask[0]) {
+            mask = str_to_num(argMask) & GG_MASK_ALL;
+            if (mask == 0) mask = GG_MASK_ALL;
+        }
+    }
+
+    new rifleKills = clamp(g_iArmsRaceRifleKills[id], 1, 10);
+    if (read_argc() >= 4) {
+        read_argv(3, argRKills, charsmax(argRKills));
+        if (argRKills[0]) {
+            rifleKills = clamp(str_to_num(argRKills), 1, 10);
+        }
+    }
+
+    new sniperKills = clamp(g_iArmsRaceSniperKills[id], 1, 10);
+    if (read_argc() >= 5) {
+        read_argv(4, argSKills, charsmax(argSKills));
+        if (argSKills[0]) {
+            sniperKills = clamp(str_to_num(argSKills), 1, 10);
+        }
+    }
+
+    new bool:bSilent = false;
+    if (read_argc() >= 6) {
+        read_argv(5, argSilent, charsmax(argSilent));
+        bSilent = (str_to_num(argSilent) != 0);
+    }
+
+    SetPlayerArmsRaceConfig(id, bEnable, mask, rifleKills, sniperKills, bSilent);
     return PLUGIN_HANDLED;
 }
 
@@ -1706,11 +1987,11 @@ public Cmd_SetHsRefill_Ext(id) {
 }
 
 public Cmd_SetGunGame_Ext(id) {
-    if (GetGameMode() != 0) return PLUGIN_HANDLED;
+    if (id < 1 || id > 32 || !is_user_connected(id) || is_user_bot(id)) return PLUGIN_HANDLED;
     new arg[8];
     read_argv(1, arg, charsmax(arg));
-    new bAR = str_to_num(arg);
-    SetArmsRaceMode(bAR, false);
+    new bool:bAR = (str_to_num(arg) != 0);
+    SetPlayerArmsRace(id, bAR, false);
     return PLUGIN_HANDLED;
 }
 
@@ -1897,10 +2178,10 @@ public ShowSettingsMenu(id) {
         menu_additem(menu, "Mode: \yTeam Deathmatch", "1");
     }
     
-    if (get_pcvar_num(g_pCvarArmsRace)) {
-        menu_additem(menu, "Arms Race: \yON", "2");
+    if (IsPlayerArmsRace(id)) {
+        menu_additem(menu, "Arms Race (You): \yON", "2");
     } else {
-        menu_additem(menu, "Arms Race: \rOFF", "2");
+        menu_additem(menu, "Arms Race (You): \rOFF", "2");
     }
     
     if (get_pcvar_num(g_pCvarVisualSpawns)) {
@@ -1973,7 +2254,7 @@ public SettingsMenu_Handler(id, menu, item) {
         server_cmd("yb_csdm_mode %d", bFFA ? 2 : 1);
         client_print(0, print_chat, "[CSDM] Mode changed to %s!", bFFA ? "Free For All" : "Team Deathmatch");
     } else if (key == 2) {
-        SetArmsRaceMode(!get_pcvar_num(g_pCvarArmsRace));
+        SetPlayerArmsRace(id, !g_bArmsRaceEnabled[id], false);
     } else if (key == 3) {
         set_pcvar_num(g_pCvarVisualSpawns, !get_pcvar_num(g_pCvarVisualSpawns));
         client_print(id, print_chat, "[CSDM] Visual Spawn Points are now %s.", get_pcvar_num(g_pCvarVisualSpawns) ? "ON" : "OFF");
@@ -1999,10 +2280,8 @@ public SettingsMenu_Handler(id, menu, item) {
             if (is_user_alive(i)) {
                 if (is_user_bot(i)) {
                     cs_set_user_model(i, (cs_get_user_team(i) == CS_TEAM_CT) ? "gsg9" : "leet");
-                } else if (bModels) {
-                    cs_set_user_model(i, "asuka");
                 } else {
-                    cs_reset_user_model(i);
+                    ApplyHumanCustomModel(i, cs_get_user_team(i));
                 }
             }
         }
@@ -2165,7 +2444,7 @@ public SaveSettings() {
     new file = fopen(szFile, "wt");
     if (file) {
         fprintf(file, "csdm_ffa %d^n", get_pcvar_num(g_pCvarFFA));
-        fprintf(file, "csdm_armsrace %d^n", get_pcvar_num(g_pCvarArmsRace));
+        fprintf(file, "csdm_armsrace 0^n");
         fprintf(file, "csdm_visual_spawns %d^n", get_pcvar_num(g_pCvarVisualSpawns));
         fprintf(file, "csdm_damage_indicator %d^n", get_pcvar_num(g_pCvarDamageIndicator));
         fprintf(file, "csdm_hs_sound %d^n", get_pcvar_num(g_pCvarHeadshotSound));
@@ -2222,7 +2501,7 @@ public SecondaryMenu_Handler(id, menu, item) {
 
 public EquipPlayer(id) {
     if (!is_user_alive(id)) return;
-    if (get_pcvar_num(g_pCvarArmsRace)) {
+    if (IsPlayerArmsRace(id)) {
         EquipArmsRaceWeapon(id, false);
         return;
     }
@@ -2609,8 +2888,9 @@ public Event_DeathMsg() {
     new bool:isTeamKill = (!bFFA && cs_get_user_team(killer) == cs_get_user_team(victim));
     
     if (gamemode == 0) {
-        if (get_pcvar_num(g_pCvarArmsRace) && !isTeamKill && is_user_alive(killer)) {
-            if (g_iArmsRaceWeapon[killer] < 0 || g_iArmsRaceWeapon[killer] >= NUM_ARMS_RACE_WEAPONS) {
+        if (IsPlayerArmsRace(killer) && !isTeamKill && is_user_alive(killer)) {
+            new mask = GetArmsRaceMask(killer);
+            if (g_iArmsRaceWeapon[killer] < 0 || g_iArmsRaceWeapon[killer] >= NUM_ARMS_RACE_WEAPONS || !(mask & (1 << g_iArmsRaceWeapon[killer]))) {
                 g_iArmsRaceWeapon[killer] = RollArmsRaceWeapon(killer, -1);
                 g_iArmsRaceKills[killer] = 0;
                 if (g_ArmsRaceWeapons[g_iArmsRaceWeapon[killer]][AR_TYPE] == AR_TYPE_PRIMARY) {
@@ -2620,7 +2900,7 @@ public Event_DeathMsg() {
             
             g_iArmsRaceKills[killer]++;
             new curWpn = g_iArmsRaceWeapon[killer];
-            new reqKills = g_ArmsRaceWeapons[curWpn][AR_REQ_KILLS];
+            new reqKills = GetArmsRaceReqKills(killer, curWpn);
             
             if (g_iArmsRaceKills[killer] >= reqKills) {
                 new nextWpn = RollArmsRaceWeapon(killer, curWpn);
@@ -3500,22 +3780,31 @@ stock RankTopPlayers(outIds[ENDSCREEN_MAX_SLOTS]) {
     new players[32], pCount = 0;
     new maxp = get_maxplayers();
     for (new i = 1; i <= maxp; i++) {
-        if (!is_user_connected(i)) continue;
+        if (!is_user_connected(i) || is_user_hltv(i)) continue;
         new CsTeams:tm = cs_get_user_team(i);
         if (tm != CS_TEAM_T && tm != CS_TEAM_CT) continue;
         players[pCount++] = i;
     }
 
-    // Sort by frags DESC, deaths ASC, id ASC
+    // Pass 1: Humans strictly take priority over bots!
+    // Within humans (and within bots), sort by frags DESC, deaths ASC, id ASC.
+    // -> <=5 humans: all humans guaranteed on podium + top bots fill remaining slots
+    // -> >=6 humans: strictly the 5 best humans take all 5 slots (0 bots)
     for (new a = 0; a < pCount - 1; a++) {
         for (new b = a + 1; b < pCount; b++) {
             new idA = players[a], idB = players[b];
-            new frA = get_user_frags(idA), frB = get_user_frags(idB);
-            new dtA = get_user_deaths(idA), dtB = get_user_deaths(idB);
+            new bool:botA = bool:is_user_bot(idA);
+            new bool:botB = bool:is_user_bot(idB);
             new bool:swap = false;
-            if (frB > frA) swap = true;
-            else if (frB == frA && dtB < dtA) swap = true;
-            else if (frB == frA && dtB == dtA && idB < idA) swap = true;
+            if (botA && !botB) {
+                swap = true;
+            } else if (botA == botB) {
+                new frA = get_user_frags(idA), frB = get_user_frags(idB);
+                new dtA = get_user_deaths(idA), dtB = get_user_deaths(idB);
+                if (frB > frA) swap = true;
+                else if (frB == frA && dtB < dtA) swap = true;
+                else if (frB == frA && dtB == dtA && idB < idA) swap = true;
+            }
             if (swap) {
                 players[a] = idB;
                 players[b] = idA;
@@ -3526,6 +3815,27 @@ stock RankTopPlayers(outIds[ENDSCREEN_MAX_SLOTS]) {
     new count = (pCount < ENDSCREEN_MAX_SLOTS) ? pCount : ENDSCREEN_MAX_SLOTS;
     for (new i = 0; i < count; i++) {
         outIds[i] = players[i];
+    }
+
+    // Pass 2: Order the selected Top-5 honestly by match score (frags DESC, deaths ASC, human tiebreaker)
+    // so the real top fragger sits in the #1 MVP center slot.
+    for (new a = 0; a < count - 1; a++) {
+        for (new b = a + 1; b < count; b++) {
+            new idA = outIds[a], idB = outIds[b];
+            new frA = get_user_frags(idA), frB = get_user_frags(idB);
+            new dtA = get_user_deaths(idA), dtB = get_user_deaths(idB);
+            new bool:botA = bool:is_user_bot(idA);
+            new bool:botB = bool:is_user_bot(idB);
+            new bool:swap = false;
+            if (frB > frA) swap = true;
+            else if (frB == frA && dtB < dtA) swap = true;
+            else if (frB == frA && dtB == dtA && botA && !botB) swap = true;
+            else if (frB == frA && dtB == dtA && botA == botB && idB < idA) swap = true;
+            if (swap) {
+                outIds[a] = idB;
+                outIds[b] = idA;
+            }
+        }
     }
     return count;
 }
@@ -3593,19 +3903,21 @@ public StartEndScreen(const nextMap[], Float:duration, bool:isPreview) {
     // 1. Pick Top 5 players by DM rating (frags DESC, deaths ASC)
     g_iEndScreenCount = RankTopPlayers(g_iEndScreenSlots);
 
-    // Assign 5 distinct shuffled animations (0..5: walk-in salute, backflip, look-around shrug, jumping jacks, shadowbox, royal bow)
-    new animPool[6] = { 0, 1, 2, 3, 4, 5 };
-    for (new i = 5; i > 0; i--) {
+    // Assign 5 distinct shuffled Mixamo emotes (0..12):
+    // 0:Hip Hop, 1:Shuffling, 2:Brooklyn Uprock, 3:Flair, 4:Breakdance Freeze, 5:Backflip,
+    // 6:Silly Dance, 7:Taunt, 8:Situps, 9:Fist Fight, 10:Hit To The Legs, 11:Crouch Stand, 12:Praying
+    new animPool[13] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12 };
+    for (new i = 12; i > 0; i--) {
         new j = random_num(0, i);
         new tmp = animPool[i];
         animPool[i] = animPool[j];
         animPool[j] = tmp;
     }
-    // Guarantee #1 MVP gets a standout dynamic emote (backflip or walk-in salute)
-    if (animPool[0] != 1 && animPool[0] != 0) {
+    // Guarantee #1 MVP gets a standout dance or trick (0..5)
+    if (animPool[0] > 5) {
         new swapIdx = -1;
-        for (new i = 1; i < 6; i++) {
-            if (animPool[i] == 1) { swapIdx = i; break; }
+        for (new i = 1; i < 13; i++) {
+            if (animPool[i] <= 5) { swapIdx = i; break; }
         }
         if (swapIdx >= 0) {
             new tmp = animPool[0];
@@ -3764,7 +4076,7 @@ public Cmd_EndScreenPreview(id) {
         client_print(id, print_chat, "[CSDM] Предпросмотр экрана конца матча закрыт.");
     } else if (!g_bEndScreenActive) {
         new Float:dur = get_pcvar_float(g_pCvarEndScreenTime);
-        if (dur < 3.0) dur = 10.0;
+        if (dur < 3.0) dur = 8.0;
         StartEndScreen("PREVIEW", dur, true);
         client_print(id, print_chat, "[CSDM] Предпросмотр CS2 Top-5 экрана (%.0f сек). Напишите /endscreen еще раз чтобы выйти.", dur);
     }
@@ -3792,7 +4104,7 @@ stock SafeChangeLevel(const mapName[], bool:showEndScreen = true) {
     
     if (showEndScreen && get_pcvar_num(g_pCvarEndScreen) > 0 && !g_bEndScreenActive) {
         new Float:dur = get_pcvar_float(g_pCvarEndScreenTime);
-        if (dur < 3.0) dur = 10.0;
+        if (dur < 3.0) dur = 8.0;
         client_print(0, print_chat, "[CSDM] Конец матча! Смена карты на %s через %.0f сек...", g_szTargetChangeMap, dur);
         StartEndScreen(g_szTargetChangeMap, dur, false);
         set_task(dur, "Task_ExecuteChangelevel");

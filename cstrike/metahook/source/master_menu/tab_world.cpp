@@ -475,6 +475,11 @@ static void DrawSubtab_SkyAndLight(float scale)
             if (Tac_SliderFloat(Loc("Азимут солнца (°)", "Sun Azimuth (°)"), &sunAzim, 0.0f, 360.0f, "%.0f°"))
                 SetCVarFloat("wm_sky_sun_azim", sunAzim);
 
+            if (GetCVarBool("wm_weather_dynamic", false))
+            {
+                ImGui::TextColored(p.Accent, "%s", Loc("Высота солнца и облака сейчас движутся по циклу погоды.", "Sun elevation & clouds are driven by Dynamic Weather."));
+            }
+
             DrawCardDivider(scale);
 
             bool bGodRays = GetCVarBool("wm_godrays", true);
@@ -534,11 +539,128 @@ static void DrawSubtab_SkyAndLight(float scale)
     ImGui::Dummy(ImVec2(1.0f, 0.0f));
 }
 
+static const float kDynDefaultB[5] = { 0.28f, 0.41f, 0.51f, 0.63f, 0.85f };
+static const float kDynMinSeg = 0.04f;
+static int s_iDynDragHandle = -1;
+static float s_flDynDragStartB[5] = { 0.28f, 0.41f, 0.51f, 0.63f, 0.85f };
+static float s_flDynDragCurB[5] = { 0.28f, 0.41f, 0.51f, 0.63f, 0.85f };
+static bool s_bDynScrubbing = false;
+static DWORD s_dwDynLastSeekMs = 0;
+
+static void SanitizeTimelineBounds(const float rawB[5], float outB[5])
+{
+    float u[7] = { 0.0f, 0.28f, 0.41f, 0.51f, 0.63f, 0.85f, 1.0f };
+    for (int i = 0; i < 5; ++i)
+    {
+        float v = rawB[i];
+        if (!(v >= 0.0f && v <= 1.0f))
+            v = kDynDefaultB[i];
+        float lo = (float)(i + 1) * kDynMinSeg;
+        float hi = 1.0f - (float)(5 - i) * kDynMinSeg;
+        u[i + 1] = ImClamp(v, lo, hi);
+    }
+    for (int i = 1; i <= 5; ++i)
+        if (u[i] < u[i - 1] + kDynMinSeg) u[i] = u[i - 1] + kDynMinSeg;
+    for (int i = 5; i >= 1; --i)
+        if (u[i] > u[i + 1] - kDynMinSeg) u[i] = u[i + 1] - kDynMinSeg;
+    for (int i = 0; i < 5; ++i)
+        outB[i] = u[i + 1];
+}
+
+static void ApplyTimelineHandleDrag(int idx, float targetX, const float startB[5], float outB[5])
+{
+    float startU[7] = { 0.0f, startB[0], startB[1], startB[2], startB[3], startB[4], 1.0f };
+    float minX = (float)(idx + 1) * kDynMinSeg;
+    float maxX = 1.0f - (float)(5 - idx) * kDynMinSeg;
+    float x = ImClamp(targetX, minX, maxX);
+    float origX = startU[idx + 1];
+
+    float outU[7];
+    outU[0] = 0.0f;
+    outU[6] = 1.0f;
+    outU[idx + 1] = x;
+
+    if (x <= origX)
+    {
+        // Moving LEFT: compress left phases proportionally on slack; only adjacent right phase expands
+        int leftCount = idx + 1;
+        float minSum = (float)leftCount * kDynMinSeg;
+        float oldSlack = origX - minSum;
+        float newSlack = x - minSum;
+        float scaleRatio = (oldSlack > 1e-5f) ? ImClamp(newSlack / oldSlack, 0.0f, 1.0f) : 0.0f;
+        for (int s = 0; s < leftCount; ++s)
+        {
+            float origLen = startU[s + 1] - startU[s];
+            float newLen = kDynMinSeg + ImMax(0.0f, origLen - kDynMinSeg) * scaleRatio;
+            outU[s + 1] = (s == leftCount - 1) ? x : (outU[s] + newLen);
+        }
+        for (int k = idx + 2; k <= 5; ++k)
+            outU[k] = startU[k];
+    }
+    else
+    {
+        // Moving RIGHT: only adjacent left phase expands; compress right phases proportionally on slack
+        for (int k = 1; k <= idx; ++k)
+            outU[k] = startU[k];
+
+        int rightCount = 5 - idx;
+        float minSum = (float)rightCount * kDynMinSeg;
+        float oldSlack = (1.0f - origX) - minSum;
+        float newSlack = (1.0f - x) - minSum;
+        float scaleRatio = (oldSlack > 1e-5f) ? ImClamp(newSlack / oldSlack, 0.0f, 1.0f) : 0.0f;
+        float acc = x;
+        for (int s = idx + 1; s < 6; ++s)
+        {
+            float origLen = startU[s + 1] - startU[s];
+            float newLen = kDynMinSeg + ImMax(0.0f, origLen - kDynMinSeg) * scaleRatio;
+            acc += newLen;
+            outU[s + 1] = (s == 5) ? 1.0f : acc;
+        }
+    }
+
+    for (int i = 0; i < 5; ++i)
+        outB[i] = outU[i + 1];
+}
+
+static void FormatCompactDuration(float sec, char* buf, size_t bufSize)
+{
+    if (sec < 0.0f) sec = 0.0f;
+    if (sec < 60.0f)
+    {
+        if (sec < 10.0f)
+            snprintf(buf, bufSize, Loc("%.1fс", "%.1fs"), sec);
+        else
+            snprintf(buf, bufSize, Loc("%.0fс", "%.0fs"), sec);
+    }
+    else
+    {
+        int mins = (int)(sec / 60.0f);
+        int rem = (int)(sec + 0.5f) - mins * 60;
+        if (rem >= 60) { mins++; rem -= 60; }
+        snprintf(buf, bufSize, "%d:%02d", mins, rem);
+    }
+}
+
+static void WriteTimelineBoundsCVars(const float b[5])
+{
+    SetCVarFloat("wm_weather_dyn_b0", b[0]);
+    SetCVarFloat("wm_weather_dyn_b1", b[1]);
+    SetCVarFloat("wm_weather_dyn_b2", b[2]);
+    SetCVarFloat("wm_weather_dyn_b3", b[3]);
+    SetCVarFloat("wm_weather_dyn_b4", b[4]);
+}
+
 static void DrawSubtab_WeatherAndFog(float scale)
 {
+    const TacPalette& p = MasterTheme_GetPalette();
     int weatherMode = GetCVarInt("wm_weather_mode", 0);
     if (weatherMode < 0) weatherMode = 0;
     if (weatherMode > 4) weatherMode = 4;
+
+    bool bDyn = GetCVarBool("wm_weather_dynamic", false);
+    float dynSpeed = GetCVarFloat("wm_weather_dyn_speed", 1.0f);
+    if (dynSpeed < 0.1f) dynSpeed = 0.1f;
+    if (dynSpeed > 10.0f) dynSpeed = 10.0f;
 
     if (Tac_BeginModuleCard("WeatherModeCard", Loc("Режим погоды и пресеты (в 1 клик)", "Weather Mode & 1-Click Presets"), 0.0f, 0.0f))
     {
@@ -550,8 +672,12 @@ static void DrawSubtab_WeatherAndFog(float scale)
             Loc("Метель", "Blizzard")
         };
 
-        if (Tac_Segmented("##WeatherModeSeg", &weatherMode, modeNames, 5, 28.0f))
+        int segMode = bDyn ? -1 : weatherMode;
+        if (Tac_Segmented("##WeatherModeSeg", &segMode, modeNames, 5, 28.0f))
         {
+            weatherMode = segMode;
+            SetCVarBool("wm_weather_dynamic", false);
+            bDyn = false;
             SetCVarInt("wm_weather_mode", weatherMode);
             if (weatherMode == 1)
             {
@@ -588,8 +714,535 @@ static void DrawSubtab_WeatherAndFog(float scale)
                 SetCVarBool("wm_weather_snow_cover", true);
                 SetCVarFloat("wm_weather_snow_amount", 0.92f);
             }
+            MasterMenu_MarkDirty(true);
         }
         ImGui::Dummy(ImVec2(1.0f, 2.0f * scale));
+    }
+    Tac_EndModuleCard();
+
+    ImGui::Spacing();
+
+    if (Tac_BeginModuleCard("WeatherDynamicCard", Loc("Динамическая смена погоды", "Dynamic Weather Cycle"), 0.0f, 0.0f))
+    {
+        float dynAvailW = ImGui::GetContentRegionAvail().x;
+        float dynGap = 16.0f * scale;
+        float dynColW = floorf((dynAvailW - dynGap) * 0.5f);
+        ImVec2 dynStart = ImGui::GetCursorScreenPos();
+
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+        ImGui::BeginChild("##WeatherDynL", ImVec2(dynColW, 0.0f), ImGuiChildFlags_AutoResizeY,
+                          ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+        {
+            if (Tac_Toggle(Loc("Динамическая смена погоды", "Dynamic Weather Cycle"), &bDyn))
+            {
+                SetCVarBool("wm_weather_dynamic", bDyn);
+                if (bDyn)
+                {
+                    if (!GetCVarBool("wm_enable", true))
+                        SetCVarBool("wm_enable", true);
+                    if (!GetCVarBool("wm_proc_sky", true))
+                        SetCVarBool("wm_proc_sky", true);
+                    if (weatherMode >= 3)
+                    {
+                        weatherMode = 0;
+                        SetCVarInt("wm_weather_mode", 0);
+                    }
+                }
+                MasterMenu_MarkDirty(true);
+            }
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("%s", Loc(
+                    "Плавно сменяет утро, пик дня (лужи высыхают), мягкий закат, облачность, дождь, грозу и прояснение с лужами. Без ночи и снега.\nВаши сохранённые настройки солнца/лучей/луж не меняются при выключении.",
+                    "Smoothly cycles morning, peak day (puddles dry out), soft sunset, clouds, rain, storm, and wet sunbreak. No night or snow.\nYour saved sun/rays/puddle settings stay untouched when turned off."));
+
+            float cycleSec = 180.0f / ImMax(dynSpeed, 0.1f);
+            char cycleBuf[96];
+            if (cycleSec >= 60.0f)
+            {
+                int mins = (int)(cycleSec / 60.0f);
+                int secs = (int)(cycleSec + 0.5f) - mins * 60;
+                if (secs >= 60) { mins++; secs -= 60; }
+                snprintf(cycleBuf, sizeof(cycleBuf), Loc("Полный цикл: %d мин %02d сек  •  Без снега", "Full cycle: %d min %02d s  •  No snow"), mins, secs);
+            }
+            else
+            {
+                snprintf(cycleBuf, sizeof(cycleBuf), Loc("Полный цикл: %.0f сек  •  Без снега", "Full cycle: %.0f s  •  No snow"), cycleSec);
+            }
+            ImGui::TextColored(p.Muted, "%s", cycleBuf);
+        }
+        ImGui::EndChild();
+        float dynLMaxY = ImGui::GetItemRectMax().y;
+
+        ImGui::SetCursorScreenPos(ImVec2(dynStart.x + dynColW + dynGap, dynStart.y));
+        ImGui::BeginChild("##WeatherDynR", ImVec2(dynColW, 0.0f), ImGuiChildFlags_AutoResizeY,
+                          ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+        {
+            if (Tac_SliderFloat(Loc("Скорость смены погоды", "Weather Cycle Speed"), &dynSpeed, 0.1f, 10.0f, "%.1fx", 0.1f))
+            {
+                SetCVarFloat("wm_weather_dyn_speed", dynSpeed);
+                MasterMenu_MarkDirty(false);
+            }
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("%s", Loc(
+                    "0.1x (~30 мин) • 1.0x (~3 мин) • 5.0x (~36 сек) • 10.0x (~18 сек)",
+                    "0.1x (~30 min) • 1.0x (~3 min) • 5.0x (~36 s) • 10.0x (~18 s)"));
+        }
+        ImGui::EndChild();
+        ImGui::PopStyleVar();
+        float dynRMaxY = ImGui::GetItemRectMax().y;
+
+        ImGui::SetCursorScreenPos(ImVec2(dynStart.x, ImMax(dynLMaxY, dynRMaxY)));
+
+        if (bDyn)
+        {
+            DrawCardDivider(scale);
+
+            static const char* kBoundNames[5] = {
+                "wm_weather_dyn_b0", "wm_weather_dyn_b1", "wm_weather_dyn_b2",
+                "wm_weather_dyn_b3", "wm_weather_dyn_b4"
+            };
+            float rawB[5];
+            for (int i = 0; i < 5; ++i)
+                rawB[i] = GetCVarFloat(kBoundNames[i], kDynDefaultB[i]);
+            float b[5];
+            if (s_iDynDragHandle >= 0)
+                memcpy(b, s_flDynDragCurB, sizeof(b));
+            else
+                SanitizeTimelineBounds(rawB, b);
+
+            float edges[7] = { 0.0f, b[0], b[1], b[2], b[3], b[4], 1.0f };
+            bool boundsModified = false;
+            for (int i = 0; i < 5; ++i)
+            {
+                if (fabsf(b[i] - kDynDefaultB[i]) > 0.002f)
+                {
+                    boundsModified = true;
+                    break;
+                }
+            }
+
+            float cycleSec = 180.0f / ImMax(dynSpeed, 0.1f);
+            float phase = GetCVarFloat("wm_weather_dyn_phase", 0.0f);
+            phase = phase - floorf(phase);
+            if (phase < 0.0f) phase += 1.0f;
+            float dynElev = GetCVarFloat("wm_weather_dyn_elev", 32.0f);
+            float dynRain = GetCVarFloat("wm_weather_dyn_rain", 0.0f);
+            float dynWet  = GetCVarFloat("wm_weather_dyn_wet", 0.0f);
+
+            int activeStage = 0;
+            if (phase < b[0])      activeStage = 0;
+            else if (phase < b[1]) activeStage = 1;
+            else if (phase < b[2]) activeStage = 2;
+            else if (phase < b[3]) activeStage = 3;
+            else if (phase < b[4]) activeStage = 4;
+            else                   activeStage = 5;
+
+            const char* stageName = Loc("Утро", "Morning");
+            if (activeStage == 0)
+            {
+                float subT = (b[0] > 1e-4f) ? (phase / b[0]) : 0.0f;
+                stageName = (subT < 0.36f) ? Loc("Утро (лужи сохнут)", "Morning (drying)") : Loc("Пик дня", "Peak Day");
+            }
+            else if (activeStage == 1) stageName = Loc("Мягкий закат", "Soft Sunset");
+            else if (activeStage == 2) stageName = Loc("Набегают тучи", "Clouds Gathering");
+            else if (activeStage == 3) stageName = Loc("Лёгкий дождь", "Light Rain");
+            else if (activeStage == 4)
+            {
+                float spanS = b[4] - b[3];
+                float subT = (spanS > 1e-4f) ? ((phase - b[3]) / spanS) : 0.0f;
+                stageName = (subT < 0.55f) ? Loc("Ливень и гроза", "Heavy Storm") : Loc("Гроза уходит", "Storm Easing");
+            }
+            else stageName = Loc("Прояснение (лужи)", "Sunbreak (wet)");
+
+            float infoW = ImGui::GetContentRegionAvail().x;
+            float nextBtnW = 104.0f * scale;
+            float resetBtnW = 68.0f * scale;
+            float btnGap = 6.0f * scale;
+            float rightControlsW = nextBtnW + (boundsModified ? (resetBtnW + btnGap) : 0.0f);
+            float infoH = 24.0f * scale;
+            ImVec2 infoPos = ImGui::GetCursorScreenPos();
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            ImFont* boldFont = MasterTheme_GetFontBold();
+            ImFont* regFont = MasterTheme_GetFontRegular();
+            if (!boldFont) boldFont = ImGui::GetFont();
+            if (!regFont) regFont = ImGui::GetFont();
+
+            float dotR = 4.0f * scale;
+            dl->AddCircleFilled(ImVec2(infoPos.x + dotR + 2.0f * scale, infoPos.y + infoH * 0.5f), dotR, ImGui::GetColorU32(p.Accent));
+
+            char statusBuf[128];
+            int rainPct = (int)(ImClamp(dynRain, 0.0f, 1.0f) * 100.0f + 0.5f);
+            int wetPct  = (int)(ImClamp(dynWet, 0.0f, 1.0f) * 100.0f + 0.5f);
+            if (rainPct >= 2)
+                snprintf(statusBuf, sizeof(statusBuf), Loc("%s   •   Солнце %.0f°   •   Дождь %d%%", "%s   •   Sun %.0f°   •   Rain %d%%"), stageName, dynElev, rainPct);
+            else if (wetPct >= 5)
+                snprintf(statusBuf, sizeof(statusBuf), Loc("%s   •   Солнце %.0f°   •   Влага %d%%", "%s   •   Sun %.0f°   •   Wetness %d%%"), stageName, dynElev, wetPct);
+            else
+                snprintf(statusBuf, sizeof(statusBuf), Loc("%s   •   Солнце %.0f°   •   Сухо", "%s   •   Sun %.0f°   •   Dry"), stageName, dynElev);
+
+            Tac_DrawTruncatedText(dl, boldFont, boldFont->FontSize,
+                                  ImVec2(infoPos.x + dotR * 2.0f + 8.0f * scale, infoPos.y + (infoH - boldFont->FontSize) * 0.5f),
+                                  ImMax(10.0f, infoW - rightControlsW - 20.0f * scale),
+                                  ImGui::GetColorU32(p.Ink), statusBuf);
+
+            float nextX = infoPos.x + infoW - nextBtnW;
+            if (boundsModified)
+            {
+                ImGui::SetCursorScreenPos(ImVec2(nextX - btnGap - resetBtnW, infoPos.y));
+                if (Tac_Button(Loc("Сброс", "Reset"), ImVec2(resetBtnW, infoH), TAC_BTN_DARK))
+                {
+                    s_iDynDragHandle = -1;
+                    s_bDynScrubbing = false;
+                    WriteTimelineBoundsCVars(kDynDefaultB);
+                    MasterMenu_MarkDirty(true);
+                }
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("%s", Loc("Вернуть стандартные длительности фаз", "Restore default phase durations"));
+            }
+            ImGui::SetCursorScreenPos(ImVec2(nextX, infoPos.y));
+            if (Tac_Button(Loc("След. фаза", "Next Phase"), ImVec2(nextBtnW, infoH), TAC_BTN_SECONDARY))
+                ExecCmd("wm_weather_dyn_next");
+
+            const char* stageLabels[6] = {
+                Loc("Пик дня", "Day"),
+                Loc("Закат", "Sunset"),
+                Loc("Тучи", "Clouds"),
+                Loc("Дождь", "Rain"),
+                Loc("Гроза", "Storm"),
+                Loc("Проясн.", "Break")
+            };
+
+            // Interactive hit area: top rain-window bracket strip + taller phase bar
+            ImVec2 hitOrigin = ImVec2(infoPos.x, infoPos.y + infoH + 6.0f * scale);
+            float bracketH = 19.0f * scale;
+            float barH = 26.0f * scale;
+            float totalHitH = bracketH + barH;
+            ImVec2 barPos = ImVec2(hitOrigin.x, hitOrigin.y + bracketH);
+
+            ImGui::SetCursorScreenPos(hitOrigin);
+            ImGui::InvisibleButton("##DynWeatherTimeline", ImVec2(infoW, totalHitH));
+            bool isHovered = ImGui::IsItemHovered();
+            bool isActive = ImGui::IsItemActive();
+            ImVec2 mouse = ImGui::GetIO().MousePos;
+
+            // Find hovered divider handle (handles 2 & 4 also extend into the rain bracket above)
+            int hoveredHandle = -1;
+            float handleHitRad = 7.0f * scale;
+            if (isHovered && s_iDynDragHandle < 0 && !s_bDynScrubbing)
+            {
+                bool inBarY = (mouse.y >= barPos.y - 3.0f * scale && mouse.y <= barPos.y + barH + 3.0f * scale);
+                bool inBracketY = (mouse.y >= hitOrigin.y && mouse.y < barPos.y);
+                float bestDist = handleHitRad + 1.0f;
+                for (int i = 0; i < 5; ++i)
+                {
+                    if (!inBarY && !(inBracketY && (i == 2 || i == 4)))
+                        continue;
+                    float hx = barPos.x + infoW * b[i];
+                    float d = fabsf(mouse.x - hx);
+                    if (d <= handleHitRad && d < bestDist)
+                    {
+                        bestDist = d;
+                        hoveredHandle = i;
+                    }
+                }
+            }
+
+            if (ImGui::IsItemActivated())
+            {
+                if (hoveredHandle >= 0)
+                {
+                    s_iDynDragHandle = hoveredHandle;
+                    memcpy(s_flDynDragStartB, b, sizeof(b));
+                    memcpy(s_flDynDragCurB, b, sizeof(b));
+                }
+                else if (mouse.y >= barPos.y - 2.0f * scale)
+                {
+                    s_bDynScrubbing = true;
+                    float seekP = ImClamp((mouse.x - barPos.x) / ImMax(infoW, 1.0f), 0.0f, 0.999f);
+                    char seekCmd[64];
+                    snprintf(seekCmd, sizeof(seekCmd), "wm_weather_dyn_seek %.4f", seekP);
+                    ExecCmd(seekCmd);
+                    phase = seekP;
+                    s_dwDynLastSeekMs = GetTickCount();
+                }
+            }
+
+            if (s_iDynDragHandle >= 0)
+            {
+                if (isActive && ImGui::IsMouseDown(0))
+                {
+                    float targetX = (mouse.x - barPos.x) / ImMax(infoW, 1.0f);
+                    ApplyTimelineHandleDrag(s_iDynDragHandle, targetX, s_flDynDragStartB, s_flDynDragCurB);
+                    memcpy(b, s_flDynDragCurB, sizeof(b));
+                    WriteTimelineBoundsCVars(b);
+                    MasterMenu_MarkDirty(false);
+                }
+                else
+                {
+                    WriteTimelineBoundsCVars(s_flDynDragCurB);
+                    MasterMenu_MarkDirty(true);
+                    s_iDynDragHandle = -1;
+                }
+            }
+            else if (s_bDynScrubbing)
+            {
+                float seekP = ImClamp((mouse.x - barPos.x) / ImMax(infoW, 1.0f), 0.0f, 0.999f);
+                DWORD nowMs = GetTickCount();
+                if (isActive && ImGui::IsMouseDown(0))
+                {
+                    if ((nowMs - s_dwDynLastSeekMs) >= 45)
+                    {
+                        char seekCmd[64];
+                        snprintf(seekCmd, sizeof(seekCmd), "wm_weather_dyn_seek %.4f", seekP);
+                        ExecCmd(seekCmd);
+                        s_dwDynLastSeekMs = nowMs;
+                    }
+                    phase = seekP;
+                }
+                else
+                {
+                    char seekCmd[64];
+                    snprintf(seekCmd, sizeof(seekCmd), "wm_weather_dyn_seek %.4f", seekP);
+                    ExecCmd(seekCmd);
+                    phase = seekP;
+                    s_bDynScrubbing = false;
+                }
+            }
+
+            // Recompute edges/activeStage after any live drag update
+            edges[0] = 0.0f; edges[6] = 1.0f;
+            for (int i = 0; i < 5; ++i) edges[i + 1] = b[i];
+            if (phase < b[0])      activeStage = 0;
+            else if (phase < b[1]) activeStage = 1;
+            else if (phase < b[2]) activeStage = 2;
+            else if (phase < b[3]) activeStage = 3;
+            else if (phase < b[4]) activeStage = 4;
+            else                   activeStage = 5;
+
+            if (s_iDynDragHandle >= 0 || hoveredHandle >= 0)
+                ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+            else if (isHovered && mouse.y >= barPos.y)
+                ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+
+            bool bDark = MasterTheme_IsDark();
+            static const int kSegRGB[6][3] = {
+                { 232, 186,  84 }, // Day (warm sun)
+                { 230, 122,  80 }, // Sunset (soft peach)
+                { 118, 136, 164 }, // Clouds (cool slate)
+                {  62, 148, 232 }, // Rain (sky blue)
+                {  86,  98, 218 }, // Storm (deep indigo)
+                {  74, 184, 176 }  // Break (wet teal)
+            };
+
+            // 1) Rain + Storm Window Bracket directly above the timeline
+            float rainX0 = barPos.x + infoW * b[2];
+            float rainX1 = barPos.x + infoW * b[4];
+            float rainFrac = ImMax(0.0f, b[4] - b[2]);
+            int rainTotalPct = (int)(rainFrac * 100.0f + 0.5f);
+            char rainDurStr[32];
+            FormatCompactDuration(rainFrac * cycleSec, rainDurStr, sizeof(rainDurStr));
+            char rainBadge[64];
+            snprintf(rainBadge, sizeof(rainBadge), Loc("Дождь + гроза: %d%% (%s)", "Rain + Storm: %d%% (%s)"), rainTotalPct, rainDurStr);
+
+            bool rainHandleHot = (hoveredHandle == 2 || hoveredHandle == 4 || s_iDynDragHandle == 2 || s_iDynDragHandle == 4);
+            ImU32 rainLineCol = rainHandleHot ? ImGui::GetColorU32(p.Accent)
+                              : (bDark ? IM_COL32(104, 174, 248, 225) : IM_COL32(36, 110, 198, 225));
+            ImU32 rainFillCol = bDark ? IM_COL32(72, 132, 224, 52) : IM_COL32(68, 136, 220, 44);
+
+            float brkTop = hitOrigin.y + 8.0f * scale;
+            dl->AddRectFilled(ImVec2(rainX0, brkTop), ImVec2(rainX1, barPos.y), rainFillCol);
+            dl->AddLine(ImVec2(rainX0, brkTop), ImVec2(rainX1, brkTop), rainLineCol, 1.5f * scale);
+            dl->AddLine(ImVec2(rainX0, brkTop), ImVec2(rainX0, barPos.y), rainLineCol, rainHandleHot ? 2.5f * scale : 2.0f * scale);
+            dl->AddLine(ImVec2(rainX1, brkTop), ImVec2(rainX1, barPos.y), rainLineCol, rainHandleHot ? 2.5f * scale : 2.0f * scale);
+
+            // Small crisp label above/centered on the rain bracket (auto-shortens when narrow)
+            float badgeFs = ImMin(regFont->FontSize, 11.0f * scale);
+            ImVec2 badgeSize = regFont->CalcTextSizeA(badgeFs, FLT_MAX, 0.0f, rainBadge);
+            const char* showBadge = rainBadge;
+            if (badgeSize.x + 8.0f * scale > (rainX1 - rainX0))
+            {
+                snprintf(rainBadge, sizeof(rainBadge), "%d%% (%s)", rainTotalPct, rainDurStr);
+                badgeSize = regFont->CalcTextSizeA(badgeFs, FLT_MAX, 0.0f, rainBadge);
+            }
+            if (badgeSize.x + 8.0f * scale > (rainX1 - rainX0))
+            {
+                snprintf(rainBadge, sizeof(rainBadge), "%d%%", rainTotalPct);
+                badgeSize = regFont->CalcTextSizeA(badgeFs, FLT_MAX, 0.0f, rainBadge);
+            }
+            float bx = ImClamp((rainX0 + rainX1 - badgeSize.x) * 0.5f, barPos.x + 2.0f * scale, barPos.x + infoW - badgeSize.x - 2.0f * scale);
+            float by = hitOrigin.y;
+            float pillPad = 4.0f * scale;
+            ImU32 pillBg = ImGui::GetColorU32(p.Panel);
+            dl->AddRectFilled(ImVec2(bx - pillPad, by), ImVec2(bx + badgeSize.x + pillPad, by + badgeFs + 2.0f * scale), pillBg, 2.0f * scale);
+            dl->AddText(regFont, badgeFs, ImVec2(bx, by + 0.5f * scale), rainLineCol, showBadge);
+
+            // 2) Main 6-segment color-coded timeline bar
+            dl->AddRectFilled(barPos, ImVec2(barPos.x + infoW, barPos.y + barH), ImGui::GetColorU32(p.Well));
+
+            float segLabelFs = ImMin(boldFont->FontSize, 11.5f * scale);
+            for (int i = 0; i < 6; ++i)
+            {
+                float sx0 = barPos.x + infoW * edges[i];
+                float sx1 = barPos.x + infoW * edges[i + 1];
+                float segW = sx1 - sx0;
+                bool isCur = (activeStage == i);
+                bool isRainSeg = (i == 3 || i == 4);
+
+                int alpha;
+                if (bDark)
+                    alpha = isCur ? 195 : (isRainSeg ? 128 : 96);
+                else
+                    alpha = isCur ? 185 : (isRainSeg ? 124 : 92);
+
+                ImU32 segCol = IM_COL32(kSegRGB[i][0], kSegRGB[i][1], kSegRGB[i][2], alpha);
+                dl->AddRectFilled(ImVec2(sx0, barPos.y), ImVec2(sx1, barPos.y + barH), segCol);
+
+                if (isCur)
+                {
+                    dl->AddRectFilled(ImVec2(sx0, barPos.y), ImVec2(sx1, barPos.y + 2.0f * scale), ImGui::GetColorU32(p.Accent));
+                }
+
+                // Inside-bar label: Name + % -> Name -> % (never clips/overlaps)
+                int segPct = (int)((edges[i + 1] - edges[i]) * 100.0f + 0.5f);
+                char fullLbl[48];
+                snprintf(fullLbl, sizeof(fullLbl), "%s %d%%", stageLabels[i], segPct);
+                char pctLbl[16];
+                snprintf(pctLbl, sizeof(pctLbl), "%d%%", segPct);
+
+                ImFont* fUse = isCur ? boldFont : regFont;
+                float drawFs = ImMin(fUse->FontSize, segLabelFs);
+                const char* pickText = NULL;
+                ImVec2 ts = fUse->CalcTextSizeA(drawFs, FLT_MAX, 0.0f, fullLbl);
+                if (ts.x + 10.0f * scale <= segW)
+                    pickText = fullLbl;
+                else
+                {
+                    ts = fUse->CalcTextSizeA(drawFs, FLT_MAX, 0.0f, stageLabels[i]);
+                    if (ts.x + 8.0f * scale <= segW)
+                        pickText = stageLabels[i];
+                    else
+                    {
+                        ts = fUse->CalcTextSizeA(drawFs, FLT_MAX, 0.0f, pctLbl);
+                        if (ts.x + 6.0f * scale <= segW)
+                            pickText = pctLbl;
+                    }
+                }
+                if (pickText)
+                {
+                    float lx = sx0 + (segW - ts.x) * 0.5f;
+                    float ly = barPos.y + (barH - drawFs) * 0.5f;
+                    ImU32 txtCol = isCur
+                        ? (bDark ? IM_COL32(255, 255, 255, 255) : IM_COL32(18, 22, 28, 255))
+                        : (bDark ? IM_COL32(236, 240, 246, 230) : IM_COL32(28, 32, 38, 220));
+                    if (bDark)
+                        dl->AddText(fUse, drawFs, ImVec2(lx + 1.0f, ly + 1.0f), IM_COL32(0, 0, 0, 140), pickText);
+                    dl->AddText(fUse, drawFs, ImVec2(lx, ly), txtCol, pickText);
+                }
+            }
+
+            // Elapsed bottom accent stripe up to playhead
+            float headX = barPos.x + infoW * ImClamp(phase, 0.0f, 1.0f);
+            dl->AddRectFilled(ImVec2(barPos.x, barPos.y + barH - 2.5f * scale),
+                              ImVec2(headX, barPos.y + barH),
+                              ImGui::GetColorU32(p.Accent));
+            dl->AddRect(barPos, ImVec2(barPos.x + infoW, barPos.y + barH), ImGui::GetColorU32(p.BorderInk), 0.0f, 0, 1.0f);
+
+            // 3) 5 Draggable divider handles (b2 & b4 emphasized as rain start / storm end)
+            for (int i = 0; i < 5; ++i)
+            {
+                float hx = barPos.x + infoW * b[i];
+                bool isHot = (hoveredHandle == i || s_iDynDragHandle == i);
+                bool isRainEdge = (i == 2 || i == 4);
+                float halfW = isHot ? 2.5f * scale : (isRainEdge ? 2.0f * scale : 1.0f * scale);
+                ImU32 hCol = isHot ? ImGui::GetColorU32(p.Accent)
+                           : (isRainEdge ? rainLineCol : ImGui::GetColorU32(p.BorderInk));
+
+                dl->AddRectFilled(ImVec2(hx - halfW, barPos.y - (isHot || isRainEdge ? 2.0f * scale : 0.0f)),
+                                  ImVec2(hx + halfW, barPos.y + barH + (isHot || isRainEdge ? 2.0f * scale : 0.0f)),
+                                  hCol, 1.0f * scale);
+                if (isHot || isRainEdge)
+                {
+                    float gripY0 = barPos.y + barH * 0.30f;
+                    float gripY1 = barPos.y + barH * 0.70f;
+                    dl->AddLine(ImVec2(hx, gripY0), ImVec2(hx, gripY1), ImGui::GetColorU32(p.Panel), 1.0f);
+                }
+            }
+
+            // 4) Live playhead needle + crisp triangle cap
+            dl->AddRectFilled(ImVec2(headX - 1.0f * scale, barPos.y - 2.0f * scale),
+                              ImVec2(headX + 1.0f * scale, barPos.y + barH + 2.0f * scale),
+                              ImGui::GetColorU32(p.Ink));
+            dl->AddTriangleFilled(
+                ImVec2(headX - 4.0f * scale, barPos.y + barH + 5.0f * scale),
+                ImVec2(headX + 4.0f * scale, barPos.y + barH + 5.0f * scale),
+                ImVec2(headX, barPos.y + barH + 0.5f * scale),
+                ImGui::GetColorU32(p.Accent));
+
+            // 5) Per-phase duration labels under the bar (updates live with speed AND dragging!)
+            ImVec2 durRow = ImVec2(barPos.x, barPos.y + barH + 6.0f * scale);
+            float durFs = ImMin(regFont->FontSize, 10.5f * scale);
+            ImGui::SetCursorScreenPos(durRow);
+            ImGui::Dummy(ImVec2(infoW, durFs + 2.0f * scale));
+            for (int i = 0; i < 6; ++i)
+            {
+                float sx0 = barPos.x + infoW * edges[i];
+                float sx1 = barPos.x + infoW * edges[i + 1];
+                float segW = sx1 - sx0;
+                if (segW < 30.0f * scale)
+                    continue;
+                char dStr[24];
+                FormatCompactDuration((edges[i + 1] - edges[i]) * cycleSec, dStr, sizeof(dStr));
+                ImVec2 ts = regFont->CalcTextSizeA(durFs, FLT_MAX, 0.0f, dStr);
+                ImU32 col = ImGui::GetColorU32((activeStage == i) ? p.Ink : p.Muted);
+                dl->AddText(regFont, durFs, ImVec2(sx0 + (segW - ts.x) * 0.5f, durRow.y), col, dStr);
+            }
+
+            // Helpful subtle one-line hint
+            ImGui::TextColored(p.Muted, "%s", Loc(
+                "Тяните границы фаз — соседние автоматически сжимаются  •  Клик по шкале — перемотка",
+                "Drag phase borders — neighbors auto-compress  •  Click bar — seek phase"));
+
+            // Live tooltip for dragging / hovering handles or segments
+            if (s_iDynDragHandle >= 0 || hoveredHandle >= 0)
+            {
+                int hi = (s_iDynDragHandle >= 0) ? s_iDynDragHandle : hoveredHandle;
+                float lFrac = edges[hi + 1] - edges[hi];
+                float rFrac = edges[hi + 2] - edges[hi + 1];
+                char lDur[24], rDur[24], totDur[24];
+                FormatCompactDuration(lFrac * cycleSec, lDur, sizeof(lDur));
+                FormatCompactDuration(rFrac * cycleSec, rDur, sizeof(rDur));
+                FormatCompactDuration((b[4] - b[2]) * cycleSec, totDur, sizeof(totDur));
+                if (hi >= 2 && hi <= 4)
+                {
+                    ImGui::SetTooltip("%s: %d%% (%s)  |  %s: %d%% (%s)\n%s: %d%% (%s)",
+                        stageLabels[hi], (int)(lFrac * 100.0f + 0.5f), lDur,
+                        stageLabels[hi + 1], (int)(rFrac * 100.0f + 0.5f), rDur,
+                        Loc("Дождь + гроза", "Rain + Storm"), (int)((b[4] - b[2]) * 100.0f + 0.5f), totDur);
+                }
+                else
+                {
+                    ImGui::SetTooltip("%s: %d%% (%s)  |  %s: %d%% (%s)",
+                        stageLabels[hi], (int)(lFrac * 100.0f + 0.5f), lDur,
+                        stageLabels[hi + 1], (int)(rFrac * 100.0f + 0.5f), rDur);
+                }
+            }
+            else if (isHovered && !s_bDynScrubbing && mouse.y >= barPos.y)
+            {
+                float hp = ImClamp((mouse.x - barPos.x) / ImMax(infoW, 1.0f), 0.0f, 1.0f);
+                int hSeg = 5;
+                for (int i = 0; i < 6; ++i)
+                {
+                    if (hp <= edges[i + 1]) { hSeg = i; break; }
+                }
+                float hFrac = edges[hSeg + 1] - edges[hSeg];
+                char hDur[24];
+                FormatCompactDuration(hFrac * cycleSec, hDur, sizeof(hDur));
+                ImGui::SetTooltip("%s: %d%% (%s)\n%s",
+                    stageLabels[hSeg], (int)(hFrac * 100.0f + 0.5f), hDur,
+                    Loc("Клик — перейти в эту фазу", "Click to jump to this phase"));
+            }
+        }
+        ImGui::Dummy(ImVec2(1.0f, 1.0f * scale));
     }
     Tac_EndModuleCard();
 
@@ -702,6 +1355,11 @@ static void DrawSubtab_WeatherAndFog(float scale)
                 SetCVarBool("wm_weather_sound", true);
                 SetCVarFloat("wm_weather_sound_vol", 0.35f);
                 SetCVarBool("wm_weather_sound_muffle", true);
+                SetCVarBool("wm_weather_dynamic", false);
+                SetCVarFloat("wm_weather_dyn_speed", 1.0f);
+                WriteTimelineBoundsCVars(kDynDefaultB);
+                s_iDynDragHandle = -1;
+                s_bDynScrubbing = false;
             }
             ImGui::Dummy(ImVec2(1.0f, 2.0f * scale));
         }

@@ -1,12 +1,17 @@
 #include <metahook.h>
 #include <entity_state.h>
 #include <cl_entity.h>
+#include <com_model.h>
 #include <usercmd.h>
 #include <ref_params.h>
 #include <r_studioint.h>
 #include <studio.h>
 #include <stdio.h>
 #include <stdarg.h>
+#include <GL/gl.h>
+#ifndef GL_CURRENT_PROGRAM
+#define GL_CURRENT_PROGRAM 0x8B8D
+#endif
 #include "plugins.h"
 #include "valorant_hud.h"
 #include "valorant_gui.h"
@@ -421,8 +426,19 @@ static int (*g_pfnVHOrigStudioDrawPlayer)(int flags, struct entity_state_s *ppla
 static VH_StudioDrawPoints_t g_pfnVHPrevStudioDrawPoints = NULL;
 static void **g_ppvVHStudioDrawPointsSlot = NULL;
 static int s_iVHActiveEndScreenSlot = -1;
-static bool s_bVHDebugLoggedDrawPlayer = false;
-static bool s_bVHDebugLoggedDrawPoints = false;
+static unsigned int s_uVHLoggedDrawPlayerMask = 0;
+static unsigned int s_uVHLoggedDrawPointsMask = 0;
+static int s_iVHLastLoggedLocalSeq = -1;
+static float s_flVHLastFastPathBeforePause = -1.0f;
+
+void ValorantEndScreen_ResetDebugLog(void)
+{
+	s_uVHLoggedDrawPlayerMask = 0;
+	s_uVHLoggedDrawPointsMask = 0;
+	FILE *f = fopen("cstrike/metahook/endscreen_debug.log", "w");
+	if (!f) f = fopen("metahook/endscreen_debug.log", "w");
+	if (f) { fprintf(f, "[VH] EndScreen started (log reset)\n"); fclose(f); }
+}
 
 static void VH_EndScreenLog(const char *fmt, ...)
 {
@@ -460,11 +476,48 @@ static void __attribute__((thiscall)) VH_Hook_StudioDrawPoints(void *pthis)
 				? (float (*)[3][4])g_pVHEngineStudio->StudioGetLightTransform()
 				: NULL;
 
-			if (!s_bVHDebugLoggedDrawPoints)
+			if (s_iVHActiveEndScreenSlot >= 0 && s_iVHActiveEndScreenSlot < 16 &&
+			    !(s_uVHLoggedDrawPointsMask & (1u << s_iVHActiveEndScreenSlot)))
 			{
-				s_bVHDebugLoggedDrawPoints = true;
-				VH_EndScreenLog("[DrawPoints] slot=%d numbones=%d hdr='%s' boneMat=%p lightMat=%p",
-					s_iVHActiveEndScreenSlot, hdr->numbones, hn ? hn : "NULL", boneMat, lightMat);
+				s_uVHLoggedDrawPointsMask |= (1u << s_iVHActiveEndScreenSlot);
+				GLint curProg = 0, envMode = 0, texBind = 0;
+				GLfloat curCol[4] = { 0 };
+				glGetIntegerv(GL_CURRENT_PROGRAM, &curProg);
+				glGetIntegerv(GL_TEXTURE_BINDING_2D, &texBind);
+				glGetTexEnviv(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, &envMode);
+				glGetFloatv(GL_CURRENT_COLOR, curCol);
+				int amb = -999;
+				float shade = -999.0f, lc[3] = { -1, -1, -1 };
+				BYTE *hwBase = (BYTE *)GetModuleHandleA("hw.dll");
+				if (hwBase && !IsBadReadPtr(hwBase + 0x1223710, 12))
+				{
+					amb = *(int *)(hwBase + 0x121c06c);
+					shade = *(float *)(hwBase + 0x121c068);
+					memcpy(lc, hwBase + 0x1223710, sizeof(lc));
+				}
+				cl_entity_t *pEntDbg = *(cl_entity_t **)((char *)pthis + 0x30);
+				int rMode = -1, rFx = -1, rAmt = -1, cMap = -1;
+				unsigned char rCol[3] = { 0, 0, 0 };
+				if (pEntDbg && !IsBadReadPtr(pEntDbg, sizeof(cl_entity_t)))
+				{
+					rMode = pEntDbg->curstate.rendermode;
+					rFx = pEntDbg->curstate.renderfx;
+					rAmt = pEntDbg->curstate.renderamt;
+					cMap = pEntDbg->curstate.colormap;
+					rCol[0] = pEntDbg->curstate.rendercolor.r;
+					rCol[1] = pEntDbg->curstate.rendercolor.g;
+					rCol[2] = pEntDbg->curstate.rendercolor.b;
+				}
+				VH_EndScreenLog(
+					"[DrawPoints] slot=%d numbones=%d hdr='%s' fp=%.0f prog=%d tex2d=%d texBind=%d cull=%d light=%d blend=%d env=0x%x glCol=(%.2f,%.2f,%.2f,%.2f) amb=%d shade=%.1f lc=(%.2f,%.2f,%.2f) rMode=%d rFx=%d rAmt=%d rCol=(%u,%u,%u) cmap=%d bone0=(%.1f,%.1f,%.1f) err=0x%x",
+					s_iVHActiveEndScreenSlot, hdr->numbones, hn ? hn : "NULL", s_flVHLastFastPathBeforePause,
+					curProg, glIsEnabled(GL_TEXTURE_2D) ? 1 : 0, texBind, glIsEnabled(GL_CULL_FACE) ? 1 : 0,
+					glIsEnabled(GL_LIGHTING) ? 1 : 0, glIsEnabled(GL_BLEND) ? 1 : 0, envMode,
+					curCol[0], curCol[1], curCol[2], curCol[3],
+					amb, shade, lc[0], lc[1], lc[2],
+					rMode, rFx, rAmt, rCol[0], rCol[1], rCol[2], cMap,
+					boneMat ? boneMat[0][0][3] : 0.0f, boneMat ? boneMat[0][1][3] : 0.0f, boneMat ? boneMat[0][2][3] : 0.0f,
+					(unsigned)glGetError());
 			}
 
 			if (boneMat && !IsBadWritePtr(boneMat, hdr->numbones * sizeof(float[3][4])))
@@ -491,9 +544,10 @@ static void __attribute__((thiscall)) VH_Hook_StudioDrawPoints(void *pthis)
 				return;
 			}
 		}
-		else if (!s_bVHDebugLoggedDrawPoints)
+		else if (s_iVHActiveEndScreenSlot >= 0 && s_iVHActiveEndScreenSlot < 16 &&
+		         !(s_uVHLoggedDrawPointsMask & (1u << s_iVHActiveEndScreenSlot)))
 		{
-			s_bVHDebugLoggedDrawPoints = true;
+			s_uVHLoggedDrawPointsMask |= (1u << s_iVHActiveEndScreenSlot);
 			VH_EndScreenLog("[DrawPoints] hdr invalid or numbones out of range: hdr=%p numbones=%d",
 				hdr, hdr ? hdr->numbones : -1);
 		}
@@ -593,7 +647,23 @@ static int VH_Hook_StudioDrawPlayer(int flags, struct entity_state_s *pplayer)
 		return 0;
 
 	if (!ValorantEndScreen_IsActive() || !pplayer || !g_pVHEngineStudio || !g_pVHEngineStudio->GetCurrentEntity)
+	{
+		if (pplayer && g_pVHEngineStudio && g_pVHEngineStudio->GetCurrentEntity)
+		{
+			cl_entity_t *pEnt = g_pVHEngineStudio->GetCurrentEntity();
+			cl_entity_t *pLoc = gEngfuncs.GetLocalPlayer ? gEngfuncs.GetLocalPlayer() : NULL;
+			if (pEnt && pLoc && pEnt->index == pLoc->index && pEnt->curstate.sequence != s_iVHLastLoggedLocalSeq)
+			{
+				s_iVHLastLoggedLocalSeq = pEnt->curstate.sequence;
+				VH_EndScreenLog("[LocalTP] mdl='%s' seq=%d gait=%d ang0=%.2f curAng0=%.2f blend0=%u prevBlend0=%u",
+					pEnt->model ? pEnt->model->name : "NULL",
+					pEnt->curstate.sequence, pEnt->curstate.gaitsequence,
+					pEnt->angles[0], pEnt->curstate.angles[0],
+					(unsigned)pEnt->curstate.blending[0], (unsigned)pEnt->latched.prevblending[0]);
+			}
+		}
 		return g_pfnVHOrigStudioDrawPlayer(flags, pplayer);
+	}
 
 	cl_entity_t *pCurEnt = g_pVHEngineStudio->GetCurrentEntity();
 	int pIdx = pCurEnt ? pCurEnt->index : pplayer->number;
@@ -603,13 +673,6 @@ static int VH_Hook_StudioDrawPlayer(int flags, struct entity_state_s *pplayer)
 
 	// Ensure StudioDrawPoints vtable hook is installed
 	VH_HookStudioRenderer();
-
-	if (!s_bVHDebugLoggedDrawPlayer)
-	{
-		s_bVHDebugLoggedDrawPlayer = true;
-		VH_EndScreenLog("[DrawPlayer] hit slot=%d pIdx=%d pplayerNum=%d hookSlot=%p",
-			slotIdx, pIdx, pplayer->number, g_ppvVHStudioDrawPointsSlot);
-	}
 
 	// Pause csldr GPU studio_fastpath so vertices skin directly from our modified bonetransform!
 	static cvar_t *s_pCvarFastPath = NULL;
@@ -622,11 +685,25 @@ static int VH_Hook_StudioDrawPlayer(int flags, struct entity_state_s *pplayer)
 	}
 	float savedFastPath = 0.0f;
 	bool pausedFP = false;
+	s_flVHLastFastPathBeforePause = s_pCvarFastPath ? s_pCvarFastPath->value : -1.0f;
 	if (s_pCvarFastPath && s_pCvarFastPath->value != 0.0f)
 	{
 		savedFastPath = s_pCvarFastPath->value;
 		s_pCvarFastPath->value = 0.0f;
 		pausedFP = true;
+	}
+
+	if (slotIdx >= 0 && slotIdx < 16 && !(s_uVHLoggedDrawPlayerMask & (1u << slotIdx)))
+	{
+		s_uVHLoggedDrawPlayerMask |= (1u << slotIdx);
+		const ValorantEndScreenSlot &sDbg = g_HUDState.endScreen.slots[slotIdx];
+		VH_EndScreenLog("[DrawPlayer] slot=%d pIdx=%d mdl='%s' origOrg=(%.1f,%.1f,%.1f) slotOrg=(%.1f,%.1f,%.1f) fp=%.0f plrMode=%d plrFx=%d plrAmt=%d hookSlot=%p",
+			slotIdx, pIdx,
+			(pCurEnt && pCurEnt->model) ? pCurEnt->model->name : "NULL",
+			pCurEnt ? pCurEnt->origin[0] : 0.0f, pCurEnt ? pCurEnt->origin[1] : 0.0f, pCurEnt ? pCurEnt->origin[2] : 0.0f,
+			sDbg.origin[0], sDbg.origin[1], sDbg.origin[2] + 36.0f,
+			s_flVHLastFastPathBeforePause,
+			pplayer->rendermode, pplayer->renderfx, pplayer->renderamt, g_ppvVHStudioDrawPointsSlot);
 	}
 
 	// Save entity & state fields so we lock a 100% jitter-free standing idle1 base pose facing camera
@@ -693,8 +770,8 @@ int HUD_GetStudioModelInterface(int version, struct r_studio_interface_s **ppint
 	if (pstudio)
 		g_pVHEngineStudio = pstudio;
 
-	s_bVHDebugLoggedDrawPlayer = false;
-	s_bVHDebugLoggedDrawPoints = false;
+	s_uVHLoggedDrawPlayerMask = 0;
+	s_uVHLoggedDrawPointsMask = 0;
 	// Reset debug log fresh each session
 	{
 		FILE *f = fopen("cstrike/metahook/endscreen_debug.log", "w");

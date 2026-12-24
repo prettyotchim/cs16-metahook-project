@@ -11,13 +11,56 @@
 #define COOLDOWN 5.0
 new Float:g_fLastTeleport[33]
 new Float:g_fSlowEndTime[33]
+new g_pCvarAbilitiesEnable
 
 public plugin_init()
 {
     register_plugin(PLUGIN, VERSION, AUTHOR)
+    if (cvar_exists("amx_abilities_enable"))
+        g_pCvarAbilitiesEnable = get_cvar_pointer("amx_abilities_enable")
+    else
+        g_pCvarAbilitiesEnable = register_cvar("amx_abilities_enable", "1")
     register_clcmd("ability_teleport", "cmd_Teleport")
+    register_srvcmd("amx_reset_abilities_cd", "srvcmd_ResetCooldowns")
     register_event("DeathMsg", "Event_DeathMsg", "a")
     register_forward(FM_PlayerPreThink, "fw_PlayerPreThink")
+}
+
+public client_putinserver(id)
+{
+    g_fLastTeleport[id] = 0.0
+    g_fSlowEndTime[id] = 0.0
+}
+
+public client_disconnected(id)
+{
+    g_fLastTeleport[id] = 0.0
+    g_fSlowEndTime[id] = 0.0
+}
+
+public srvcmd_ResetCooldowns()
+{
+    new target = 0
+    if (read_argc() >= 2)
+    {
+        new arg[8]
+        read_argv(1, arg, charsmax(arg))
+        target = str_to_num(arg)
+    }
+    if (1 <= target <= 32)
+    {
+        g_fLastTeleport[target] = 0.0
+        g_fSlowEndTime[target] = 0.0
+    }
+    else
+    {
+        for (new i = 1; i <= 32; i++)
+        {
+            g_fLastTeleport[i] = 0.0
+            g_fSlowEndTime[i] = 0.0
+        }
+    }
+    return PLUGIN_CONTINUE
 }
 
 public Event_DeathMsg()
@@ -34,6 +77,9 @@ public Event_DeathMsg()
 
 public cmd_Teleport(id)
 {
+    if (get_pcvar_num(g_pCvarAbilitiesEnable) <= 0)
+        return PLUGIN_HANDLED
+
     if (!is_user_alive(id))
         return PLUGIN_HANDLED
         
@@ -196,6 +242,12 @@ public fw_PlayerPreThink(id)
 {
     if (!is_user_alive(id))
         return FMRES_IGNORED
+        
+    if (get_pcvar_num(g_pCvarAbilitiesEnable) <= 0)
+    {
+        g_fSlowEndTime[id] = 0.0
+        return FMRES_IGNORED
+    }
         
     if (g_fSlowEndTime[id] > get_gametime())
     {

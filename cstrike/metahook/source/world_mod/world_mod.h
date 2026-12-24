@@ -104,6 +104,17 @@ enum ParticleShape
     PARTICLE_SHAPE_COUNT
 };
 
+// Atmospheric Weather Modes
+enum WeatherMode
+{
+    WEATHER_OFF = 0,
+    WEATHER_LIGHT_RAIN,
+    WEATHER_HEAVY_STORM,
+    WEATHER_SNOWFALL,
+    WEATHER_BLIZZARD,
+    WEATHER_MODE_COUNT
+};
+
 // World Modulation Settings
 struct WorldModSettings
 {
@@ -136,8 +147,10 @@ struct WorldModSettings
     bool props_chrome_enable;
     bool chrome_apply_props;      // Boxes, barrels, doors, map props (default true)
     bool chrome_apply_viewmodel;  // Weapon in hand / first-person viewmodel (default false)
-    bool chrome_apply_weapons;    // Dropped & carried weapons (default false)
+    bool chrome_apply_weapons;    // Dropped & carried weapons (default true)
     bool chrome_apply_players;    // Player character models (default false)
+    bool chrome_apply_brushes;    // BSP brush entities: func_wall, func_door, crates, vehicles (default true)
+    bool chrome_apply_world;      // Map worldspawn geometry (default true)
     int chrome_style;         // ChromeStyle enum
     float chrome_reflectivity;// 0.0 .. 1.0 (default 0.75)
     float chrome_fresnel;     // 1.0 .. 5.0 (default 2.5)
@@ -155,15 +168,19 @@ struct WorldModSettings
 
     // 4. Engine & 3K/4K Performance Optimizations
     int backend_mode;         // BackendMode enum (default BACKEND_GPU_SHADER)
-    int render_scale;         // RenderScale enum (default SCALE_BALANCED_1080P)
+    int render_scale;         // RenderScale enum (default SCALE_NATIVE)
+    int auto_3k_scale;        // 0 = Off (Native 3K), 1 = Heavy Buffers Only, 2 = Full 3D Scene + Buffers (default 2)
     bool fast_sharpen;        // Fast 2-tap diagonal sharpening for high DPI
 
     // 5. Camera Motion Blur (Zero-Copy Pipelined)
-    bool motion_blur_enable;       // Master toggle for motion blur (default true)
-    float motion_blur_strength;    // 10.0 .. 200.0, default 65.0
-    float motion_blur_center_focus;// 0.0 .. 100.0, default 50.0
-    float motion_blur_deadzone;    // 0.0 .. 60.0, default 18.0
+    bool motion_blur_enable;       // Synced from ch_mb_enable CVar (default false until synced)
+    float motion_blur_strength;    // 10.0 .. 250.0, default 100.0
+    float motion_blur_center_focus;// 0.0 .. 100.0, default 30.0
+    float motion_blur_deadzone;    // 0.0 .. 60.0, default 6.0
     int motion_blur_samples;       // 6 .. 16, default 8
+    bool motion_blur_half_res;     // Half-res motion blur FBO buffer (default true)
+    bool motion_blur_keep_weapon;  // Exclude viewmodel from motion blur (default true)
+    bool motion_blur_movement;     // Include camera movement flow in motion blur (default false)
 
     // 6. Custom Skybox & Sky Grading Exclusion
     bool sky_exclude_grading;        // Skip lighting & color grading on skybox (preserve pure colors)
@@ -202,6 +219,72 @@ struct WorldModSettings
     float particle_glow;             // Glow intensity boost (0.2 .. 3.0, default 1.2)
     char particle_custom_path[512];  // Custom PNG file path
 
+    // 9. Viewmodel Exclusion
+    bool viewmodel_exclude;          // Exclude first-person hands & weapon from world post-process (default true)
+
+    // 10. Realistic Water (3D Waves, Refraction, Beer-Lambert, Caustics, SSR)
+    bool water;                      // Enable realistic water shader (default true)
+    float water_wave_scale;          // Wave height & strength (0.0 .. 2.5, default 1.0)
+    float water_clarity;             // Clarity & Beer-Lambert depth absorption (0.2 .. 3.0, default 1.0)
+    float water_refract;             // Refraction strength (0.0 .. 2.0, default 1.0)
+    float water_foam;                // Shoreline foam & ripple strength (0.0 .. 2.0, default 1.0)
+
+    // 11. GTAO / Contact Shadows
+    bool gtao;                       // Enable half-res GTAO contact shadows (default true)
+    float gtao_intensity;            // Contact shadow strength (0.0 .. 1.5, default 0.75)
+    float gtao_radius;               // Shadow radius in map units (8.0 .. 64.0, default 28.0)
+
+    // 12. Dual Kawase HDR Bloom
+    bool bloom;                      // Enable HDR Dual Kawase Bloom (default true)
+    float bloom_intensity;           // Bloom brightness (0.0 .. 2.0, default 0.55)
+    float bloom_threshold;           // Bright-pass luminance threshold (0.3 .. 1.5, default 0.78)
+    float bloom_spread;              // Upsample filter spread radius (0.4 .. 2.0, default 1.0)
+
+    // 13. Volumetric God Rays
+    bool godrays;                    // Enable volumetric sun shafts (default true)
+    float godrays_intensity;         // Ray intensity (0.0 .. 1.5, default 0.45)
+    float godrays_decay;             // Ray decay factor (0.85 .. 0.99, default 0.95)
+
+    // 14. Wet Floor & Puddles SSR
+    bool puddles;                    // Enable wet floor & puddles SSR (default false)
+    float puddle_coverage;           // Puddle coverage threshold (0.05 .. 0.95, default 0.45)
+    float puddle_reflect;            // Puddle SSR reflection intensity (0.0 .. 1.5, default 0.75)
+    float puddle_rain;               // Raindrop ripple intensity (0.0 .. 1.5, default 0.60)
+
+    // 15. Procedural Live Sky + Volumetric Clouds + Unified Sun
+    bool proc_sky;                   // Enable procedural live sky + FBM clouds (default true)
+    float sky_cloud_cov;             // Cloud coverage (0.0 .. 1.0, default 0.48)
+    float sky_cloud_speed;           // Cloud wind speed multiplier (0.0 .. 3.0, default 1.0)
+    float sky_sun_elev;              // Sun elevation in degrees (5.0 .. 85.0, default 32.0)
+    float sky_sun_azim;              // Sun azimuth in degrees (0.0 .. 360.0, default 42.0)
+
+    // 16. Skin Rim-Light + Specular
+    bool skin_light;                 // Enable soft rim-light & specular on viewmodel (default true)
+    bool skin_light_players;         // Also apply rim-light & specular to players & world weapons (default false)
+    float skin_rim_intensity;        // Rim-light intensity (0.0 .. 2.0, default 0.65)
+    float skin_spec_intensity;       // Specular highlight intensity (0.0 .. 2.0, default 0.70)
+
+    // 17. GPU Atmospheric Weather (Rain, Storm/Lightning, Snowfall, Blizzard + Ambient Audio)
+    int weather_mode;                // WeatherMode enum (0=Off, 1=LightRain, 2=Storm, 3=Snow, 4=Blizzard)
+    float weather_intensity;         // Precipitation density/strength (0.1 .. 2.0, default 1.0)
+    float weather_wind;              // Wind strength (0.0 .. 2.0, default 0.65)
+    float weather_wind_dir;          // Wind azimuth in degrees (0.0 .. 360.0, default 35.0)
+    float weather_size;              // Drop / flake scale multiplier (0.5 .. 2.0, default 1.0)
+    bool weather_roof_clip;          // Use Roof Height Map to keep interiors/tunnels dry (default true)
+    bool weather_lens_drops;         // Screen-edge rain droplets with clear crosshair center (default true)
+    float weather_lens_strength;     // Lens droplet intensity (0.1 .. 1.5, default 0.75)
+    bool weather_lightning;          // Storm clouds & lightning flashes during rain/storm (default true)
+    float weather_lightning_freq;    // Lightning frequency multiplier (0.2 .. 2.5, default 1.0)
+    bool weather_snow_cover;         // Dynamic shader snow accumulation on any map (default true)
+    float weather_snow_amount;       // Snow cover density/thickness (0.1 .. 1.0, default 0.75)
+    float weather_atmosphere;        // Storm darkness / winter mood / weather haze strength (0.0 .. 1.5, default 1.0)
+    bool weather_sound;              // Enable WinMM ambient weather audio (default true)
+    float weather_sound_vol;         // Ambient audio volume (0.0 .. 1.0, default 0.55)
+    bool weather_sound_muffle;       // Low-pass muffle audio when indoors / under roof (default true)
+    bool weather_dynamic;            // Dynamic weather cycle (sun -> sunset -> clouds -> rain -> storm -> sunbreak; no snow)
+    float weather_dyn_speed;         // Dynamic cycle speed multiplier (0.1 .. 10.0, default 1.0)
+    float weather_dyn_b[5];          // Dynamic timeline phase boundaries [day|sunset|clouds|rain|storm|break]
+
     // Hotkey & UI Settings
     int menu_key;             // e.g. 'l' (108 in GoldSrc, 0x4C in Win32), 147 (K_INS), 145 (K_F11)
 };
@@ -214,6 +297,7 @@ void WorldMod_ApplyPreset(int presetIndex);
 void WorldMod_ApplyChromePreset(int styleIndex);
 void WorldMod_ApplyFogPreset(int presetIndex);
 void WorldMod_ApplyParticlePreset(int presetIndex);
+void WorldMod_ApplyWeatherPreset(int modeIndex);
 void WorldMod_LoadConfig(const char* szFilename);
 void WorldMod_SaveConfig(const char* szFilename);
 

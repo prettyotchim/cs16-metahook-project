@@ -1,9 +1,9 @@
 @echo off
 setlocal
 
-set GCC=C:\w64devkit\w64devkit\bin\g++.exe
-set SDK=C:\MetaHookSDK
-set OUT=C:\Program Files (x86)\Steam\steamapps\common\Half-Life\cstrike\metahook\plugins\valorant_hud.dll
+if "%GCC%"=="" set GCC=C:\w64devkit\w64devkit\bin\g++.exe
+if "%SDK%"=="" set SDK=C:\MetaHookSDK
+if "%OUT%"=="" set OUT=%~dp0..\..\plugins\valorant_hud.dll
 
 :: Close game if running so file is not locked
 taskkill /F /IM hl.exe >nul 2>&1

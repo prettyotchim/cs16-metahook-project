@@ -10,6 +10,7 @@
 #include <time.h>
 
 static MatchPlayerStats g_MatchStats[MAX_PLAYERS];
+static bool g_bMatchFirstBloodTaken = false;
 static std::vector<AllTimePlayerEntry> g_AllTimePlayers;
 static bool g_bAllTimeStatsDirty = false;
 static float g_flLastAutoSaveTime = 0.0f;
@@ -51,6 +52,7 @@ void ValorantStats_Shutdown(void)
 void ValorantStats_ResetMatch(void)
 {
 	memset(g_MatchStats, 0, sizeof(g_MatchStats));
+	g_bMatchFirstBloodTaken = false;
 }
 
 const MatchPlayerStats& ValorantStats_GetMatchStats(int playerIndex)
@@ -133,26 +135,117 @@ static AllTimePlayerEntry* FindOrCreateAllTimePlayer(uint64 steamId, const char*
 	return &g_AllTimePlayers.back();
 }
 
+static int GetWeaponBucketBit(const char* wpn)
+{
+	if (!wpn || !wpn[0]) return -1;
+	if (!stricmp(wpn, "knife") || strstr(wpn, "knife")) return 0;
+	if (!stricmp(wpn, "grenade") || !stricmp(wpn, "hegrenade")) return 1;
+	if (!stricmp(wpn, "awp")) return 2;
+	if (!stricmp(wpn, "scout")) return 3;
+	if (!stricmp(wpn, "g3sg1")) return 4;
+	if (!stricmp(wpn, "sg550")) return 5;
+	if (!stricmp(wpn, "ak47")) return 6;
+	if (!stricmp(wpn, "m4a1")) return 7;
+	if (!stricmp(wpn, "famas")) return 8;
+	if (!stricmp(wpn, "galil")) return 9;
+	if (!stricmp(wpn, "aug")) return 10;
+	if (!stricmp(wpn, "sg552")) return 11;
+	if (!stricmp(wpn, "deagle")) return 12;
+	if (!stricmp(wpn, "usp")) return 13;
+	if (!stricmp(wpn, "glock18")) return 14;
+	if (!stricmp(wpn, "p228")) return 15;
+	if (!stricmp(wpn, "fiveseven")) return 16;
+	if (!stricmp(wpn, "elite")) return 17;
+	if (!stricmp(wpn, "m3")) return 18;
+	if (!stricmp(wpn, "xm1014")) return 19;
+	if (!stricmp(wpn, "mp5navy")) return 20;
+	if (!stricmp(wpn, "p90")) return 21;
+	if (!stricmp(wpn, "tmp")) return 22;
+	if (!stricmp(wpn, "mac10")) return 23;
+	if (!stricmp(wpn, "ump45")) return 24;
+	if (!stricmp(wpn, "m249")) return 25;
+	return 26;
+}
+
 void ValorantStats_OnDeathMsg(int killer, int victim, bool isHs, const char* weapon)
 {
-	bool isKnife = false;
-	if (weapon)
-	{
-		if (!stricmp(weapon, "knife") || !stricmp(weapon, "d_knife") || strstr(weapon, "knife"))
-			isKnife = true;
-	}
+	const char* wpn = weapon ? weapon : "";
+	if (strncmp(wpn, "d_", 2) == 0) wpn += 2;
+	if (strncmp(wpn, "weapon_", 7) == 0) wpn += 7;
 
-	// 1. Update Match Stats (headshots and knife kills; kills and deaths are authoritative from ScoreInfo)
+	bool isKnife = (!stricmp(wpn, "knife") || strstr(wpn, "knife") != NULL);
+	bool isGrenade = (!stricmp(wpn, "grenade") || !stricmp(wpn, "hegrenade"));
+	bool isSniper = (!stricmp(wpn, "awp") || !stricmp(wpn, "scout") || !stricmp(wpn, "g3sg1") || !stricmp(wpn, "sg550"));
+	bool isPistol = (!stricmp(wpn, "deagle") || !stricmp(wpn, "usp") || !stricmp(wpn, "glock18") ||
+	                 !stricmp(wpn, "p228") || !stricmp(wpn, "fiveseven") || !stricmp(wpn, "elite"));
+	bool isShotgun = (!stricmp(wpn, "m3") || !stricmp(wpn, "xm1014"));
+	bool isSmg = (!stricmp(wpn, "mp5navy") || !stricmp(wpn, "p90") || !stricmp(wpn, "tmp") ||
+	              !stricmp(wpn, "mac10") || !stricmp(wpn, "ump45"));
+	bool isAkM4 = (!stricmp(wpn, "ak47") || !stricmp(wpn, "m4a1"));
+	bool isMg = (!stricmp(wpn, "m249"));
+
+	float curTimeNow = gEngfuncs.GetClientTime();
+
+	// 1. Update Match Stats (rich weapon/streak/fun stats; kills and deaths are authoritative from ScoreInfo)
 	if (killer >= 1 && killer < MAX_PLAYERS && killer != victim)
 	{
-		if (isHs) g_MatchStats[killer].headshots++;
-		if (isKnife) g_MatchStats[killer].knifeKills++;
-		g_MatchStats[killer].active = true;
+		MatchPlayerStats& ks = g_MatchStats[killer];
+		if (isHs) ks.headshots++;
+		if (isKnife) ks.knifeKills++;
+		if (isGrenade) ks.grenadeKills++;
+		if (isSniper) ks.sniperKills++;
+		if (isPistol) ks.pistolKills++;
+		if (isShotgun) ks.shotgunKills++;
+		if (isSmg) ks.smgKills++;
+		if (isAkM4) ks.akM4Kills++;
+		if (isMg) ks.mgKills++;
+
+		int wBit = GetWeaponBucketBit(wpn);
+		if (wBit >= 0 && wBit < 32)
+			ks.uniqueWeaponMask |= (1u << wBit);
+
+		ks.currentStreak++;
+		if (ks.currentStreak > ks.bestStreak)
+			ks.bestStreak = ks.currentStreak;
+		ks.currentDeathStreak = 0;
+
+		if (ks.lastKillTime > 0.0f && (curTimeNow - ks.lastKillTime) <= 4.0f)
+			ks.multiKillCount++;
+		else
+			ks.multiKillCount = 1;
+		ks.lastKillTime = curTimeNow;
+		if (ks.multiKillCount > ks.maxMultiKill)
+			ks.maxMultiKill = ks.multiKillCount;
+
+		if (!g_bMatchFirstBloodTaken)
+		{
+			ks.firstBlood = true;
+			g_bMatchFirstBloodTaken = true;
+		}
+		if (ks.lastKillerId == victim)
+		{
+			ks.revengeKills++;
+			ks.lastKillerId = 0;
+		}
+		ks.active = true;
+	}
+	else if (victim >= 1 && victim < MAX_PLAYERS && (killer == 0 || killer == victim))
+	{
+		g_MatchStats[victim].suicides++;
 	}
 
 	if (victim >= 1 && victim < MAX_PLAYERS)
 	{
-		g_MatchStats[victim].active = true;
+		MatchPlayerStats& vs = g_MatchStats[victim];
+		if (isKnife && killer != victim) vs.knifedDeaths++;
+		if (isHs && killer != victim) vs.headshotDeaths++;
+		vs.currentStreak = 0;
+		vs.currentDeathStreak++;
+		if (vs.currentDeathStreak > vs.maxDeathStreak)
+			vs.maxDeathStreak = vs.currentDeathStreak;
+		if (killer >= 1 && killer < MAX_PLAYERS && killer != victim)
+			vs.lastKillerId = killer;
+		vs.active = true;
 	}
 
 	// 2. Update All-Time Persistent Stats (HUMAN PLAYERS ONLY - bots and suicides strictly excluded!)

@@ -1,5 +1,6 @@
 #include "master_widgets.h"
 #include "master_theme.h"
+#include "master_menu.h"
 
 #include <imgui_internal.h>
 #include <math.h>
@@ -225,7 +226,11 @@ bool Tac_Toggle(const char* label, bool* v)
     ImVec2 pos = ImGui::GetCursorScreenPos();
 
     bool pressed = ImGui::InvisibleButton(label, ImVec2(availW, h));
-    if (pressed) *v = !(*v);
+    if (pressed)
+    {
+        *v = !(*v);
+        MasterMenu_PlayClickSFX();
+    }
 
     bool hovered = ImGui::IsItemHovered();
     ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -499,7 +504,10 @@ bool Tac_BeginCombo(const char* label, const char* preview_value)
     char popupName[40];
     snprintf(popupName, sizeof(popupName), "##TacCmb_%08X", (unsigned int)ImGui::GetItemID());
     if (pressed)
+    {
+        MasterMenu_PlayClickSFX();
         ImGui::OpenPopup(popupName);
+    }
 
     bool isOpen = ImGui::IsPopupOpen(popupName);
 
@@ -608,6 +616,7 @@ bool Tac_Combo(const char* label, int* current_item, const char* const items[], 
             ImGui::PushID(i);
             if (ImGui::Selectable(it, isSelected))
             {
+                MasterMenu_PlayClickSFX();
                 if (*current_item != i)
                 {
                     *current_item = i;
@@ -649,6 +658,7 @@ bool Tac_Segmented(const char* id, int* current_idx, const char* const items[], 
         ImGui::PushID(i);
         if (ImGui::InvisibleButton("##seg", ImVec2(cellW, h)))
         {
+            MasterMenu_PlayClickSFX();
             if (*current_idx != i)
             {
                 *current_idx = i;
@@ -726,6 +736,7 @@ bool Tac_PresetGrid(const char* id, int* current_idx, const char* const items[],
 
         if (clicked)
         {
+            MasterMenu_PlayClickSFX();
             if (current_idx) *current_idx = i;
             triggered = true;
         }
@@ -856,6 +867,7 @@ static bool Tac_ColorPickerInternal(const char* label, float* col, bool hasAlpha
         ImGui::PushID(i);
         if (ImGui::InvisibleButton("##sw", ImVec2(swW, swH)))
         {
+            MasterMenu_PlayClickSFX();
             col[0] = s_Presets[i][0];
             col[1] = s_Presets[i][1];
             col[2] = s_Presets[i][2];
@@ -877,7 +889,10 @@ static bool Tac_ColorPickerInternal(const char* label, float* col, bool hasAlpha
     ImGui::SameLine(0.0f, gap);
     ImVec2 cPos = ImGui::GetCursorScreenPos();
     if (ImGui::InvisibleButton("##custom", ImVec2(swW, swH)))
+    {
+        MasterMenu_PlayClickSFX();
         ImGui::OpenPopup("##TacColPop");
+    }
     bool cHov = ImGui::IsItemHovered();
 
     if (hasAlpha)
@@ -964,6 +979,8 @@ bool Tac_Button(const char* label, const ImVec2& size, TacBtnVariant variant)
 
     ImVec2 pos = ImGui::GetCursorScreenPos();
     bool pressed = ImGui::InvisibleButton(label, ImVec2(w, h));
+    if (pressed)
+        MasterMenu_PlayClickSFX();
     bool hovered = ImGui::IsItemHovered();
     bool held = ImGui::IsItemActive();
 
@@ -1023,8 +1040,8 @@ bool Tac_Button(const char* label, const ImVec2& size, TacBtnVariant variant)
     float padX = 8.0f * scale;
     float maxTextW = ImMax(0.0f, w - padX * 2.0f);
     float drawW = ImMin(textSz.x, maxTextW);
-    float tx = pos.x + (w - drawW) * 0.5f;
-    float ty = pos.y + (h - fontSize) * 0.5f;
+    float tx = floorf(pos.x + (w - drawW) * 0.5f);
+    float ty = floorf(pos.y + (h - textSz.y) * 0.5f);
 
     bool truncated = false;
     Tac_DrawTruncatedText(dl, boldFont, fontSize, ImVec2(tx, ty), maxTextW, ToU32(textCol), label, &truncated);

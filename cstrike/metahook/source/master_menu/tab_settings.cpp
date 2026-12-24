@@ -130,11 +130,15 @@ void DrawTab_Settings(float scale, float fps,
 
             // 3. Third-Person Camera Key (spec_tp_key - Windows VK int)
             {
-                int tpVk = GetCVarInt("spec_tp_key", 86);
+                int tpVk = GetCVarInt("spec_tp_key", 69);
                 if (tpVk > 0)
                 {
                     const char* gsKey = VirtualKeyToGoldSrcKey(tpVk, vkBuf, sizeof(vkBuf));
                     FormatKeyDisplay(gsKey, dispBuf, sizeof(dispBuf));
+                }
+                else if (g_ServerAbilities[5].boundKey[0])
+                {
+                    FormatKeyDisplay(g_ServerAbilities[5].boundKey, dispBuf, sizeof(dispBuf));
                 }
                 else
                 {
@@ -154,9 +158,7 @@ void DrawTab_Settings(float scale, float fps,
                 }
                 if (clrTP)
                 {
-                    SetCVarInt("spec_tp_key", 0);
-                    SetCVarInt("spec_tp_key_mods", 0);
-                    ExecCmd("spec_tp_key 0");
+                    MasterMenu_SyncThirdPersonFromVK(0);
                 }
             }
 
@@ -246,7 +248,8 @@ void DrawTab_Settings(float scale, float fps,
                                    "Auto-synced: world_mod.ini, spec_xray.cfg, crosshair.cfg, map_menu.ini, config.cfg"));
             ImGui::Spacing();
 
-            if (Tac_Button(Loc("Сохранить конфигурацию", "Save Config"), ImVec2(-1.0f, 34.0f * scale), TAC_BTN_PRIMARY))
+            float cfgBtnW = ImMax(1.0f, ImGui::GetContentRegionAvail().x);
+            if (Tac_Button(Loc("Сохранить конфигурацию", "Save Config"), ImVec2(cfgBtnW, 34.0f * scale), TAC_BTN_PRIMARY))
             {
                 MasterMenu_SaveConfig();
                 if (gEngfuncs.Con_Printf)
@@ -282,8 +285,7 @@ void DrawTab_Settings(float scale, float fps,
                 MasterMenu_SetInspectKey("f");
 
                 SetCVarString("spec_xray_key", "x");
-                SetCVarInt("spec_tp_key", 86);
-                SetCVarInt("spec_tp_key_mods", 0);
+                MasterMenu_SyncThirdPersonFromVK(69);
                 SetCVarInt("spec_tp_swap_key", 72);
                 SetCVarInt("spec_tp_swap_key_mods", 0);
 

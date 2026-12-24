@@ -15,6 +15,7 @@ struct engine_studio_api_s* g_pEngineStudio = NULL;
 struct r_studio_interface_s* g_pStudioAPI = NULL;
 
 void StudioRenderer_Shutdown(void);
+void HUD_DirectorMessage(int iSize, void *pbuf);
 
 void IPluginsV4::Init(metahook_api_t *pAPI, mh_interface_t *pInterface, mh_enginesave_t *pSave)
 {
@@ -56,6 +57,7 @@ void IPluginsV4::LoadClient(cl_exportfuncs_t *pExportFunc)
 	pExportFunc->CAM_Think = HUD_CAM_Think;
 	pExportFunc->HUD_DrawTransparentTriangles = HUD_DrawTransparentTriangles;
 	pExportFunc->HUD_GetStudioModelInterface = HUD_GetStudioModelInterface;
+	pExportFunc->HUD_DirectorMessage = HUD_DirectorMessage;
 }
 
 void IPluginsV4::ExitGame(int iResult)
@@ -220,6 +222,17 @@ int HUD_Key_Event(int down, int keynum, const char *pszCurrentBinding)
 	if (guiHandled)
 		return 0;
 
+	// Do NOT trigger or swallow spec_tp_key / X-Ray hotkeys while Master Menu is open or capturing binds
+	static cvar_t *s_pCvarMenuOpen = NULL;
+	if (!s_pCvarMenuOpen && gEngfuncs.pfnGetCvarPointer)
+		s_pCvarMenuOpen = gEngfuncs.pfnGetCvarPointer("mm_menu_open");
+	if (s_pCvarMenuOpen && s_pCvarMenuOpen->value > 0.5f)
+	{
+		if (gExportfuncs.HUD_Key_Event)
+			return gExportfuncs.HUD_Key_Event(down, keynum, pszCurrentBinding);
+		return 1;
+	}
+
 	// Check X-Ray quick toggle key
 	int handled = SpecXRay_KeyEvent(down, keynum, pszCurrentBinding);
 	if (handled)
@@ -331,6 +344,14 @@ void HUD_CAM_Think(void)
 		gExportfuncs.CAM_Think();
 }
 
+void HUD_DirectorMessage(int iSize, void *pbuf)
+{
+	SpecXRay_DirectorMessage(iSize, pbuf);
+
+	if (gExportfuncs.HUD_DirectorMessage)
+		gExportfuncs.HUD_DirectorMessage(iSize, pbuf);
+}
+
 void HUD_DrawTransparentTriangles(void)
 {
 	// Capture clean 3D OpenGL ModelView*Projection matrix once per frame for zero-overhead WorldToScreen
@@ -364,11 +385,23 @@ int HUD_AddEntity(int type, struct cl_entity_s *ent, const char *modelname)
 		}
 		else
 		{
-			// Force other player entities into the visible render list when X-Ray and PVS bypass are active,
-			// so the engine calls StudioDrawPlayer and Hook_StudioDrawPoints for all active players!
+			// Force other player entities into the visible render list when X-Ray + PVS bypass,
+			// Kill-Pulse WH, VIP Bounty Target, or Escalation Spawn Box is active, even when spec_xray == 0 and spec_xray_unblock_pvs == 0!
+			bool bIsBounty  = SpecXRay_IsBountyTarget(ent->index);
+			bool bIsPulse   = SpecXRay_IsKillPulseActive();
+			bool bIsEscaBox = SpecXRay_IsEscaBoxTarget(ent->index);
+			if (bIsBounty || bIsPulse || bIsEscaBox)
+			{
+				if (SpecXRay_IsPlayerAliveAndFresh(ent->index, ent, true))
+				{
+					return 1;
+				}
+			}
+
 			bool bAllowPvsBypass = (!spec_xray_unblock_pvs || spec_xray_unblock_pvs->value > 0.0f);
-			if (bAllowPvsBypass && (SpecXRay_IsActive() || (spec_xray_glow && spec_xray_glow->value > 0.0f)) &&
-			    (ent->model != NULL || ent->curstate.modelindex != 0) && !(ent->curstate.effects & 128))
+			bool bEndScreenKeepPvs = SpecXRay_IsEndScreenActive() && (spec_xray && spec_xray->value > 0.0f);
+			if (bAllowPvsBypass && (SpecXRay_IsActive() || bEndScreenKeepPvs || (spec_xray_glow && spec_xray_glow->value > 0.0f)) &&
+			    SpecXRay_IsPlayerAliveAndFresh(ent->index, ent, false))
 			{
 				return 1;
 			}
@@ -928,7 +961,16 @@ static void __attribute__((thiscall)) Hook_StudioDrawPoints(void *pthis)
 	if (power < 0.5f) power = 0.5f;
 	if (power > 5.0f) power = 5.0f;
 
+	bool bBountyTarget = SpecXRay_IsBountyTarget(pIdx);
+	bool bPulseTarget  = SpecXRay_IsKillPulseActive() && SpecXRay_IsPlayerEnemy(pIdx);
+	bool bNormalXRay   = (spec_xray && spec_xray->value > 0.0f);
+	bool bNormalGlow   = (spec_xray_glow && spec_xray_glow->value > 0.0f);
+
 	int wallMode = (spec_xray_glow_wall) ? (int)spec_xray_glow_wall->value : 0;
+	if ((bBountyTarget || bPulseTarget) && wallMode == 0)
+	{
+		wallMode = 1; // Ensure VIP Bounty and Kill-Pulse WH glow through walls
+	}
 
 	float fR = (float)glowR / 255.0f;
 	float fG = (float)glowG / 255.0f;
@@ -983,6 +1025,13 @@ static void __attribute__((thiscall)) Hook_StudioDrawPoints(void *pthis)
 	if (bA > 0.95f) bA = 0.95f;
 	float sA = 0.85f + (power / 5.0f) * 0.15f;
 	if (sA > 1.0f) sA = 1.0f;
+
+	if (bPulseTarget && !bBountyTarget && !(bNormalXRay && bNormalGlow))
+	{
+		float pulseAlpha = SpecXRay_GetKillPulseAlphaFactor();
+		bA *= pulseAlpha;
+		sA *= pulseAlpha;
+	}
 
 	auto SetGlowUniform = [&](float r, float g, float b, float a) {
 		if (bUseShader) {

@@ -95,6 +95,7 @@ static GLuint g_uiDepthRBO = 0;
 static GLuint g_uiFBOTexture = 0;
 static int g_iFBOWidth = 0;
 static int g_iFBOHeight = 0;
+static DWORD g_dwLastFBOResizeTime = 0;
 
 struct Matrix3x4
 {
@@ -330,12 +331,30 @@ static bool EnsureFBO(int targetW, int targetH)
 	if (targetW > 2048) targetW = 2048;
 	if (targetH > 2048) targetH = 2048;
 
-	// Already initialized with matching dimensions and valid FBO
-	if (g_bFBOInitialized && g_bFBOSupported && g_uiFBO != 0 && g_uiFBOTexture != 0 &&
-		g_iFBOWidth == targetW && g_iFBOHeight == targetH)
+	// Quantize to 64px buckets so small pixel changes never reallocate GPU storage
+	int qW = ((targetW + 63) / 64) * 64;
+	int qH = ((targetH + 63) / 64) * 64;
+	if (qW < 128) qW = 128;
+	if (qH < 128) qH = 128;
+	if (qW > 2048) qW = 2048;
+	if (qH > 2048) qH = 2048;
+
+	// Already initialized with matching quantized dimensions and valid FBO
+	if (g_bFBOInitialized && g_bFBOSupported && g_uiFBO != 0 && g_uiFBOTexture != 0)
 	{
-		return true;
+		if (g_iFBOWidth == qW && g_iFBOHeight == qH)
+			return true;
+
+		// Debounce FBO reallocation during live window resize drag or rapid updates (<200ms)
+		// to avoid Intel Arc / DWM GPU pipeline stalls from glRenderbufferStorage every frame.
+		DWORD now = GetTickCount();
+		bool bDragging = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
+		if (bDragging || (now - g_dwLastFBOResizeTime < 200))
+			return true;
 	}
+
+	targetW = qW;
+	targetH = qH;
 
 	GLint lastTex = 0;
 	glGetIntegerv(GL_TEXTURE_BINDING_2D, &lastTex);
@@ -404,6 +423,7 @@ static bool EnsureFBO(int targetW, int targetH)
 		g_bFBOInitialized = true;
 		g_iFBOWidth = targetW;
 		g_iFBOHeight = targetH;
+		g_dwLastFBOResizeTime = GetTickCount();
 	}
 	else
 	{
@@ -1039,7 +1059,7 @@ GLuint ModelRenderer_RenderModel(const std::string& mdlPath, float yaw, float pi
 	glShadeModel(GL_SMOOTH);
 
 	// Setup Projection: Perspective matching ImGui viewport aspect ratio and comfortable viewmodel FOV
-	double aspect = (double)g_iFBOWidth / (double)g_iFBOHeight;
+	double aspect = (viewH > 0) ? ((double)viewW / (double)viewH) : ((double)g_iFBOWidth / (double)g_iFBOHeight);
 	double desired_fov_x = 90.0;
 	if (zoom > 0.1f) desired_fov_x /= (double)zoom;
 

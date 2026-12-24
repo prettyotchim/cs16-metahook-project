@@ -1,7 +1,14 @@
+#include <metahook.h>
+#include <event_api.h>
+#include <pm_defs.h>
+#include <pmtrace.h>
+#include "plugins.h"
+#include "gl_framework.h"
 #include "world_mod.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 
 WorldModSettings g_Settings;
 
@@ -44,8 +51,10 @@ void WorldMod_InitDefaults(void)
     g_Settings.props_chrome_enable = false;
     g_Settings.chrome_apply_props = true;
     g_Settings.chrome_apply_viewmodel = false;
-    g_Settings.chrome_apply_weapons = false;
+    g_Settings.chrome_apply_weapons = true;
     g_Settings.chrome_apply_players = false;
+    g_Settings.chrome_apply_brushes = true;
+    g_Settings.chrome_apply_world = true;
     g_Settings.chrome_style = CHROME_POLISHED_SILVER;
     g_Settings.chrome_reflectivity = 0.75f;
     g_Settings.chrome_fresnel = 2.5f;
@@ -54,26 +63,30 @@ void WorldMod_InitDefaults(void)
     g_Settings.chrome_tint[2] = 1.00f;
 
     // 3. Screen Color Grading defaults
-    g_Settings.grading_enable = false;
+    g_Settings.grading_enable = true;
     g_Settings.grading_preset = PRESET_CUSTOM;
-    g_Settings.saturation = 1.0f;
-    g_Settings.contrast = 1.0f;
-    g_Settings.brightness = 1.0f;
+    g_Settings.saturation = 1.25f;
+    g_Settings.contrast = 1.15f;
+    g_Settings.brightness = 1.05f;
     g_Settings.temperature = 0.0f;
     g_Settings.tint = 0.0f;
-    g_Settings.sharpen = 0.0f;
+    g_Settings.sharpen = 0.2f;
 
     // 4. Performance & Backend defaults (3K/4K Resolution Optimized)
     g_Settings.backend_mode = BACKEND_GPU_SHADER;
     g_Settings.render_scale = SCALE_NATIVE;
+    g_Settings.auto_3k_scale = 2;
     g_Settings.fast_sharpen = true;
 
-    // 5. Camera Motion Blur defaults (Zero-Copy Pipelined)
-    g_Settings.motion_blur_enable = true;
-    g_Settings.motion_blur_strength = 65.0f;
-    g_Settings.motion_blur_center_focus = 50.0f;
-    g_Settings.motion_blur_deadzone = 18.0f;
+    // 5. Camera Motion Blur defaults (Synced from ch_mb_enable; never force ON when CVar is 0)
+    g_Settings.motion_blur_enable = false;
+    g_Settings.motion_blur_strength = 100.0f;
+    g_Settings.motion_blur_center_focus = 30.0f;
+    g_Settings.motion_blur_deadzone = 6.0f;
     g_Settings.motion_blur_samples = 8;
+    g_Settings.motion_blur_half_res = true;
+    g_Settings.motion_blur_keep_weapon = true;
+    g_Settings.motion_blur_movement = false;
 
     // 6. Custom Skybox & Sky Grading Exclusion defaults
     g_Settings.sky_exclude_grading = true;
@@ -118,6 +131,76 @@ void WorldMod_InitDefaults(void)
     g_Settings.particle_color[3] = 0.80f;
     g_Settings.particle_glow = 1.30f;
     memset(g_Settings.particle_custom_path, 0, sizeof(g_Settings.particle_custom_path));
+
+    // 9. Viewmodel Exclusion defaults
+    g_Settings.viewmodel_exclude = true;
+
+    // 10. Realistic Water defaults
+    g_Settings.water = true;
+    g_Settings.water_wave_scale = 1.0f;
+    g_Settings.water_clarity = 1.0f;
+    g_Settings.water_refract = 1.0f;
+    g_Settings.water_foam = 1.0f;
+
+    // 11. GTAO Contact Shadows defaults
+    g_Settings.gtao = true;
+    g_Settings.gtao_intensity = 0.75f;
+    g_Settings.gtao_radius = 28.0f;
+
+    // 12. Dual Kawase HDR Bloom defaults
+    g_Settings.bloom = true;
+    g_Settings.bloom_intensity = 0.55f;
+    g_Settings.bloom_threshold = 0.78f;
+    g_Settings.bloom_spread = 1.0f;
+
+    // 13. Volumetric God Rays defaults
+    g_Settings.godrays = true;
+    g_Settings.godrays_intensity = 0.45f;
+    g_Settings.godrays_decay = 0.95f;
+
+    // 14. Wet Floor & Puddles defaults
+    g_Settings.puddles = false;
+    g_Settings.puddle_coverage = 0.45f;
+    g_Settings.puddle_reflect = 0.75f;
+    g_Settings.puddle_rain = 0.60f;
+
+    // 15. Procedural Live Sky defaults
+    g_Settings.proc_sky = true;
+    g_Settings.sky_cloud_cov = 0.48f;
+    g_Settings.sky_cloud_speed = 1.0f;
+    g_Settings.sky_sun_elev = 32.0f;
+    g_Settings.sky_sun_azim = 42.0f;
+
+    // 16. Skin Rim-Light + Specular defaults
+    g_Settings.skin_light = true;
+    g_Settings.skin_light_players = false;
+    g_Settings.skin_rim_intensity = 0.65f;
+    g_Settings.skin_spec_intensity = 0.70f;
+
+    // 17. GPU Atmospheric Weather defaults
+    g_Settings.weather_mode = WEATHER_OFF;
+    g_Settings.weather_intensity = 1.0f;
+    g_Settings.weather_wind = 0.65f;
+    g_Settings.weather_wind_dir = 35.0f;
+    g_Settings.weather_size = 1.0f;
+    g_Settings.weather_roof_clip = true;
+    g_Settings.weather_lens_drops = true;
+    g_Settings.weather_lens_strength = 0.75f;
+    g_Settings.weather_lightning = true;
+    g_Settings.weather_lightning_freq = 1.0f;
+    g_Settings.weather_snow_cover = true;
+    g_Settings.weather_snow_amount = 0.75f;
+    g_Settings.weather_atmosphere = 1.0f;
+    g_Settings.weather_sound = true;
+    g_Settings.weather_sound_vol = 0.35f;
+    g_Settings.weather_sound_muffle = true;
+    g_Settings.weather_dynamic = false;
+    g_Settings.weather_dyn_speed = 1.0f;
+    g_Settings.weather_dyn_b[0] = 0.28f;
+    g_Settings.weather_dyn_b[1] = 0.41f;
+    g_Settings.weather_dyn_b[2] = 0.51f;
+    g_Settings.weather_dyn_b[3] = 0.63f;
+    g_Settings.weather_dyn_b[4] = 0.85f;
 
     // Hotkey default: English 'l' (108 in GoldSrc, 0x4C in Win32)
     g_Settings.menu_key = 'l';
@@ -592,6 +675,58 @@ void WorldMod_ApplyPreset(int presetIndex)
     }
 }
 
+void WorldMod_ApplyWeatherPreset(int modeIndex)
+{
+    if (modeIndex < WEATHER_OFF || modeIndex >= WEATHER_MODE_COUNT)
+        modeIndex = WEATHER_OFF;
+
+    g_Settings.weather_mode = modeIndex;
+    switch (modeIndex)
+    {
+    case WEATHER_LIGHT_RAIN:
+        g_Settings.weather_intensity = 0.70f;
+        g_Settings.weather_wind = 0.35f;
+        g_Settings.weather_size = 0.90f;
+        g_Settings.weather_lens_drops = true;
+        g_Settings.weather_lens_strength = 0.55f;
+        g_Settings.weather_lightning = false;
+        g_Settings.weather_lightning_freq = 0.60f;
+        break;
+
+    case WEATHER_HEAVY_STORM:
+        g_Settings.weather_intensity = 1.45f;
+        g_Settings.weather_wind = 1.25f;
+        g_Settings.weather_size = 1.15f;
+        g_Settings.weather_lens_drops = true;
+        g_Settings.weather_lens_strength = 0.95f;
+        g_Settings.weather_lightning = true;
+        g_Settings.weather_lightning_freq = 1.25f;
+        break;
+
+    case WEATHER_SNOWFALL:
+        g_Settings.weather_intensity = 0.95f;
+        g_Settings.weather_wind = 0.45f;
+        g_Settings.weather_size = 1.05f;
+        g_Settings.weather_snow_cover = true;
+        g_Settings.weather_snow_amount = 0.70f;
+        g_Settings.weather_lightning = false;
+        break;
+
+    case WEATHER_BLIZZARD:
+        g_Settings.weather_intensity = 1.65f;
+        g_Settings.weather_wind = 1.65f;
+        g_Settings.weather_size = 1.15f;
+        g_Settings.weather_snow_cover = true;
+        g_Settings.weather_snow_amount = 0.92f;
+        g_Settings.weather_lightning = false;
+        break;
+
+    case WEATHER_OFF:
+    default:
+        break;
+    }
+}
+
 void WorldMod_SaveConfig(const char* szFilename)
 {
     FILE* fp = fopen(szFilename, "wt");
@@ -627,6 +762,8 @@ void WorldMod_SaveConfig(const char* szFilename)
     fprintf(fp, "chrome_apply_viewmodel=%d\n", g_Settings.chrome_apply_viewmodel ? 1 : 0);
     fprintf(fp, "chrome_apply_weapons=%d\n", g_Settings.chrome_apply_weapons ? 1 : 0);
     fprintf(fp, "chrome_apply_players=%d\n", g_Settings.chrome_apply_players ? 1 : 0);
+    fprintf(fp, "chrome_apply_brushes=%d\n", g_Settings.chrome_apply_brushes ? 1 : 0);
+    fprintf(fp, "chrome_apply_world=%d\n", g_Settings.chrome_apply_world ? 1 : 0);
     fprintf(fp, "chrome_style=%d\n", g_Settings.chrome_style);
     fprintf(fp, "chrome_reflectivity=%.3f\n", g_Settings.chrome_reflectivity);
     fprintf(fp, "chrome_fresnel=%.3f\n", g_Settings.chrome_fresnel);
@@ -645,6 +782,7 @@ void WorldMod_SaveConfig(const char* szFilename)
     fprintf(fp, "[Performance]\n");
     fprintf(fp, "backend_mode=%d\n", g_Settings.backend_mode);
     fprintf(fp, "render_scale=%d\n", g_Settings.render_scale);
+    fprintf(fp, "auto_3k_scale=%d\n", g_Settings.auto_3k_scale);
     fprintf(fp, "fast_sharpen=%d\n\n", g_Settings.fast_sharpen ? 1 : 0);
 
     fprintf(fp, "[MotionBlur]\n");
@@ -652,7 +790,10 @@ void WorldMod_SaveConfig(const char* szFilename)
     fprintf(fp, "motion_blur_strength=%.2f\n", g_Settings.motion_blur_strength);
     fprintf(fp, "motion_blur_center_focus=%.2f\n", g_Settings.motion_blur_center_focus);
     fprintf(fp, "motion_blur_deadzone=%.2f\n", g_Settings.motion_blur_deadzone);
-    fprintf(fp, "motion_blur_samples=%d\n\n", g_Settings.motion_blur_samples);
+    fprintf(fp, "motion_blur_samples=%d\n", g_Settings.motion_blur_samples);
+    fprintf(fp, "motion_blur_half_res=%d\n", g_Settings.motion_blur_half_res ? 1 : 0);
+    fprintf(fp, "motion_blur_keep_weapon=%d\n", g_Settings.motion_blur_keep_weapon ? 1 : 0);
+    fprintf(fp, "motion_blur_movement=%d\n\n", g_Settings.motion_blur_movement ? 1 : 0);
 
     fprintf(fp, "[Skybox]\n");
     fprintf(fp, "sky_exclude_grading=%d\n", g_Settings.sky_exclude_grading ? 1 : 0);
@@ -689,7 +830,73 @@ void WorldMod_SaveConfig(const char* szFilename)
     fprintf(fp, "particle_turbulence=%.2f\n", g_Settings.particle_turbulence);
     fprintf(fp, "particle_color=%.3f,%.3f,%.3f,%.3f\n", g_Settings.particle_color[0], g_Settings.particle_color[1], g_Settings.particle_color[2], g_Settings.particle_color[3]);
     fprintf(fp, "particle_glow=%.2f\n", g_Settings.particle_glow);
-    fprintf(fp, "particle_custom_path=%s\n", g_Settings.particle_custom_path);
+    fprintf(fp, "particle_custom_path=%s\n\n", g_Settings.particle_custom_path);
+
+    fprintf(fp, "[Viewmodel]\n");
+    fprintf(fp, "viewmodel_exclude=%d\n\n", g_Settings.viewmodel_exclude ? 1 : 0);
+
+    fprintf(fp, "[Water]\n");
+    fprintf(fp, "water=%d\n", g_Settings.water ? 1 : 0);
+    fprintf(fp, "water_wave_scale=%.3f\n", g_Settings.water_wave_scale);
+    fprintf(fp, "water_clarity=%.3f\n", g_Settings.water_clarity);
+    fprintf(fp, "water_refract=%.3f\n", g_Settings.water_refract);
+    fprintf(fp, "water_foam=%.3f\n\n", g_Settings.water_foam);
+
+    fprintf(fp, "[PostFX]\n");
+    fprintf(fp, "gtao=%d\n", g_Settings.gtao ? 1 : 0);
+    fprintf(fp, "gtao_intensity=%.3f\n", g_Settings.gtao_intensity);
+    fprintf(fp, "gtao_radius=%.3f\n", g_Settings.gtao_radius);
+    fprintf(fp, "bloom=%d\n", g_Settings.bloom ? 1 : 0);
+    fprintf(fp, "bloom_intensity=%.3f\n", g_Settings.bloom_intensity);
+    fprintf(fp, "bloom_threshold=%.3f\n", g_Settings.bloom_threshold);
+    fprintf(fp, "bloom_spread=%.3f\n", g_Settings.bloom_spread);
+    fprintf(fp, "godrays=%d\n", g_Settings.godrays ? 1 : 0);
+    fprintf(fp, "godrays_intensity=%.3f\n", g_Settings.godrays_intensity);
+    fprintf(fp, "godrays_decay=%.3f\n\n", g_Settings.godrays_decay);
+
+    fprintf(fp, "[Puddles]\n");
+    fprintf(fp, "puddles=%d\n", g_Settings.puddles ? 1 : 0);
+    fprintf(fp, "puddle_coverage=%.3f\n", g_Settings.puddle_coverage);
+    fprintf(fp, "puddle_reflect=%.3f\n", g_Settings.puddle_reflect);
+    fprintf(fp, "puddle_rain=%.3f\n\n", g_Settings.puddle_rain);
+
+    fprintf(fp, "[ProcSky]\n");
+    fprintf(fp, "proc_sky=%d\n", g_Settings.proc_sky ? 1 : 0);
+    fprintf(fp, "sky_cloud_cov=%.3f\n", g_Settings.sky_cloud_cov);
+    fprintf(fp, "sky_cloud_speed=%.3f\n", g_Settings.sky_cloud_speed);
+    fprintf(fp, "sky_sun_elev=%.3f\n", g_Settings.sky_sun_elev);
+    fprintf(fp, "sky_sun_azim=%.3f\n\n", g_Settings.sky_sun_azim);
+
+    fprintf(fp, "[SkinLight]\n");
+    fprintf(fp, "skin_light=%d\n", g_Settings.skin_light ? 1 : 0);
+    fprintf(fp, "skin_light_players=%d\n", g_Settings.skin_light_players ? 1 : 0);
+    fprintf(fp, "skin_rim_intensity=%.3f\n", g_Settings.skin_rim_intensity);
+    fprintf(fp, "skin_spec_intensity=%.3f\n\n", g_Settings.skin_spec_intensity);
+
+    fprintf(fp, "[Weather]\n");
+    fprintf(fp, "weather_mode=%d\n", g_Settings.weather_mode);
+    fprintf(fp, "weather_intensity=%.3f\n", g_Settings.weather_intensity);
+    fprintf(fp, "weather_wind=%.3f\n", g_Settings.weather_wind);
+    fprintf(fp, "weather_wind_dir=%.1f\n", g_Settings.weather_wind_dir);
+    fprintf(fp, "weather_size=%.3f\n", g_Settings.weather_size);
+    fprintf(fp, "weather_roof_clip=%d\n", g_Settings.weather_roof_clip ? 1 : 0);
+    fprintf(fp, "weather_lens_drops=%d\n", g_Settings.weather_lens_drops ? 1 : 0);
+    fprintf(fp, "weather_lens_strength=%.3f\n", g_Settings.weather_lens_strength);
+    fprintf(fp, "weather_lightning=%d\n", g_Settings.weather_lightning ? 1 : 0);
+    fprintf(fp, "weather_lightning_freq=%.3f\n", g_Settings.weather_lightning_freq);
+    fprintf(fp, "weather_snow_cover=%d\n", g_Settings.weather_snow_cover ? 1 : 0);
+    fprintf(fp, "weather_snow_amount=%.3f\n", g_Settings.weather_snow_amount);
+    fprintf(fp, "weather_atmosphere=%.3f\n", g_Settings.weather_atmosphere);
+    fprintf(fp, "weather_sound=%d\n", g_Settings.weather_sound ? 1 : 0);
+    fprintf(fp, "weather_sound_vol=%.3f\n", g_Settings.weather_sound_vol);
+    fprintf(fp, "weather_sound_muffle=%d\n", g_Settings.weather_sound_muffle ? 1 : 0);
+    fprintf(fp, "weather_dynamic=%d\n", g_Settings.weather_dynamic ? 1 : 0);
+    fprintf(fp, "weather_dyn_speed=%.3f\n", g_Settings.weather_dyn_speed);
+    fprintf(fp, "weather_dyn_b0=%.3f\n", g_Settings.weather_dyn_b[0]);
+    fprintf(fp, "weather_dyn_b1=%.3f\n", g_Settings.weather_dyn_b[1]);
+    fprintf(fp, "weather_dyn_b2=%.3f\n", g_Settings.weather_dyn_b[2]);
+    fprintf(fp, "weather_dyn_b3=%.3f\n", g_Settings.weather_dyn_b[3]);
+    fprintf(fp, "weather_dyn_b4=%.3f\n", g_Settings.weather_dyn_b[4]);
 
     fclose(fp);
 }
@@ -734,6 +941,8 @@ void WorldMod_LoadConfig(const char* szFilename)
             else if (!strcmp(key, "chrome_apply_viewmodel")) g_Settings.chrome_apply_viewmodel = (atoi(val) != 0);
             else if (!strcmp(key, "chrome_apply_weapons")) g_Settings.chrome_apply_weapons = (atoi(val) != 0);
             else if (!strcmp(key, "chrome_apply_players")) g_Settings.chrome_apply_players = (atoi(val) != 0);
+            else if (!strcmp(key, "chrome_apply_brushes")) g_Settings.chrome_apply_brushes = (atoi(val) != 0);
+            else if (!strcmp(key, "chrome_apply_world")) g_Settings.chrome_apply_world = (atoi(val) != 0);
             else if (!strcmp(key, "chrome_style")) g_Settings.chrome_style = atoi(val);
             else if (!strcmp(key, "chrome_reflectivity")) g_Settings.chrome_reflectivity = (float)atof(val);
             else if (!strcmp(key, "chrome_fresnel")) g_Settings.chrome_fresnel = (float)atof(val);
@@ -752,6 +961,7 @@ void WorldMod_LoadConfig(const char* szFilename)
             // Performance
             else if (!strcmp(key, "backend_mode")) g_Settings.backend_mode = atoi(val);
             else if (!strcmp(key, "render_scale")) g_Settings.render_scale = atoi(val);
+            else if (!strcmp(key, "auto_3k_scale")) g_Settings.auto_3k_scale = atoi(val);
             else if (!strcmp(key, "fast_sharpen")) g_Settings.fast_sharpen = (atoi(val) != 0);
 
             // Motion Blur
@@ -760,6 +970,9 @@ void WorldMod_LoadConfig(const char* szFilename)
             else if (!strcmp(key, "motion_blur_center_focus")) g_Settings.motion_blur_center_focus = (float)atof(val);
             else if (!strcmp(key, "motion_blur_deadzone")) g_Settings.motion_blur_deadzone = (float)atof(val);
             else if (!strcmp(key, "motion_blur_samples")) g_Settings.motion_blur_samples = atoi(val);
+            else if (!strcmp(key, "motion_blur_half_res")) g_Settings.motion_blur_half_res = (atoi(val) != 0);
+            else if (!strcmp(key, "motion_blur_keep_weapon")) g_Settings.motion_blur_keep_weapon = (atoi(val) != 0);
+            else if (!strcmp(key, "motion_blur_movement")) g_Settings.motion_blur_movement = (atoi(val) != 0);
 
             // Skybox
             else if (!strcmp(key, "sky_exclude_grading")) g_Settings.sky_exclude_grading = (atoi(val) != 0);
@@ -797,6 +1010,76 @@ void WorldMod_LoadConfig(const char* szFilename)
             else if (!strcmp(key, "particle_color")) sscanf(val, "%f,%f,%f,%f", &g_Settings.particle_color[0], &g_Settings.particle_color[1], &g_Settings.particle_color[2], &g_Settings.particle_color[3]);
             else if (!strcmp(key, "particle_glow")) g_Settings.particle_glow = (float)atof(val);
             else if (!strcmp(key, "particle_custom_path")) strncpy(g_Settings.particle_custom_path, val, sizeof(g_Settings.particle_custom_path) - 1);
+
+            // Viewmodel Exclusion
+            else if (!strcmp(key, "viewmodel_exclude")) g_Settings.viewmodel_exclude = (atoi(val) != 0);
+
+            // Realistic Water
+            else if (!strcmp(key, "water") || !strcmp(key, "water_enable")) g_Settings.water = (atoi(val) != 0);
+            else if (!strcmp(key, "water_wave_scale")) g_Settings.water_wave_scale = (float)atof(val);
+            else if (!strcmp(key, "water_clarity")) g_Settings.water_clarity = (float)atof(val);
+            else if (!strcmp(key, "water_refract")) g_Settings.water_refract = (float)atof(val);
+            else if (!strcmp(key, "water_foam")) g_Settings.water_foam = (float)atof(val);
+
+            // GTAO
+            else if (!strcmp(key, "gtao") || !strcmp(key, "gtao_enable")) g_Settings.gtao = (atoi(val) != 0);
+            else if (!strcmp(key, "gtao_intensity")) g_Settings.gtao_intensity = (float)atof(val);
+            else if (!strcmp(key, "gtao_radius")) g_Settings.gtao_radius = (float)atof(val);
+
+            // Dual Kawase HDR Bloom
+            else if (!strcmp(key, "bloom") || !strcmp(key, "bloom_enable")) g_Settings.bloom = (atoi(val) != 0);
+            else if (!strcmp(key, "bloom_intensity")) g_Settings.bloom_intensity = (float)atof(val);
+            else if (!strcmp(key, "bloom_threshold")) g_Settings.bloom_threshold = (float)atof(val);
+            else if (!strcmp(key, "bloom_spread")) g_Settings.bloom_spread = (float)atof(val);
+
+            // Volumetric God Rays
+            else if (!strcmp(key, "godrays") || !strcmp(key, "godrays_enable")) g_Settings.godrays = (atoi(val) != 0);
+            else if (!strcmp(key, "godrays_intensity")) g_Settings.godrays_intensity = (float)atof(val);
+            else if (!strcmp(key, "godrays_decay")) g_Settings.godrays_decay = (float)atof(val);
+
+            // Wet Floor & Puddles SSR
+            else if (!strcmp(key, "puddles") || !strcmp(key, "puddles_enable")) g_Settings.puddles = (atoi(val) != 0);
+            else if (!strcmp(key, "puddle_coverage")) g_Settings.puddle_coverage = (float)atof(val);
+            else if (!strcmp(key, "puddle_reflect")) g_Settings.puddle_reflect = (float)atof(val);
+            else if (!strcmp(key, "puddle_rain")) g_Settings.puddle_rain = (float)atof(val);
+
+            // Procedural Live Sky
+            else if (!strcmp(key, "proc_sky") || !strcmp(key, "proc_sky_enable")) g_Settings.proc_sky = (atoi(val) != 0);
+            else if (!strcmp(key, "sky_cloud_cov")) g_Settings.sky_cloud_cov = (float)atof(val);
+            else if (!strcmp(key, "sky_cloud_speed")) g_Settings.sky_cloud_speed = (float)atof(val);
+            else if (!strcmp(key, "sky_sun_elev")) g_Settings.sky_sun_elev = (float)atof(val);
+            else if (!strcmp(key, "sky_sun_azim")) g_Settings.sky_sun_azim = (float)atof(val);
+
+            // Skin Rim-Light + Specular
+            else if (!strcmp(key, "skin_light") || !strcmp(key, "skin_light_enable")) g_Settings.skin_light = (atoi(val) != 0);
+            else if (!strcmp(key, "skin_light_players")) g_Settings.skin_light_players = (atoi(val) != 0);
+            else if (!strcmp(key, "skin_rim_intensity")) g_Settings.skin_rim_intensity = (float)atof(val);
+            else if (!strcmp(key, "skin_spec_intensity")) g_Settings.skin_spec_intensity = (float)atof(val);
+
+            // GPU Atmospheric Weather
+            else if (!strcmp(key, "weather_mode")) g_Settings.weather_mode = atoi(val);
+            else if (!strcmp(key, "weather_intensity")) g_Settings.weather_intensity = (float)atof(val);
+            else if (!strcmp(key, "weather_wind")) g_Settings.weather_wind = (float)atof(val);
+            else if (!strcmp(key, "weather_wind_dir")) g_Settings.weather_wind_dir = (float)atof(val);
+            else if (!strcmp(key, "weather_size")) g_Settings.weather_size = (float)atof(val);
+            else if (!strcmp(key, "weather_roof_clip")) g_Settings.weather_roof_clip = (atoi(val) != 0);
+            else if (!strcmp(key, "weather_lens_drops")) g_Settings.weather_lens_drops = (atoi(val) != 0);
+            else if (!strcmp(key, "weather_lens_strength")) g_Settings.weather_lens_strength = (float)atof(val);
+            else if (!strcmp(key, "weather_lightning")) g_Settings.weather_lightning = (atoi(val) != 0);
+            else if (!strcmp(key, "weather_lightning_freq")) g_Settings.weather_lightning_freq = (float)atof(val);
+            else if (!strcmp(key, "weather_snow_cover")) g_Settings.weather_snow_cover = (atoi(val) != 0);
+            else if (!strcmp(key, "weather_snow_amount")) g_Settings.weather_snow_amount = (float)atof(val);
+            else if (!strcmp(key, "weather_atmosphere")) g_Settings.weather_atmosphere = (float)atof(val);
+            else if (!strcmp(key, "weather_sound")) g_Settings.weather_sound = (atoi(val) != 0);
+            else if (!strcmp(key, "weather_sound_vol")) g_Settings.weather_sound_vol = (float)atof(val);
+            else if (!strcmp(key, "weather_sound_muffle")) g_Settings.weather_sound_muffle = (atoi(val) != 0);
+            else if (!strcmp(key, "weather_dynamic")) g_Settings.weather_dynamic = (atoi(val) != 0);
+            else if (!strcmp(key, "weather_dyn_speed")) g_Settings.weather_dyn_speed = (float)atof(val);
+            else if (!strcmp(key, "weather_dyn_b0")) g_Settings.weather_dyn_b[0] = (float)atof(val);
+            else if (!strcmp(key, "weather_dyn_b1")) g_Settings.weather_dyn_b[1] = (float)atof(val);
+            else if (!strcmp(key, "weather_dyn_b2")) g_Settings.weather_dyn_b[2] = (float)atof(val);
+            else if (!strcmp(key, "weather_dyn_b3")) g_Settings.weather_dyn_b[3] = (float)atof(val);
+            else if (!strcmp(key, "weather_dyn_b4")) g_Settings.weather_dyn_b[4] = (float)atof(val);
         }
     }
 

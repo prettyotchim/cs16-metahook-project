@@ -34,6 +34,7 @@ extern cvar_t *spec_xray_alpha;
 extern cvar_t *spec_xray_fade_dist;
 extern cvar_t *spec_xray_badge_style;
 extern cvar_t *spec_xray_unblock_pvs;
+extern cvar_t *spec_xray_humans_only;
 extern cvar_t *spec_xray_hp_fill_alpha;
 extern cvar_t *spec_xray_rays;
 extern cvar_t *spec_xray_team_rays;
@@ -48,6 +49,10 @@ extern cvar_t *spec_xray_glow_team;
 extern cvar_t *spec_xray_glow_wall;
 extern cvar_t *spec_xray_cull_hidden;
 extern cvar_t *spec_xray_perf;
+
+// Escalation Round-Start Spawn WH Box CVars
+extern cvar_t *esca_spawn_box;
+extern cvar_t *esca_spawn_box_dur;
 
 // Third-Person Mode CVars
 extern cvar_t *spec_tp;
@@ -88,8 +93,21 @@ void SpecXRay_TxferPredictionData(struct clientdata_s *pcd);
 void SpecXRay_Reset(void);
 int  SpecXRay_KeyEvent(int down, int keynum, const char *pszCurrentBinding);
 void SpecXRay_Shutdown(void);
+void SpecXRay_DirectorMessage(int iSize, void *pbuf);
 void SpecXRay_CapturePlayerBones(int playerIndex, struct cl_entity_s *pEnt, void *pStudioHdr);
 void SpecXRay_ShowToast(const char* msg);
+
+// DM Kill-Pulse WH, VIP Bounty & Retake 3D C4 marker state queries
+bool  SpecXRay_IsKillPulseActive(void);
+float SpecXRay_GetKillPulseAlphaFactor(void);
+bool  SpecXRay_IsBountyActive(void);
+int   SpecXRay_GetBountyTarget(void);
+bool  SpecXRay_IsBountyTarget(int playerIndex);
+bool  SpecXRay_IsEscaBoxActive(void);
+bool  SpecXRay_IsEscaBoxTarget(int playerIndex);
+float SpecXRay_GetEscaBoxAlphaFactor(void);
+bool  SpecXRay_IsRetakeC4Active(void);
+bool  SpecXRay_IsPlayerAliveAndFresh(int playerIndex, struct cl_entity_s *pEnt, bool bRequireCurrentSnapshot);
 
 // User cmd, camera & movement control
 void SpecXRay_IN_MouseEvent(int mstate);
@@ -101,6 +119,7 @@ void SpecXRay_GetCameraOrigin(float outPos[3]);
 void SpecXRay_GetCameraForward(float outFwd[3]);
 
 bool SpecXRay_IsSpectator(void);
+bool SpecXRay_IsEndScreenActive(void);
 bool SpecXRay_IsActive(void);
 bool SpecXRay_IsThirdPersonActive(void);
 int  SpecXRay_GetThirdPersonModelAlpha(void);

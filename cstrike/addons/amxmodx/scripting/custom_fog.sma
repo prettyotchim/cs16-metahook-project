@@ -96,6 +96,7 @@ new g_iDamageAmount[33];
 new g_iDamageR[33], g_iDamageG[33], g_iDamageB[33];
 new g_iHitEffectEnable[33];
 new Float:g_fLastHitSpriteTime[33];
+new Float:g_flPreDamageHealth[33];
 
 // --- Weapon Skins (always were per-player) ---
 new g_szSkinKnife[33][64];
@@ -108,9 +109,19 @@ new g_szSkinGlock[33][64];
 new g_szSkinScout[33][64];
 new g_szSkinAWP[33][64];
 new g_szSkinM3[33][64];
+#define NUM_SKIN_WEAPONS 10
+#define SLOT_BIT_RIFLES  1
+#define SLOT_BIT_PISTOLS 2
+#define SLOT_BIT_KNIVES  4
+
 new bool:g_bAutoDeploySkins[33];
 new bool:g_bAutoKillSkins[33];
-new bool:g_bSkipDeployCycle[33][32];
+new g_iRotDeploySlots[33];
+new g_iRotKillSlots[33];
+new g_iRotOrder[33]; // 0 = sequential, 1 = random (no immediate repeat)
+new Array:g_aSkinPool[33][NUM_SKIN_WEAPONS];
+new bool:g_bPoolConfigured[33][NUM_SKIN_WEAPONS];
+new bool:g_bPendingKillSwap[33][32];
 new bool:g_bPlayerLoaded[33];
 
 new g_szAvailableSkinsKnife[32][64];
@@ -194,6 +205,9 @@ public plugin_init() {
     register_clcmd("amx_set_skin",    "cmd_set_skin_ext", 0, "- sets skin for weapon");
     register_clcmd("amx_skin_autodeploy", "cmd_set_autodeploy_ext", 0, "- toggles skin on deploy");
     register_clcmd("amx_skin_autokill",   "cmd_set_autokill_ext",   0, "- toggles skin on kill");
+    register_clcmd("amx_skin_rot_config", "cmd_set_rot_config_ext", 0, "- sets skin rotation slot masks and order");
+    register_clcmd("amx_skin_pool_clear", "cmd_skin_pool_clear_ext", 0, "- clears rotation pool for weapon");
+    register_clcmd("amx_skin_pool_add",   "cmd_skin_pool_add_ext",  0, "- appends comma-separated skins to rotation pool");
     register_clcmd("amx_custom_menu", "cmd_main_menu",   0, "- shows main custom settings menu");
 
     // Messagemode input handlers
@@ -225,7 +239,8 @@ public plugin_init() {
     RegisterHam(Ham_Item_Deploy, "weapon_awp",     "fw_ItemDeploy_Post", 1);
     RegisterHam(Ham_Item_Deploy, "weapon_m3",      "fw_ItemDeploy_Post", 1);
     RegisterHam(Ham_TraceAttack, "player",        "OnPlayerTraceAttack_Post", 1);
-    RegisterHam(Ham_TakeDamage,  "player",        "OnPlayerTakeDamage_Post", 1);
+    RegisterHam(Ham_TakeDamage,  "player",        "OnPlayerTakeDamage_Pre",   0);
+    RegisterHam(Ham_TakeDamage,  "player",        "OnPlayerTakeDamage_Post",  1);
     RegisterHam(Ham_Killed,      "player",        "OnPlayerKilled_Post",   1);
 
     // Single combined RGB task -- loops internally over all non-bot players
@@ -233,12 +248,16 @@ public plugin_init() {
 }
 
 public client_disconnected(id) {
+    g_flPreDamageHealth[id] = 0.0;
     if (is_user_bot(id)) return;
     if (g_bPlayerLoaded[id]) {
         SaveSettings(id);
     }
     g_bPlayerLoaded[id] = false;
     g_bFiring[id] = false;
+    for (new w = 0; w < 32; w++) {
+        g_bPendingKillSwap[id][w] = false;
+    }
 }
 
 public plugin_pause() {
@@ -302,6 +321,14 @@ public plugin_unpause() {
 public plugin_end() {
     if (g_hVault != INVALID_HANDLE) nvault_close(g_hVault);
     if (g_trieSounds != Invalid_Trie) TrieDestroy(g_trieSounds);
+    for (new id = 0; id <= 32; id++) {
+        for (new w = 0; w < NUM_SKIN_WEAPONS; w++) {
+            if (g_aSkinPool[id][w] != Invalid_Array) {
+                ArrayDestroy(g_aSkinPool[id][w]);
+                g_aSkinPool[id][w] = Invalid_Array;
+            }
+        }
+    }
 }
 
 // ============================================================
@@ -544,6 +571,18 @@ stock LoadAndApplyPlayerSettings(id, bool:bApplyWeaponSkin) {
     g_szSkinM3[id][0]      = 0;
     g_bAutoDeploySkins[id] = false;
     g_bAutoKillSkins[id]   = false;
+    g_iRotDeploySlots[id]  = 7;
+    g_iRotKillSlots[id]    = 7;
+    g_iRotOrder[id]        = 0;
+    for (new w = 0; w < NUM_SKIN_WEAPONS; w++) {
+        g_bPoolConfigured[id][w] = false;
+        if (g_aSkinPool[id][w] != Invalid_Array) {
+            ArrayClear(g_aSkinPool[id][w]);
+        }
+    }
+    for (new w = 0; w < 32; w++) {
+        g_bPendingKillSwap[id][w] = false;
+    }
     g_bPlayerLoaded[id]    = false;
 
     // Apply defaults first (works for bots too)
@@ -583,6 +622,16 @@ stock LoadAndApplyPlayerSettings(id, bool:bApplyWeaponSkin) {
         g_bAutoDeploySkins[id] = nvault_get(g_hVault, szKey) ? true : false;
         formatex(szKey, charsmax(szKey), "%s_skin_autokill", szAuthID);
         g_bAutoKillSkins[id] = nvault_get(g_hVault, szKey) ? true : false;
+        new szRotVal[16];
+        formatex(szKey, charsmax(szKey), "%s_skin_rot_dep_slots", szAuthID);
+        if (nvault_get(g_hVault, szKey, szRotVal, charsmax(szRotVal)))
+            g_iRotDeploySlots[id] = clamp(str_to_num(szRotVal), 0, 7);
+        formatex(szKey, charsmax(szKey), "%s_skin_rot_kill_slots", szAuthID);
+        if (nvault_get(g_hVault, szKey, szRotVal, charsmax(szRotVal)))
+            g_iRotKillSlots[id] = clamp(str_to_num(szRotVal), 0, 7);
+        formatex(szKey, charsmax(szKey), "%s_skin_rot_order", szAuthID);
+        if (nvault_get(g_hVault, szKey, szRotVal, charsmax(szRotVal)))
+            g_iRotOrder[id] = clamp(str_to_num(szRotVal), 0, 1);
 
         // Auto-load all personal settings from vault
         LoadSettingsForPlayer(id);
@@ -700,53 +749,187 @@ stock GetNextSkin(const szWeaponType[], const szCurrentSkin[], szNextSkin[], max
     }
 }
 
+stock GetSkinWeaponIndex(const szWeaponType[]) {
+    if (equal(szWeaponType, "knife"))   return 0;
+    if (equal(szWeaponType, "m4a1"))    return 1;
+    if (equal(szWeaponType, "ak47"))    return 2;
+    if (equal(szWeaponType, "deagle"))  return 3;
+    if (equal(szWeaponType, "famas"))   return 4;
+    if (equal(szWeaponType, "usp"))     return 5;
+    if (equal(szWeaponType, "glock18") || equal(szWeaponType, "glock")) return 6;
+    if (equal(szWeaponType, "scout"))   return 7;
+    if (equal(szWeaponType, "awp"))     return 8;
+    if (equal(szWeaponType, "m3"))      return 9;
+    return -1;
+}
+
+stock GetSkinWeaponIndexFromCSW(iWeapon) {
+    switch (iWeapon) {
+        case CSW_KNIFE:   return 0;
+        case CSW_M4A1:    return 1;
+        case CSW_AK47:    return 2;
+        case CSW_DEAGLE:  return 3;
+        case CSW_FAMAS:   return 4;
+        case CSW_USP:     return 5;
+        case CSW_GLOCK18: return 6;
+        case CSW_SCOUT:   return 7;
+        case CSW_AWP:     return 8;
+        case CSW_M3:      return 9;
+    }
+    return -1;
+}
+
+stock GetCSWFromWeaponIndex(wpnIdx) {
+    switch (wpnIdx) {
+        case 0: return CSW_KNIFE;
+        case 1: return CSW_M4A1;
+        case 2: return CSW_AK47;
+        case 3: return CSW_DEAGLE;
+        case 4: return CSW_FAMAS;
+        case 5: return CSW_USP;
+        case 6: return CSW_GLOCK18;
+        case 7: return CSW_SCOUT;
+        case 8: return CSW_AWP;
+        case 9: return CSW_M3;
+    }
+    return 0;
+}
+
+stock GetSkinSlotBit(wpnIdx) {
+    switch (wpnIdx) {
+        case 0:       return SLOT_BIT_KNIVES;
+        case 3, 5, 6: return SLOT_BIT_PISTOLS;
+        default:      return SLOT_BIT_RIFLES;
+    }
+    return SLOT_BIT_RIFLES;
+}
+
+stock GetAvailableSkinsCount(wpnIdx) {
+    switch (wpnIdx) {
+        case 0: return g_iSkinsCountKnife;
+        case 1: return g_iSkinsCountM4A1;
+        case 2: return g_iSkinsCountAK47;
+        case 3: return g_iSkinsCountDeagle;
+        case 4: return g_iSkinsCountFamas;
+        case 5: return g_iSkinsCountUSP;
+        case 6: return g_iSkinsCountGlock;
+        case 7: return g_iSkinsCountScout;
+        case 8: return g_iSkinsCountAWP;
+        case 9: return g_iSkinsCountM3;
+    }
+    return 0;
+}
+
+stock GetAvailableSkinAt(wpnIdx, idx, szOut[], maxlen) {
+    szOut[0] = 0;
+    switch (wpnIdx) {
+        case 0: copy(szOut, maxlen, g_szAvailableSkinsKnife[idx]);
+        case 1: copy(szOut, maxlen, g_szAvailableSkinsM4A1[idx]);
+        case 2: copy(szOut, maxlen, g_szAvailableSkinsAK47[idx]);
+        case 3: copy(szOut, maxlen, g_szAvailableSkinsDeagle[idx]);
+        case 4: copy(szOut, maxlen, g_szAvailableSkinsFamas[idx]);
+        case 5: copy(szOut, maxlen, g_szAvailableSkinsUSP[idx]);
+        case 6: copy(szOut, maxlen, g_szAvailableSkinsGlock[idx]);
+        case 7: copy(szOut, maxlen, g_szAvailableSkinsScout[idx]);
+        case 8: copy(szOut, maxlen, g_szAvailableSkinsAWP[idx]);
+        case 9: copy(szOut, maxlen, g_szAvailableSkinsM3[idx]);
+    }
+}
+
+stock bool:IsValidSkinForWeapon(wpnIdx, const szSkin[]) {
+    if (!szSkin[0]) return false;
+    if (equali(szSkin, "default")) return true;
+    new count = GetAvailableSkinsCount(wpnIdx);
+    new szAvail[64];
+    for (new i = 0; i < count; i++) {
+        GetAvailableSkinAt(wpnIdx, i, szAvail, charsmax(szAvail));
+        if (equali(szAvail, szSkin)) return true;
+    }
+    return false;
+}
+
+stock bool:GetNextSkinForPlayer(id, wpnIdx, const szCurrentSkin[], szNextSkin[], maxlen) {
+    new szCandidates[33][64];
+    new candCount = 0;
+
+    if (g_bPoolConfigured[id][wpnIdx]) {
+        if (g_aSkinPool[id][wpnIdx] != Invalid_Array) {
+            new arrSize = ArraySize(g_aSkinPool[id][wpnIdx]);
+            for (new i = 0; i < arrSize && candCount < 33; i++) {
+                ArrayGetString(g_aSkinPool[id][wpnIdx], i, szCandidates[candCount], 63);
+                candCount++;
+            }
+        }
+    } else {
+        // Unconfigured fallback: all precached custom skins (excluding vanilla default)
+        new availCount = GetAvailableSkinsCount(wpnIdx);
+        for (new i = 0; i < availCount && candCount < 32; i++) {
+            GetAvailableSkinAt(wpnIdx, i, szCandidates[candCount], 63);
+            candCount++;
+        }
+    }
+
+    if (candCount < 2) return false;
+
+    new curIdx = -1;
+    for (new i = 0; i < candCount; i++) {
+        if (!szCurrentSkin[0]) {
+            if (equali(szCandidates[i], "default")) { curIdx = i; break; }
+        } else {
+            if (equali(szCandidates[i], szCurrentSkin)) { curIdx = i; break; }
+        }
+    }
+
+    new nextIdx = 0;
+    if (g_iRotOrder[id] == 1) {
+        new validIndices[33];
+        new validCount = 0;
+        for (new i = 0; i < candCount; i++) {
+            if (i != curIdx) {
+                validIndices[validCount++] = i;
+            }
+        }
+        nextIdx = (validCount > 0) ? validIndices[random(validCount)] : 0;
+    } else {
+        nextIdx = (curIdx == -1) ? 0 : (curIdx + 1) % candCount;
+    }
+
+    if (equali(szCandidates[nextIdx], "default")) {
+        szNextSkin[0] = 0;
+    } else {
+        copy(szNextSkin, maxlen, szCandidates[nextIdx]);
+    }
+    return true;
+}
+
+stock bool:RotatePlayerWeaponSkin(id, wpnIdx) {
+    new szNextSkin[64];
+    switch (wpnIdx) {
+        case 0: { if (!GetNextSkinForPlayer(id, 0, g_szSkinKnife[id],  szNextSkin, 63)) return false; copy(g_szSkinKnife[id],  63, szNextSkin); return true; }
+        case 1: { if (!GetNextSkinForPlayer(id, 1, g_szSkinM4A1[id],   szNextSkin, 63)) return false; copy(g_szSkinM4A1[id],   63, szNextSkin); return true; }
+        case 2: { if (!GetNextSkinForPlayer(id, 2, g_szSkinAK47[id],   szNextSkin, 63)) return false; copy(g_szSkinAK47[id],   63, szNextSkin); return true; }
+        case 3: { if (!GetNextSkinForPlayer(id, 3, g_szSkinDeagle[id], szNextSkin, 63)) return false; copy(g_szSkinDeagle[id], 63, szNextSkin); return true; }
+        case 4: { if (!GetNextSkinForPlayer(id, 4, g_szSkinFamas[id],  szNextSkin, 63)) return false; copy(g_szSkinFamas[id],  63, szNextSkin); return true; }
+        case 5: { if (!GetNextSkinForPlayer(id, 5, g_szSkinUSP[id],    szNextSkin, 63)) return false; copy(g_szSkinUSP[id],    63, szNextSkin); return true; }
+        case 6: { if (!GetNextSkinForPlayer(id, 6, g_szSkinGlock[id],  szNextSkin, 63)) return false; copy(g_szSkinGlock[id],  63, szNextSkin); return true; }
+        case 7: { if (!GetNextSkinForPlayer(id, 7, g_szSkinScout[id],  szNextSkin, 63)) return false; copy(g_szSkinScout[id],  63, szNextSkin); return true; }
+        case 8: { if (!GetNextSkinForPlayer(id, 8, g_szSkinAWP[id],    szNextSkin, 63)) return false; copy(g_szSkinAWP[id],    63, szNextSkin); return true; }
+        case 9: { if (!GetNextSkinForPlayer(id, 9, g_szSkinM3[id],     szNextSkin, 63)) return false; copy(g_szSkinM3[id],     63, szNextSkin); return true; }
+    }
+    return false;
+}
+
 public OnPlayerKilled_Post(victim, attacker, shouldgib) {
-    if (attacker < 1 || attacker > 32 || !is_user_connected(attacker)) return HAM_IGNORED;
+    if (attacker < 1 || attacker > 32 || !is_user_connected(attacker) || is_user_bot(attacker)) return HAM_IGNORED;
     if (victim == attacker) return HAM_IGNORED;
 
     if (g_bAutoKillSkins[attacker]) {
         new iWeapon = get_user_weapon(attacker);
-        new szNextSkin[64];
-        if (iWeapon == CSW_KNIFE) {
-            GetNextSkin("knife", g_szSkinKnife[attacker], szNextSkin, 63);
-            copy(g_szSkinKnife[attacker], 63, szNextSkin);
-            g_bSkipDeployCycle[attacker][CSW_KNIFE] = true;
-        } else if (iWeapon == CSW_M4A1) {
-            GetNextSkin("m4a1", g_szSkinM4A1[attacker], szNextSkin, 63);
-            copy(g_szSkinM4A1[attacker], 63, szNextSkin);
-            g_bSkipDeployCycle[attacker][CSW_M4A1] = true;
-        } else if (iWeapon == CSW_AK47) {
-            GetNextSkin("ak47", g_szSkinAK47[attacker], szNextSkin, 63);
-            copy(g_szSkinAK47[attacker], 63, szNextSkin);
-            g_bSkipDeployCycle[attacker][CSW_AK47] = true;
-        } else if (iWeapon == CSW_DEAGLE) {
-            GetNextSkin("deagle", g_szSkinDeagle[attacker], szNextSkin, 63);
-            copy(g_szSkinDeagle[attacker], 63, szNextSkin);
-            g_bSkipDeployCycle[attacker][CSW_DEAGLE] = true;
-        } else if (iWeapon == CSW_FAMAS) {
-            GetNextSkin("famas", g_szSkinFamas[attacker], szNextSkin, 63);
-            copy(g_szSkinFamas[attacker], 63, szNextSkin);
-            g_bSkipDeployCycle[attacker][CSW_FAMAS] = true;
-        } else if (iWeapon == CSW_USP) {
-            GetNextSkin("usp", g_szSkinUSP[attacker], szNextSkin, 63);
-            copy(g_szSkinUSP[attacker], 63, szNextSkin);
-            g_bSkipDeployCycle[attacker][CSW_USP] = true;
-        } else if (iWeapon == CSW_GLOCK18) {
-            GetNextSkin("glock18", g_szSkinGlock[attacker], szNextSkin, 63);
-            copy(g_szSkinGlock[attacker], 63, szNextSkin);
-            g_bSkipDeployCycle[attacker][CSW_GLOCK18] = true;
-        } else if (iWeapon == CSW_SCOUT) {
-            GetNextSkin("scout", g_szSkinScout[attacker], szNextSkin, 63);
-            copy(g_szSkinScout[attacker], 63, szNextSkin);
-            g_bSkipDeployCycle[attacker][CSW_SCOUT] = true;
-        } else if (iWeapon == CSW_AWP) {
-            GetNextSkin("awp", g_szSkinAWP[attacker], szNextSkin, 63);
-            copy(g_szSkinAWP[attacker], 63, szNextSkin);
-            g_bSkipDeployCycle[attacker][CSW_AWP] = true;
-        } else if (iWeapon == CSW_M3) {
-            GetNextSkin("m3", g_szSkinM3[attacker], szNextSkin, 63);
-            copy(g_szSkinM3[attacker], 63, szNextSkin);
-            g_bSkipDeployCycle[attacker][CSW_M3] = true;
+        new wpnIdx = GetSkinWeaponIndexFromCSW(iWeapon);
+        if (wpnIdx != -1 && iWeapon >= 0 && iWeapon < 32 && (g_iRotKillSlots[attacker] & GetSkinSlotBit(wpnIdx))) {
+            // Defer skin swap until the next weapon deploy to prevent mid-fight hitching.
+            // Setting a boolean flag also makes multiple kills before switching idempotent.
+            g_bPendingKillSwap[attacker][iWeapon] = true;
         }
     }
     return HAM_IGNORED;
@@ -758,27 +941,20 @@ public fw_ItemDeploy_Post(ent) {
     if (id < 1 || id > 32 || !is_user_alive(id)) return HAM_IGNORED;
 
     new iId = get_pdata_int(ent, 43, 4);
+    new wpnIdx = GetSkinWeaponIndexFromCSW(iId);
     new szPath[128];
     szPath[0] = 0;
 
-    if (g_bAutoDeploySkins[id]) {
-        if (g_bSkipDeployCycle[id][iId]) {
-            g_bSkipDeployCycle[id][iId] = false;
-        } else {
-            new szNextSkin[64];
-            if      (iId == CSW_KNIFE)   { GetNextSkin("knife",   g_szSkinKnife[id],  szNextSkin, 63); copy(g_szSkinKnife[id],  63, szNextSkin); }
-            else if (iId == CSW_M4A1)    { GetNextSkin("m4a1",    g_szSkinM4A1[id],   szNextSkin, 63); copy(g_szSkinM4A1[id],   63, szNextSkin); }
-            else if (iId == CSW_AK47)    { GetNextSkin("ak47",    g_szSkinAK47[id],   szNextSkin, 63); copy(g_szSkinAK47[id],   63, szNextSkin); }
-            else if (iId == CSW_DEAGLE)  { GetNextSkin("deagle",  g_szSkinDeagle[id], szNextSkin, 63); copy(g_szSkinDeagle[id], 63, szNextSkin); }
-            else if (iId == CSW_FAMAS)   { GetNextSkin("famas",   g_szSkinFamas[id],  szNextSkin, 63); copy(g_szSkinFamas[id],  63, szNextSkin); }
-            else if (iId == CSW_USP)     { GetNextSkin("usp",     g_szSkinUSP[id],    szNextSkin, 63); copy(g_szSkinUSP[id],    63, szNextSkin); }
-            else if (iId == CSW_GLOCK18) { GetNextSkin("glock18", g_szSkinGlock[id],  szNextSkin, 63); copy(g_szSkinGlock[id],  63, szNextSkin); }
-            else if (iId == CSW_SCOUT)   { GetNextSkin("scout",   g_szSkinScout[id],  szNextSkin, 63); copy(g_szSkinScout[id],  63, szNextSkin); }
-            else if (iId == CSW_AWP)     { GetNextSkin("awp",     g_szSkinAWP[id],    szNextSkin, 63); copy(g_szSkinAWP[id],    63, szNextSkin); }
-            else if (iId == CSW_M3)      { GetNextSkin("m3",      g_szSkinM3[id],     szNextSkin, 63); copy(g_szSkinM3[id],     63, szNextSkin); }
+    if (!is_user_bot(id) && wpnIdx != -1 && iId >= 0 && iId < 32) {
+        new slotBit = GetSkinSlotBit(wpnIdx);
+        new bool:bDeployRot = g_bAutoDeploySkins[id] && ((g_iRotDeploySlots[id] & slotBit) != 0);
+        new bool:bKillRotPending = g_bPendingKillSwap[id][iId] && g_bAutoKillSkins[id] && ((g_iRotKillSlots[id] & slotBit) != 0);
+
+        g_bPendingKillSwap[id][iId] = false;
+
+        if (bDeployRot || bKillRotPending) {
+            RotatePlayerWeaponSkin(id, wpnIdx);
         }
-    } else {
-        g_bSkipDeployCycle[id][iId] = false;
     }
 
     if      (iId == CSW_KNIFE)   { if (strlen(g_szSkinKnife[id])  > 0) formatex(szPath, charsmax(szPath), "models/custom_skins/knife/%s/v_knife.mdl",   g_szSkinKnife[id]);  else formatex(szPath, charsmax(szPath), "models/v_knife.mdl"); }
@@ -881,10 +1057,33 @@ public OnPlayerTraceAttack_Post(victim, attacker, Float:damage, Float:direction[
     return HAM_IGNORED;
 }
 
+public OnPlayerTakeDamage_Pre(victim, inflictor, attacker, Float:damage, damagebits) {
+    if (1 <= victim <= 32) {
+        if (is_user_alive(victim)) {
+            pev(victim, pev_health, g_flPreDamageHealth[victim]);
+        } else {
+            g_flPreDamageHealth[victim] = 0.0;
+        }
+    }
+    return HAM_IGNORED;
+}
+
 public OnPlayerTakeDamage_Post(victim, inflictor, attacker, Float:damage, damagebits) {
+    if (victim < 1 || victim > 32) return HAM_IGNORED;
+
+    new Float:flPreHp = g_flPreDamageHealth[victim];
+    g_flPreDamageHealth[victim] = 0.0;
+
     if (attacker < 1 || attacker > 32 || !is_user_connected(attacker)) return HAM_IGNORED;
     if (victim == attacker) return HAM_IGNORED;
     if (is_user_bot(attacker)) return HAM_IGNORED; // BOT OPTIMIZATION -- bots don't see HUD damage
+
+    if (flPreHp <= 0.0) return HAM_IGNORED;
+
+    new Float:flPostHp;
+    pev(victim, pev_health, flPostHp);
+    new iDamage = floatround(flPreHp - flPostHp);
+    if (iDamage <= 0) return HAM_IGNORED;
 
     // Anime hit effect fallback (for explosions/grenades where TraceAttack wasn't called)
     if (g_iHitEffectEnable[attacker] && g_fLastHitSpriteTime[victim] != get_gametime()) {
@@ -894,9 +1093,6 @@ public OnPlayerTakeDamage_Post(victim, inflictor, attacker, Float:damage, damage
         SpawnAnimeHitEffect(attacker, vHitPos, 4);
         g_fLastHitSpriteTime[victim] = get_gametime();
     }
-
-    new iDamage = floatround(damage);
-    if (iDamage <= 0) return HAM_IGNORED;
 
     DisplayDamageIndicator(attacker, iDamage);
 
@@ -1284,6 +1480,14 @@ public cmd_set_skin_ext(id) {
         else copy(g_szSkinM3[id], 63, szSkin);
     }
     
+    new wpnClearIdx = GetSkinWeaponIndex(szWpn);
+    if (wpnClearIdx != -1) {
+        new cswClear = GetCSWFromWeaponIndex(wpnClearIdx);
+        if (cswClear >= 0 && cswClear < 32) {
+            g_bPendingKillSwap[id][cswClear] = false;
+        }
+    }
+
     GetVaultHandle();
     if (g_hVault != INVALID_HANDLE) {
         new szAuthID[32], szKey[64];
@@ -1361,12 +1565,123 @@ public cmd_set_autokill_ext(id) {
     if (!is_user_connected(id)) return PLUGIN_HANDLED;
     new arg[8]; read_argv(1, arg, charsmax(arg));
     g_bAutoKillSkins[id] = (str_to_num(arg) != 0);
+    if (!g_bAutoKillSkins[id]) {
+        for (new w = 0; w < 32; w++) {
+            g_bPendingKillSwap[id][w] = false;
+        }
+    }
     GetVaultHandle();
     if (g_hVault != INVALID_HANDLE) {
         new szAuthID[32], szKey[64];
         GetPlayerAuth(id, szAuthID, charsmax(szAuthID));
         formatex(szKey, charsmax(szKey), "%s_skin_autokill", szAuthID);
         nvault_set(g_hVault, szKey, g_bAutoKillSkins[id] ? "1" : "0");
+    }
+    return PLUGIN_HANDLED;
+}
+
+public cmd_set_rot_config_ext(id) {
+    if (!is_user_connected(id)) return PLUGIN_HANDLED;
+    new arg1[8], arg2[8], arg3[8];
+    read_argv(1, arg1, charsmax(arg1));
+    read_argv(2, arg2, charsmax(arg2));
+    read_argv(3, arg3, charsmax(arg3));
+    g_iRotDeploySlots[id] = clamp(str_to_num(arg1), 0, 7);
+    g_iRotKillSlots[id]   = clamp(str_to_num(arg2), 0, 7);
+    g_iRotOrder[id]       = clamp(str_to_num(arg3), 0, 1);
+
+    for (new w = 0; w < NUM_SKIN_WEAPONS; w++) {
+        if ((g_iRotKillSlots[id] & GetSkinSlotBit(w)) == 0) {
+            new csw = GetCSWFromWeaponIndex(w);
+            if (csw >= 0 && csw < 32) {
+                g_bPendingKillSwap[id][csw] = false;
+            }
+        }
+    }
+
+    GetVaultHandle();
+    if (g_hVault != INVALID_HANDLE) {
+        new szAuthID[32], szKey[64], szVal[16];
+        GetPlayerAuth(id, szAuthID, charsmax(szAuthID));
+        formatex(szKey, charsmax(szKey), "%s_skin_rot_dep_slots", szAuthID);
+        num_to_str(g_iRotDeploySlots[id], szVal, charsmax(szVal));
+        nvault_set(g_hVault, szKey, szVal);
+        formatex(szKey, charsmax(szKey), "%s_skin_rot_kill_slots", szAuthID);
+        num_to_str(g_iRotKillSlots[id], szVal, charsmax(szVal));
+        nvault_set(g_hVault, szKey, szVal);
+        formatex(szKey, charsmax(szKey), "%s_skin_rot_order", szAuthID);
+        num_to_str(g_iRotOrder[id], szVal, charsmax(szVal));
+        nvault_set(g_hVault, szKey, szVal);
+    }
+    return PLUGIN_HANDLED;
+}
+
+public cmd_skin_pool_clear_ext(id) {
+    if (!is_user_connected(id)) return PLUGIN_HANDLED;
+    new szWpn[16];
+    read_argv(1, szWpn, charsmax(szWpn));
+    trim(szWpn);
+    new wpnIdx = GetSkinWeaponIndex(szWpn);
+    if (wpnIdx == -1) return PLUGIN_HANDLED;
+
+    g_bPoolConfigured[id][wpnIdx] = true;
+    if (g_aSkinPool[id][wpnIdx] == Invalid_Array) {
+        g_aSkinPool[id][wpnIdx] = ArrayCreate(64);
+    } else {
+        ArrayClear(g_aSkinPool[id][wpnIdx]);
+    }
+    return PLUGIN_HANDLED;
+}
+
+public cmd_skin_pool_add_ext(id) {
+    if (!is_user_connected(id)) return PLUGIN_HANDLED;
+    new szWpn[16], szList[192];
+    read_argv(1, szWpn, charsmax(szWpn));
+    read_argv(2, szList, charsmax(szList));
+    remove_quotes(szList);
+    trim(szWpn);
+    trim(szList);
+
+    new wpnIdx = GetSkinWeaponIndex(szWpn);
+    if (wpnIdx == -1) return PLUGIN_HANDLED;
+
+    g_bPoolConfigured[id][wpnIdx] = true;
+    if (g_aSkinPool[id][wpnIdx] == Invalid_Array) {
+        g_aSkinPool[id][wpnIdx] = ArrayCreate(64);
+    }
+
+    if (!szList[0]) return PLUGIN_HANDLED;
+
+    new pos = 0, len = strlen(szList);
+    new szToken[64];
+    while (pos < len) {
+        new comma = strfind(szList[pos], ",");
+        if (comma == -1) {
+            copy(szToken, charsmax(szToken), szList[pos]);
+            pos = len;
+        } else {
+            new take = (comma < charsmax(szToken)) ? comma : charsmax(szToken);
+            copy(szToken, take, szList[pos]);
+            pos += comma + 1;
+        }
+        trim(szToken);
+        if (!szToken[0]) continue;
+        if (!IsValidSkinForWeapon(wpnIdx, szToken)) continue;
+
+        // Deduplicate
+        new bool:bExists = false;
+        new arrSize = ArraySize(g_aSkinPool[id][wpnIdx]);
+        new szExisting[64];
+        for (new i = 0; i < arrSize; i++) {
+            ArrayGetString(g_aSkinPool[id][wpnIdx], i, szExisting, charsmax(szExisting));
+            if (equali(szExisting, szToken)) {
+                bExists = true;
+                break;
+            }
+        }
+        if (!bExists && arrSize < 33) {
+            ArrayPushString(g_aSkinPool[id][wpnIdx], szToken);
+        }
     }
     return PLUGIN_HANDLED;
 }
@@ -2299,7 +2614,7 @@ stock GetPlayerAuth(id, szAuth[], maxlen) {
     get_user_authid(id, szAuth, maxlen);
     // On local dedicated server (sv_lan 1) or before Steam authenticates, authid is STEAM_ID_LAN / VALVE_ID_LAN / STEAM_ID_PENDING
     if (equal(szAuth, "STEAM_ID_LAN") || equal(szAuth, "VALVE_ID_LAN") || equal(szAuth, "STEAM_ID_PENDING") || !szAuth[0]) {
-        copy(szAuth, maxlen, "STEAM_0:1:841132893");
+        copy(szAuth, maxlen, "LOCAL_PLAYER");
     }
 }
 

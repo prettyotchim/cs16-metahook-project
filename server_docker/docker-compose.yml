@@ -1,0 +1,56 @@
+services:
+  cs16-server:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: cs16-server:latest
+    container_name: cs16-server
+    restart: unless-stopped
+    
+    # Режим host-сети критически важен для Linux-серверов GoldSrc:
+    # 1. Обеспечивает минимальные сетевые задержки (без накладных расходов docker-proxy).
+    # 2. Сервер видит реальные внешние IP-адреса игроков (в bridge-режиме все игроки
+    #    приходят с IP шлюза 172.x.x.x, что блокируется ReHLDS при >5 подключениях).
+    network_mode: host
+
+    # Интерактивный доступ к консоли сервера HLDS (для ./console.sh / docker attach):
+    stdin_open: true
+    tty: true
+
+    # Время на корректное завершение работы сервера при остановке (сохранение логов/статов):
+    stop_grace_period: 15s
+
+    environment:
+      # Основные игровые параметры:
+      - CS_PORT=27015
+      - CS_MAP=de_dust2
+      - CS_MAXPLAYERS=20
+      - CS_LAN=0
+      - CS_INSECURE=1
+      - CPU_MHZ=3000
+      
+      # Производительность и тикрейт:
+      - CS_SYS_TICRATE=1000
+      - CS_PINGBOOST=1
+      
+      # Опциональная идентификация и пароли:
+      - CS_SERVER_NAME=Counter-Strike 1.6 Dedicated Server
+      - CS_RCON_PASSWORD=change_me_rcon
+      - CS_PASSWORD=
+
+    volumes:
+      # Постоянные данные и логи:
+      - ./data/logs:/opt/steam/hlds/cstrike/logs
+      - ./data/amxx-logs:/opt/steam/hlds/cstrike/addons/amxmodx/logs
+      - ./data/vault:/opt/steam/hlds/cstrike/addons/amxmodx/data/vault
+      
+      # Каталог динамического оверлея (пользовательские карты, плагины, конфиги):
+      - ./overlay:/overlay:ro
+
+    # =========================================================================
+    # Альтернатива для Docker Desktop (Windows / macOS) или изоляции портов:
+    # Закомментируйте 'network_mode: host' выше и раскомментируйте секцию ниже:
+    # =========================================================================
+    # network_mode: bridge
+    # ports:
+    #   - "27015:27015/udp"

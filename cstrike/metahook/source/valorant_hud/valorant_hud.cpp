@@ -977,7 +977,7 @@ void ValorantEndScreen_CalcRefdef(struct ref_params_s *pparams)
 	float curTime = gEngfuncs.GetClientTime();
 	float elapsed = curTime - es.startTime;
 	if (elapsed < 0.0f) elapsed = 0.0f;
-	float dur = (es.duration > 0.1f) ? es.duration : 10.0f;
+	float dur = (es.duration > 0.1f) ? es.duration : 8.0f;
 	float t = elapsed / dur;
 	if (t > 1.0f) t = 1.0f;
 
@@ -1252,7 +1252,7 @@ void ValorantHUD_DirectorMessage(int iSize, void *pbuf)
 						es.active = true;
 						es.startTime = curTime;
 						es.duration = (float)atof(fields[1]);
-						if (es.duration < 1.0f) es.duration = 10.0f;
+						if (es.duration < 1.0f) es.duration = 8.0f;
 
 						es.camOrigin[0] = (float)atof(fields[2]);
 						es.camOrigin[1] = (float)atof(fields[3]);
@@ -1291,7 +1291,7 @@ void ValorantHUD_DirectorMessage(int iSize, void *pbuf)
 								es.slots[parsed].origin[2] = sz;
 								es.slots[parsed].frags = fr;
 								es.slots[parsed].deaths = dt;
-								es.slots[parsed].animId = (got >= 7 && anim >= 0) ? (anim % 6) : (parsed % 6);
+								es.slots[parsed].animId = (got >= 7 && anim >= 0) ? anim : parsed;
 								parsed++;
 							}
 							const char* semi = strchr(pSlot, ';');
@@ -1300,6 +1300,7 @@ void ValorantHUD_DirectorMessage(int iSize, void *pbuf)
 						}
 						es.count = parsed;
 						g_HUDState.endScreen = es;
+						ValorantEndScreen_ResetDebugLog();
 					}
 				}
 			}

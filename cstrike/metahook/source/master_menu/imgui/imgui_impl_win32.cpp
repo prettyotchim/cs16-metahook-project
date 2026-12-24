@@ -683,6 +683,19 @@ IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandlerEx(HWND hwnd, UINT msg, WPA
         io.AddMouseButtonEvent(button, false);
         return 0;
     }
+    case WM_CAPTURECHANGED:
+    {
+        if (bd->MouseButtonsDown != 0)
+        {
+            for (int i = 0; i < 5; i++)
+            {
+                if (bd->MouseButtonsDown & (1 << i))
+                    io.AddMouseButtonEvent(i, false);
+            }
+            bd->MouseButtonsDown = 0;
+        }
+        return 0;
+    }
     case WM_MOUSEWHEEL:
         io.AddMouseWheelEvent(0.0f, (float)GET_WHEEL_DELTA_WPARAM(wParam) / (float)WHEEL_DELTA);
         return 0;

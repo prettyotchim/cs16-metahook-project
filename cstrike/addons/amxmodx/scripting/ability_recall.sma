@@ -24,12 +24,19 @@ new Float:g_fLastRecallTime[33]
 #define COOLDOWN 15.0
 
 new g_msgScreenFade
+new g_pCvarAbilitiesEnable
 
 public plugin_init()
 {
     register_plugin(PLUGIN, VERSION, AUTHOR)
     
+    if (cvar_exists("amx_abilities_enable"))
+        g_pCvarAbilitiesEnable = get_cvar_pointer("amx_abilities_enable")
+    else
+        g_pCvarAbilitiesEnable = register_cvar("amx_abilities_enable", "1")
+    
     register_clcmd("ability_recall", "cmd_Recall")
+    register_srvcmd("amx_reset_abilities_cd", "srvcmd_ResetCooldowns")
     set_task(SNAPSHOT_INTERVAL, "Task_SaveSnapshot", 0, "", 0, "b")
     
     RegisterHam(Ham_Spawn, "player", "fw_PlayerSpawn_Post", 1)
@@ -103,6 +110,9 @@ public Task_SaveSnapshot()
 
 public cmd_Recall(id)
 {
+    if (get_pcvar_num(g_pCvarAbilitiesEnable) <= 0)
+        return PLUGIN_HANDLED
+
     if (!is_user_alive(id))
         return PLUGIN_HANDLED
         
@@ -187,4 +197,29 @@ public cmd_Recall(id)
     
     client_print(id, print_center, "Вы вернулись на 4 секунды назад!")
     return PLUGIN_HANDLED
+}
+
+public srvcmd_ResetCooldowns()
+{
+    new target = 0
+    if (read_argc() >= 2)
+    {
+        new arg[8]
+        read_argv(1, arg, charsmax(arg))
+        target = str_to_num(arg)
+    }
+    if (1 <= target <= 32)
+    {
+        g_fLastRecallTime[target] = 0.0
+    }
+    else
+    {
+        for (new i = 1; i <= 32; i++)
+        {
+            g_fLastRecallTime[i] = 0.0
+            g_iSnapshotCount[i] = 0
+            g_iCurrentIndex[i] = 0
+        }
+    }
+    return PLUGIN_CONTINUE
 }

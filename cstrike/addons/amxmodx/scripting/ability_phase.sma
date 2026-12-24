@@ -14,13 +14,20 @@ new Float:g_fLastPhase[33]
 new bool:g_bInPhase[33]
 new g_iPhaseEndTask = 1000
 new g_iTrailSprite
+new g_pCvarAbilitiesEnable
 
 public plugin_init()
 {
     register_plugin(PLUGIN, VERSION, AUTHOR)
     
+    if (cvar_exists("amx_abilities_enable"))
+        g_pCvarAbilitiesEnable = get_cvar_pointer("amx_abilities_enable")
+    else
+        g_pCvarAbilitiesEnable = register_cvar("amx_abilities_enable", "1")
+    
     // Команда для активации
     register_clcmd("ability_phase", "cmd_Phase")
+    register_srvcmd("amx_reset_abilities_cd", "srvcmd_ResetCooldowns")
     
     // Хук для поддержания скорости и блокировки атак
     register_forward(FM_PlayerPreThink, "fw_PlayerPreThink")
@@ -48,6 +55,9 @@ public plugin_precache()
 
 public cmd_Phase(id)
 {
+    if (get_pcvar_num(g_pCvarAbilitiesEnable) <= 0)
+        return PLUGIN_HANDLED
+
     if (!is_user_alive(id))
         return PLUGIN_HANDLED
         
@@ -159,6 +169,12 @@ public fw_PlayerPreThink(id)
     if (!is_user_alive(id) || !g_bInPhase[id])
         return FMRES_IGNORED
         
+    if (get_pcvar_num(g_pCvarAbilitiesEnable) <= 0)
+    {
+        EndPhase(id + g_iPhaseEndTask)
+        return FMRES_IGNORED
+    }
+        
     // Поддерживаем огромную скорость каждый кадр,
     // чтобы игра не сбросила ее при смене оружия или получении урона (хоть мы и бессмертны)
     engfunc(EngFunc_SetClientMaxspeed, id, SPEED_BOOST)
@@ -177,8 +193,38 @@ public fw_PlayerPreThink(id)
     return FMRES_IGNORED
 }
 
-public client_disconnect(id)
+public srvcmd_ResetCooldowns()
+{
+    new target = 0
+    if (read_argc() >= 2)
+    {
+        new arg[8]
+        read_argv(1, arg, charsmax(arg))
+        target = str_to_num(arg)
+    }
+    new bool:bDisabled = (get_pcvar_num(g_pCvarAbilitiesEnable) <= 0)
+    if (1 <= target <= 32)
+    {
+        g_fLastPhase[target] = 0.0
+        if (bDisabled && g_bInPhase[target])
+            EndPhase(target + g_iPhaseEndTask)
+    }
+    else
+    {
+        // target == 0: full round / mode reset -> clear cooldowns AND end active phase cleanly
+        for (new i = 1; i <= 32; i++)
+        {
+            g_fLastPhase[i] = 0.0
+            if (g_bInPhase[i])
+                EndPhase(i + g_iPhaseEndTask)
+        }
+    }
+    return PLUGIN_CONTINUE
+}
+
+public client_disconnected(id)
 {
     g_bInPhase[id] = false
+    g_fLastPhase[id] = 0.0
     remove_task(id + g_iPhaseEndTask)
 }
