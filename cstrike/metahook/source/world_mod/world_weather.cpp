@@ -149,16 +149,16 @@ struct DynWeatherKey
 
 static const DynWeatherKey kDynKeys[] = {
     // phase,  elev,  azimOff, cloud, storm, rain,  wet,   wind,  wdirOff, lens,  sunset, godrays
-    { 0.00f,  30.0f,  -22.0f,  0.34f, 0.04f, 0.00f, 0.34f, 0.30f,  -6.0f,  0.00f, 0.04f,  0.58f }, // Morning (damp, puddles shrinking)
-    { 0.14f,  48.0f,   -6.0f,  0.26f, 0.00f, 0.00f, 0.16f, 0.30f,  -3.0f,  0.00f, 0.00f,  0.52f }, // Peak Day (sun drying puddles!)
-    { 0.24f,  44.0f,   +4.0f,  0.28f, 0.00f, 0.00f, 0.00f, 0.32f,  -1.0f,  0.00f, 0.00f,  0.56f }, // Midday (dry, comfortable light)
-    { 0.36f,  13.0f,  +18.0f,  0.42f, 0.04f, 0.00f, 0.00f, 0.36f,  +2.0f,  0.00f, 0.22f,  0.70f }, // Soft Golden Sunset (subtle, playable)
-    { 0.46f,  19.0f,  +30.0f,  0.76f, 0.32f, 0.00f, 0.00f, 0.68f,  +8.0f,  0.00f, 0.06f,  0.30f }, // Clouds Gathering
+    { 0.00f,  30.0f,  -22.0f,  0.34f, 0.04f, 0.00f, 0.34f, 0.30f,  -6.0f,  0.00f, 0.00f,  0.85f }, // Morning (damp, puddles shrinking, crisp sun shafts)
+    { 0.14f,  48.0f,   -6.0f,  0.26f, 0.00f, 0.00f, 0.16f, 0.30f,  -3.0f,  0.00f, 0.00f,  0.82f }, // Peak Day (clean sun, drying puddles)
+    { 0.24f,  44.0f,   +4.0f,  0.28f, 0.00f, 0.00f, 0.00f, 0.32f,  -1.0f,  0.00f, 0.00f,  0.88f }, // Midday (dry, pure daylight + shafts)
+    { 0.36f,  13.0f,  +18.0f,  0.42f, 0.04f, 0.00f, 0.00f, 0.36f,  +2.0f,  0.00f, 0.00f,  1.00f }, // Low Sun (sky/rays glow only, NO world color tint)
+    { 0.46f,  19.0f,  +30.0f,  0.76f, 0.32f, 0.00f, 0.00f, 0.68f,  +8.0f,  0.00f, 0.00f,  0.42f }, // Clouds Gathering
     { 0.56f,  25.0f,  +38.0f,  0.87f, 0.56f, 0.50f, 0.55f, 0.85f, +12.0f,  0.55f, 0.00f,  0.14f }, // Light Rain (puddles forming)
-    { 0.69f,  30.0f,  +26.0f,  0.97f, 0.98f, 1.00f, 1.00f, 1.55f, +14.0f,  1.00f, 0.00f,  0.03f }, // Heavy Storm & Lightning
-    { 0.80f,  22.0f,  +10.0f,  0.84f, 0.58f, 0.44f, 0.96f, 0.80f,  +4.0f,  0.45f, 0.02f,  0.14f }, // Storm Easing (still soaked!)
-    { 0.90f,  16.0f,  -10.0f,  0.48f, 0.12f, 0.00f, 0.72f, 0.40f,  -4.0f,  0.04f, 0.14f,  0.65f }, // Sunbreak (calm reflective puddles)
-    { 1.00f,  30.0f,  -22.0f,  0.34f, 0.04f, 0.00f, 0.34f, 0.30f,  -6.0f,  0.00f, 0.04f,  0.58f }  // Wrap cleanly to 0.00
+    { 0.69f,  30.0f,  +26.0f,  0.97f, 0.98f, 1.00f, 1.00f, 1.55f, +14.0f,  1.00f, 0.00f,  0.02f }, // Heavy Storm & Lightning
+    { 0.80f,  22.0f,  +10.0f,  0.84f, 0.58f, 0.44f, 0.96f, 0.80f,  +4.0f,  0.45f, 0.00f,  0.16f }, // Storm Easing (still soaked)
+    { 0.90f,  16.0f,  -10.0f,  0.48f, 0.12f, 0.00f, 0.72f, 0.40f,  -4.0f,  0.04f, 0.00f,  0.95f }, // Sunbreak (rays + mist + reflective puddles)
+    { 1.00f,  30.0f,  -22.0f,  0.34f, 0.04f, 0.00f, 0.34f, 0.30f,  -6.0f,  0.00f, 0.00f,  0.85f }  // Wrap cleanly to 0.00
 };
 static const int kDynKeyCount = (int)(sizeof(kDynKeys) / sizeof(kDynKeys[0]));
 
@@ -1506,23 +1506,10 @@ void WorldWeather_GetEffectiveSun(float* outElevDeg, float* outAzimDeg)
 
 void WorldWeather_GetEffectiveSunset(bool* outEnable, float* outWarmth)
 {
+    // Dynamic weather NEVER injects the multiplicative sunset/dusk color-tint filter onto the world.
+    // Sky dome and god rays naturally shift with sun elevation; manual wm_sunset stays strictly user-controlled.
     bool en = g_Settings.master_enable && g_Settings.sunset_enable;
     float warmth = g_Settings.sunset_warmth;
-    if (s_DynState.active && g_Settings.master_enable)
-    {
-        if (s_DynState.sunsetMix > 0.005f)
-        {
-            if (!en)
-            {
-                en = true;
-                warmth = s_DynState.sunsetMix;
-            }
-            else if (s_DynState.sunsetMix > warmth)
-            {
-                warmth = s_DynState.sunsetMix;
-            }
-        }
-    }
     if (outEnable) *outEnable = en;
     if (outWarmth) *outWarmth = warmth;
 }

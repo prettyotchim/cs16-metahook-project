@@ -752,8 +752,8 @@ static void DrawSubtab_WeatherAndFog(float scale)
             }
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("%s", Loc(
-                    "Плавно сменяет утро, пик дня (лужи высыхают), мягкий закат, облачность, дождь, грозу и прояснение с лужами. Без ночи и снега.\nВаши сохранённые настройки солнца/лучей/луж не меняются при выключении.",
-                    "Smoothly cycles morning, peak day (puddles dry out), soft sunset, clouds, rain, storm, and wet sunbreak. No night or snow.\nYour saved sun/rays/puddle settings stay untouched when turned off."));
+                    "Плавно сменяет утро, пик дня (лужи высыхают), низкое солнце, облачность, дождь, грозу и прояснение.\nДнём без цветовых фильтров — только солнце, лучи, облака и лёгкая динамическая дымка. Без ночи и снега.\nВаши сохранённые настройки солнца/лучей/луж не меняются при выключении.",
+                    "Smoothly cycles morning, peak day (puddles dry out), low sun, clouds, rain, storm, and wet sunbreak.\nNo color-tint filters in daytime — only sun, god rays, clouds, and subtle dynamic haze. No night or snow.\nYour saved sun/rays/puddle settings stay untouched when turned off."));
 
             float cycleSec = 180.0f / ImMax(dynSpeed, 0.1f);
             char cycleBuf[96];
@@ -843,7 +843,7 @@ static void DrawSubtab_WeatherAndFog(float scale)
                 float subT = (b[0] > 1e-4f) ? (phase / b[0]) : 0.0f;
                 stageName = (subT < 0.36f) ? Loc("Утро (лужи сохнут)", "Morning (drying)") : Loc("Пик дня", "Peak Day");
             }
-            else if (activeStage == 1) stageName = Loc("Мягкий закат", "Soft Sunset");
+            else if (activeStage == 1) stageName = Loc("Низкое солнце", "Low Sun");
             else if (activeStage == 2) stageName = Loc("Набегают тучи", "Clouds Gathering");
             else if (activeStage == 3) stageName = Loc("Лёгкий дождь", "Light Rain");
             else if (activeStage == 4)
