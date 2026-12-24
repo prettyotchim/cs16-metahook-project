@@ -1,6 +1,7 @@
 #include <metahook.h>
 #include <cvardef.h>
 #include <entity_state.h>
+#include <ref_params.h>
 #include "valorant_hud.h"
 #include "valorant_render.h"
 #include "valorant_gui.h"
@@ -942,6 +943,105 @@ void ValorantHUD_ShowCombatReport(int killer, int dmgDealt, int hitsDealt, int k
 		strncpy(g_HUDState.combatReport.killerWeapon, "weapon", sizeof(g_HUDState.combatReport.killerWeapon) - 1);
 }
 
+static void ValorantHUD_ClearModeStates(void)
+{
+	memset(&g_HUDState.vipBounty, 0, sizeof(g_HUDState.vipBounty));
+	memset(&g_HUDState.retake, 0, sizeof(g_HUDState.retake));
+	memset(&g_HUDState.escalation, 0, sizeof(g_HUDState.escalation));
+	memset(&g_HUDState.endScreen, 0, sizeof(g_HUDState.endScreen));
+}
+
+bool ValorantEndScreen_IsActive(void)
+{
+	if (vh_endscreen && vh_endscreen->value <= 0.0f)
+		return false;
+	if (!g_HUDState.endScreen.active)
+		return false;
+
+	float curTime = gEngfuncs.GetClientTime();
+	if (g_HUDState.endScreen.duration > 0.0f &&
+	    curTime - g_HUDState.endScreen.startTime > g_HUDState.endScreen.duration + 2.0f)
+	{
+		g_HUDState.endScreen.active = false;
+		return false;
+	}
+	return true;
+}
+
+void ValorantEndScreen_CalcRefdef(struct ref_params_s *pparams)
+{
+	if (!pparams || !g_HUDState.endScreen.active)
+		return;
+
+	pparams->vieworg[0] = g_HUDState.endScreen.camOrigin[0];
+	pparams->vieworg[1] = g_HUDState.endScreen.camOrigin[1];
+	pparams->vieworg[2] = g_HUDState.endScreen.camOrigin[2];
+
+	pparams->viewangles[0] = g_HUDState.endScreen.camAngles[0];
+	pparams->viewangles[1] = g_HUDState.endScreen.camAngles[1];
+	pparams->viewangles[2] = 0.0f;
+
+	pparams->cl_viewangles[0] = g_HUDState.endScreen.camAngles[0];
+	pparams->cl_viewangles[1] = g_HUDState.endScreen.camAngles[1];
+	pparams->cl_viewangles[2] = 0.0f;
+
+	pparams->punchangle[0] = 0.0f;
+	pparams->punchangle[1] = 0.0f;
+	pparams->punchangle[2] = 0.0f;
+
+	pparams->crosshairangle[0] = 0.0f;
+	pparams->crosshairangle[1] = 0.0f;
+	pparams->crosshairangle[2] = 0.0f;
+
+	pparams->viewentity = 0;
+	pparams->intermission = 0;
+}
+
+bool ValorantEndScreen_GetLocalLookAngles(float out[3])
+{
+	if (!g_HUDState.endScreen.active)
+		return false;
+
+	cl_entity_t *pLocal = gEngfuncs.GetLocalPlayer();
+	if (!pLocal)
+		return false;
+
+	int localId = pLocal->index;
+	for (int s = 0; s < g_HUDState.endScreen.count; s++)
+	{
+		if (g_HUDState.endScreen.slots[s].playerId == localId)
+		{
+			float dx = g_HUDState.endScreen.camOrigin[0] - g_HUDState.endScreen.slots[s].origin[0];
+			float dy = g_HUDState.endScreen.camOrigin[1] - g_HUDState.endScreen.slots[s].origin[1];
+			float yaw = atan2f(dy, dx) * (180.0f / 3.14159265f);
+			out[0] = 0.0f;
+			out[1] = yaw;
+			out[2] = 0.0f;
+			return true;
+		}
+	}
+	return false;
+}
+
+static int SplitColonFields(char* buf, const char** outFields, int maxFields)
+{
+	if (!buf || maxFields <= 0)
+		return 0;
+
+	int count = 0;
+	char* p = buf;
+	while (count < maxFields)
+	{
+		outFields[count++] = p;
+		char* sep = strchr(p, ':');
+		if (!sep)
+			break;
+		*sep = '\0';
+		p = sep + 1;
+	}
+	return count;
+}
+
 void ValorantHUD_DirectorMessage(int iSize, void *pbuf)
 {
 	if (!pbuf || iSize < 6)
@@ -950,22 +1050,185 @@ void ValorantHUD_DirectorMessage(int iSize, void *pbuf)
 	unsigned char *data = (unsigned char *)pbuf;
 	if (data[0] == 6) // DRC_CMD_MESSAGE
 	{
-		for (int i = 1; i <= iSize - 10; i++)
+		for (int i = 1; i <= iSize - 6; i++)
 		{
-			if (data[i] == 'V' && data[i+1] == 'R' && data[i+2] == 'E' && data[i+3] == 'P' && data[i+4] == ':')
+			if (data[i+4] != ':')
+				continue;
+
+			bool isVrep = (data[i] == 'V' && data[i+1] == 'R' && data[i+2] == 'E' && data[i+3] == 'P');
+			bool isVipb = (data[i] == 'V' && data[i+1] == 'I' && data[i+2] == 'P' && data[i+3] == 'B');
+			bool isRetk = (data[i] == 'R' && data[i+1] == 'E' && data[i+2] == 'T' && data[i+3] == 'K');
+			bool isEsca = (data[i] == 'E' && data[i+1] == 'S' && data[i+2] == 'C' && data[i+3] == 'A');
+			bool isEndm = (data[i] == 'E' && data[i+1] == 'N' && data[i+2] == 'D' && data[i+3] == 'M');
+
+			if (!isVrep && !isVipb && !isRetk && !isEsca && !isEndm)
+				continue;
+
+			int remain = iSize - (i + 5);
+			if (remain <= 0)
+				break;
+
+			char payload[256];
+			int copyLen = (remain < (int)sizeof(payload) - 1) ? remain : (int)sizeof(payload) - 1;
+			memcpy(payload, data + i + 5, copyLen);
+			payload[copyLen] = '\0';
+
+			// Trim trailing CR/LF if present
+			for (int k = 0; payload[k]; k++)
+			{
+				if (payload[k] == '\r' || payload[k] == '\n')
+				{
+					payload[k] = '\0';
+					break;
+				}
+			}
+
+			float curTime = gEngfuncs.GetClientTime();
+
+			if (isVrep)
 			{
 				int killer = 0, dmgDealt = 0, hitsDealt = 0, killerHp = 0, killerArmor = 0;
 				int dmgTaken = 0, hitsTaken = 0, isHs = 0;
 				char wpn[32] = { 0 };
-				const char* payload = (const char*)(data + i + 5);
 				if (sscanf(payload, "%d:%d:%d:%d:%d:%d:%d:%d:%31s",
 					&killer, &dmgDealt, &hitsDealt, &killerHp, &killerArmor,
 					&dmgTaken, &hitsTaken, &isHs, wpn) >= 8)
 				{
 					ValorantHUD_ShowCombatReport(killer, dmgDealt, hitsDealt, killerHp, killerArmor, dmgTaken, hitsTaken, isHs, wpn);
 				}
-				break;
 			}
+			else if (isVipb)
+			{
+				// VIPB:<active>:<targetEnt>:<timeLeft>:<streak>:<mapRecord>:<maxTime>
+				const char* fields[8] = { 0 };
+				int n = SplitColonFields(payload, fields, 8);
+				if (n >= 5)
+				{
+					int active = atoi(fields[0]);
+					g_HUDState.vipBounty.active = (active != 0);
+					g_HUDState.vipBounty.targetEnt = atoi(fields[1]);
+					g_HUDState.vipBounty.timeLeft = (float)atof(fields[2]);
+					g_HUDState.vipBounty.streak = atoi(fields[3]);
+					g_HUDState.vipBounty.mapRecord = atoi(fields[4]);
+					float maxTime = (n >= 6) ? (float)atof(fields[5]) : 14.0f;
+					if (maxTime <= 0.0f) maxTime = 14.0f;
+					g_HUDState.vipBounty.maxTime = maxTime;
+					g_HUDState.vipBounty.lastUpdateTime = curTime;
+				}
+			}
+			else if (isRetk)
+			{
+				// RETK:<active>:<site>:<aliveBots>:<bombLeft>:<wins>:<streak>:<state>[:<bx>:<by>:<bz>]
+				const char* fields[12] = { 0 };
+				int n = SplitColonFields(payload, fields, 12);
+				if (n >= 7)
+				{
+					int active = atoi(fields[0]);
+					g_HUDState.retake.active = (active != 0);
+					if (fields[1][0] != '\0')
+					{
+						strncpy(g_HUDState.retake.site, fields[1], sizeof(g_HUDState.retake.site) - 1);
+						g_HUDState.retake.site[sizeof(g_HUDState.retake.site) - 1] = '\0';
+					}
+					else
+					{
+						strncpy(g_HUDState.retake.site, "A", sizeof(g_HUDState.retake.site) - 1);
+					}
+					g_HUDState.retake.aliveBots = atoi(fields[2]);
+					g_HUDState.retake.bombLeft = (float)atof(fields[3]);
+					g_HUDState.retake.wins = atoi(fields[4]);
+					g_HUDState.retake.streak = atoi(fields[5]);
+					g_HUDState.retake.state = atoi(fields[6]);
+					g_HUDState.retake.lastUpdateTime = curTime;
+				}
+			}
+			else if (isEsca)
+			{
+				// ESCA:<active>:<wave>:<aliveBots>:<streak>:<bestStreak>:<state>
+				const char* fields[8] = { 0 };
+				int n = SplitColonFields(payload, fields, 8);
+				if (n >= 6)
+				{
+					int active = atoi(fields[0]);
+					g_HUDState.escalation.active = (active != 0);
+					g_HUDState.escalation.wave = atoi(fields[1]);
+					g_HUDState.escalation.aliveBots = atoi(fields[2]);
+					g_HUDState.escalation.streak = atoi(fields[3]);
+					g_HUDState.escalation.bestStreak = atoi(fields[4]);
+					g_HUDState.escalation.state = atoi(fields[5]);
+					g_HUDState.escalation.lastUpdateTime = curTime;
+				}
+			}
+			else if (isEndm)
+			{
+				// ENDM:0
+				// ENDM:1:<dur>:<cx>:<cy>:<cz>:<lx>:<ly>:<lz>:<nextMap>:<cnt>:<id,x,y,z,k,d;...>
+				const char* fields[12] = { 0 };
+				int n = SplitColonFields(payload, fields, 12);
+				if (n >= 1)
+				{
+					int active = atoi(fields[0]);
+					if (!active)
+					{
+						memset(&g_HUDState.endScreen, 0, sizeof(g_HUDState.endScreen));
+					}
+					else if (n >= 11)
+					{
+						ValorantEndScreenState es;
+						memset(&es, 0, sizeof(es));
+						es.active = true;
+						es.startTime = curTime;
+						es.duration = (float)atof(fields[1]);
+						if (es.duration < 1.0f) es.duration = 10.0f;
+
+						es.camOrigin[0] = (float)atof(fields[2]);
+						es.camOrigin[1] = (float)atof(fields[3]);
+						es.camOrigin[2] = (float)atof(fields[4]);
+
+						es.camLook[0] = (float)atof(fields[5]);
+						es.camLook[1] = (float)atof(fields[6]);
+						es.camLook[2] = (float)atof(fields[7]);
+
+						float dx = es.camLook[0] - es.camOrigin[0];
+						float dy = es.camLook[1] - es.camOrigin[1];
+						float dz = es.camLook[2] - es.camOrigin[2];
+						float dist2d = sqrtf(dx * dx + dy * dy);
+						es.camAngles[0] = -atan2f(dz, dist2d) * (180.0f / 3.14159265f);
+						es.camAngles[1] = atan2f(dy, dx) * (180.0f / 3.14159265f);
+						es.camAngles[2] = 0.0f;
+
+						strncpy(es.nextMap, fields[8], sizeof(es.nextMap) - 1);
+						es.nextMap[sizeof(es.nextMap) - 1] = '\0';
+
+						int declaredCnt = atoi(fields[9]);
+						if (declaredCnt > ENDSCREEN_MAX_SLOTS) declaredCnt = ENDSCREEN_MAX_SLOTS;
+
+						const char* pSlot = fields[10];
+						int parsed = 0;
+						while (pSlot && *pSlot && parsed < declaredCnt)
+						{
+							int pid = 0, fr = 0, dt = 0;
+							float sx = 0.0f, sy = 0.0f, sz = 0.0f;
+							if (sscanf(pSlot, "%d,%f,%f,%f,%d,%d", &pid, &sx, &sy, &sz, &fr, &dt) >= 6)
+							{
+								es.slots[parsed].playerId = pid;
+								es.slots[parsed].origin[0] = sx;
+								es.slots[parsed].origin[1] = sy;
+								es.slots[parsed].origin[2] = sz;
+								es.slots[parsed].frags = fr;
+								es.slots[parsed].deaths = dt;
+								parsed++;
+							}
+							const char* semi = strchr(pSlot, ';');
+							if (!semi) break;
+							pSlot = semi + 1;
+						}
+						es.count = parsed;
+						g_HUDState.endScreen = es;
+					}
+				}
+			}
+			break;
 		}
 	}
 }
@@ -1059,6 +1322,7 @@ cvar_t *vh_killfeed_time = NULL;
 cvar_t *vh_killfeed_max = NULL;
 cvar_t *vh_combatreport_pos_y = NULL;
 cvar_t *vh_combatreport_show_enemy_hp = NULL;
+cvar_t *vh_endscreen = NULL;
 
 void ValorantHUD_Init(void)
 {
@@ -1092,6 +1356,7 @@ void ValorantHUD_Init(void)
 	vh_scoreboard = RegisterCVar("vh_scoreboard", "1", FCVAR_ARCHIVE);
 	vh_dm_topbar = RegisterCVar("vh_dm_topbar", "1", FCVAR_ARCHIVE);
 	vh_dm_timer = RegisterCVar("vh_dm_timer", "1", FCVAR_ARCHIVE);
+	vh_endscreen = RegisterCVar("vh_endscreen", "1", FCVAR_ARCHIVE);
 
 	vh_menu_key = RegisterCVar("vh_menu_key", "117", FCVAR_ARCHIVE); // VK_F6 = 117
 	vh_debug = RegisterCVar("vh_debug", "0", 0);
@@ -1230,6 +1495,7 @@ static bool g_bKeyPromptTriggered = false;
 
 void ValorantHUD_VidInit(void)
 {
+	ValorantHUD_ClearModeStates();
 	ValorantHUD_LoadConfig();
 	g_bKeyPromptTriggered = false;
 	// Clean up and release all cached avatar OpenGL textures on video reset
@@ -1265,6 +1531,7 @@ void ValorantHUD_Reset(void)
 	g_HUDState.isAlive = true;
 	g_HUDState.bombPlanted = false;
 	g_HUDState.bombDefuseProgress = 0.0f;
+	ValorantHUD_ClearModeStates();
 	g_bSideMenuOpen = false;
 	g_flMenuCloseTime = 0.0f;
 }

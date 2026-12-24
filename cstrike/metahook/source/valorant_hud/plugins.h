@@ -21,3 +21,5 @@ void HUD_IN_MouseEvent(int mstate);
 void HUD_IN_Accumulate(void);
 void HUD_CL_CreateMove(float frametime, struct usercmd_s *cmd, int active);
 void HUD_DirectorMessage(int iSize, void *pbuf);
+void HUD_V_CalcRefdef(struct ref_params_s *pparams);
+int  HUD_CL_IsThirdPerson(void);

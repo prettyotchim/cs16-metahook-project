@@ -1,6 +1,7 @@
 #include <metahook.h>
 #include <entity_state.h>
 #include <usercmd.h>
+#include <ref_params.h>
 #include "plugins.h"
 #include "valorant_hud.h"
 #include "valorant_gui.h"
@@ -97,6 +98,8 @@ void IPluginsV4::LoadClient(cl_exportfuncs_t *pExportFunc)
 	pExportFunc->IN_Accumulate = HUD_IN_Accumulate;
 	pExportFunc->CL_CreateMove = HUD_CL_CreateMove;
 	pExportFunc->HUD_DirectorMessage = HUD_DirectorMessage;
+	pExportFunc->V_CalcRefdef = HUD_V_CalcRefdef;
+	pExportFunc->CL_IsThirdPerson = HUD_CL_IsThirdPerson;
 
 	ValorantHUD_LoadClient();
 }
@@ -157,7 +160,11 @@ int HUD_Redraw(float time, int intermission)
 	bool bHideDef = (vh_hide_default && vh_hide_default->value > 0.0f);
 	bool bMenuOverride = (vh_menu_override && vh_menu_override->value > 0.0f);
 
-	if (bCustomHud && bHideDef)
+	if (ValorantEndScreen_IsActive())
+	{
+		if (hud_draw) hud_draw->value = 0.0f;
+	}
+	else if (bCustomHud && bHideDef)
 	{
 		bool bIsScoped = (g_HUDState.fov > 0.0f && g_HUDState.fov < 85.0f);
 
@@ -251,6 +258,26 @@ void HUD_IN_Accumulate(void)
 
 void HUD_CL_CreateMove(float frametime, struct usercmd_s *cmd, int active)
 {
+	if (ValorantEndScreen_IsActive())
+	{
+		if (cmd)
+		{
+			memset(cmd, 0, sizeof(*cmd));
+			float look[3] = { 0 };
+			if (ValorantEndScreen_GetLocalLookAngles(look))
+			{
+				cmd->viewangles[0] = look[0];
+				cmd->viewangles[1] = look[1];
+				cmd->viewangles[2] = look[2];
+			}
+			else
+			{
+				gEngfuncs.GetViewAngles(cmd->viewangles);
+			}
+		}
+		return;
+	}
+
 	if (ValorantGUI_IsOpen() || ValorantHUD_IsScoreboardCursorActive())
 	{
 		// While menu/scoreboard is active, DO NOT run client.dll's CreateMove because
@@ -273,4 +300,103 @@ void HUD_DirectorMessage(int iSize, void *pbuf)
 
 	if (gExportfuncs.HUD_DirectorMessage)
 		gExportfuncs.HUD_DirectorMessage(iSize, pbuf);
+}
+
+static int *g_pClientCamThirdPerson = NULL;
+
+static void EnsureClientCamThirdPersonPtr(void)
+{
+	if (g_pClientCamThirdPerson)
+		return;
+
+	if (gExportfuncs.CL_IsThirdPerson)
+	{
+		const unsigned char *code = (const unsigned char *)gExportfuncs.CL_IsThirdPerson;
+		if (!IsBadReadPtr(code, 32))
+		{
+			for (int i = 0; i < 24; i++)
+			{
+				if (code[i] == 0x83 && code[i + 1] == 0x3D && code[i + 6] == 0x00)
+				{
+					int *pVar = *(int **)&code[i + 2];
+					if (pVar && !IsBadReadPtr(pVar, sizeof(int)))
+					{
+						g_pClientCamThirdPerson = pVar;
+						return;
+					}
+				}
+			}
+		}
+	}
+
+	if (gExportfuncs.CAM_Think)
+	{
+		const unsigned char *code = (const unsigned char *)gExportfuncs.CAM_Think;
+		if (!IsBadReadPtr(code, 64))
+		{
+			for (int i = 0; i < 48; i++)
+			{
+				if (code[i] == 0x83 && code[i + 1] == 0x3D && code[i + 6] == 0x00)
+				{
+					int *pVar = *(int **)&code[i + 2];
+					if (pVar && !IsBadReadPtr(pVar, sizeof(int)))
+					{
+						g_pClientCamThirdPerson = pVar;
+						return;
+					}
+				}
+			}
+		}
+	}
+
+	HMODULE hClient = GetModuleHandleA("client.dll");
+	if (!hClient)
+		hClient = GetModuleHandleA("client_orig.dll");
+	if (hClient)
+	{
+		int *pVar = (int *)((char *)hClient + 0x1275b4);
+		if (pVar && !IsBadReadPtr(pVar, sizeof(int)))
+		{
+			g_pClientCamThirdPerson = pVar;
+			return;
+		}
+	}
+}
+
+void HUD_V_CalcRefdef(struct ref_params_s *pparams)
+{
+	bool bEndScreen = ValorantEndScreen_IsActive();
+	if (bEndScreen)
+	{
+		EnsureClientCamThirdPersonPtr();
+		if (g_pClientCamThirdPerson && !IsBadWritePtr(g_pClientCamThirdPerson, sizeof(int)))
+			*g_pClientCamThirdPerson = 1;
+	}
+
+	if (gExportfuncs.V_CalcRefdef)
+		gExportfuncs.V_CalcRefdef(pparams);
+
+	if (bEndScreen)
+	{
+		EnsureClientCamThirdPersonPtr();
+		if (g_pClientCamThirdPerson && !IsBadWritePtr(g_pClientCamThirdPerson, sizeof(int)))
+			*g_pClientCamThirdPerson = 1;
+		ValorantEndScreen_CalcRefdef(pparams);
+	}
+}
+
+int HUD_CL_IsThirdPerson(void)
+{
+	if (ValorantEndScreen_IsActive())
+	{
+		EnsureClientCamThirdPersonPtr();
+		if (g_pClientCamThirdPerson && !IsBadWritePtr(g_pClientCamThirdPerson, sizeof(int)))
+			*g_pClientCamThirdPerson = 1;
+		return 1;
+	}
+
+	if (gExportfuncs.CL_IsThirdPerson)
+		return gExportfuncs.CL_IsThirdPerson();
+
+	return 0;
 }

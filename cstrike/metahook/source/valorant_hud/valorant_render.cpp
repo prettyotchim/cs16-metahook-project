@@ -1,6 +1,7 @@
 #include <metahook.h>
 #include <cvardef.h>
 #include <cl_entity.h>
+#include <triangleapi.h>
 #include "valorant_hud.h"
 #include "valorant_render.h"
 #include "valorant_gui.h"
@@ -511,7 +512,48 @@ static void DrawDeathmatchTopBar(ImDrawList* drawList, float screenW, float scal
 	{
 		char timerStr[32];
 		int remaining = 0;
-		if (g_HUDState.bombPlanted)
+		bool isRetakeTimer = g_HUDState.retake.active;
+		bool isUrgent = false;
+		ImU32 colTimerOverride = 0;
+		ImU32 colCapsuleBorder = IM_COL32(255, 255, 255, 45);
+
+		if (isRetakeTimer)
+		{
+			float rElapsed = curTime - g_HUDState.retake.lastUpdateTime;
+			if (rElapsed < 0.0f) rElapsed = 0.0f;
+			float bombRem = (g_HUDState.retake.state == 1) ? (g_HUDState.retake.bombLeft - rElapsed) : g_HUDState.retake.bombLeft;
+			if (bombRem < 0.0f) bombRem = 0.0f;
+
+			if (g_HUDState.retake.state == 1)
+			{
+				if (bombRem < 10.0f)
+				{
+					snprintf(timerStr, sizeof(timerStr), "%.1f", bombRem);
+					isUrgent = true;
+					float pulse = 0.65f + 0.35f * sinf(curTime * 10.0f);
+					colTimerOverride = IM_COL32(255, 75, 95, 255);
+					colCapsuleBorder = IM_COL32(255, 75, 95, (int)(180.0f * pulse));
+				}
+				else
+				{
+					int sec = (int)ceilf(bombRem);
+					snprintf(timerStr, sizeof(timerStr), "0:%02d", sec);
+					colTimerOverride = IM_COL32(255, 210, 95, 250);
+					colCapsuleBorder = IM_COL32(255, 190, 75, 95);
+				}
+			}
+			else if (g_HUDState.retake.state == 2)
+			{
+				snprintf(timerStr, sizeof(timerStr), "END");
+				colTimerOverride = IM_COL32(255, 215, 0, 240);
+			}
+			else
+			{
+				snprintf(timerStr, sizeof(timerStr), "0:25");
+				colTimerOverride = IM_COL32(215, 228, 245, 235);
+			}
+		}
+		else if (g_HUDState.bombPlanted)
 		{
 			snprintf(timerStr, sizeof(timerStr), "C4");
 		}
@@ -555,15 +597,16 @@ static void DrawDeathmatchTopBar(ImDrawList* drawList, float screenW, float scal
 			ImVec2(tCapsuleX + tCapsuleW, tCapsuleY + tCapsuleH + 2.0f * scale),
 			IM_COL32(0, 0, 0, 110), 4.0f * scale);
 
-		// Dark frosted fill
+		// Dark frosted fill (subtle crimson tint when Retake C4 < 10s)
+		ImU32 colCapsuleBg = isUrgent ? IM_COL32(36, 14, 20, 240) : IM_COL32(14, 19, 28, 235);
 		drawList->AddRectFilled(ImVec2(tCapsuleX, tCapsuleY),
 			ImVec2(tCapsuleX + tCapsuleW, tCapsuleY + tCapsuleH),
-			IM_COL32(14, 19, 28, 235), 4.0f * scale);
+			colCapsuleBg, 4.0f * scale);
 
 		// Subtle border
 		drawList->AddRect(ImVec2(tCapsuleX, tCapsuleY),
 			ImVec2(tCapsuleX + tCapsuleW, tCapsuleY + tCapsuleH),
-			IM_COL32(255, 255, 255, 45), 4.0f * scale, 0, 1.0f * scale);
+			colCapsuleBorder, 4.0f * scale, 0, 1.0f * scale);
 
 		// Subtle connector tick from chevron tip to the timer capsule
 		drawList->AddLine(ImVec2(cx, chevY + chevH), ImVec2(cx, tCapsuleY),
@@ -573,8 +616,9 @@ static void DrawDeathmatchTopBar(ImDrawList* drawList, float screenW, float scal
 		if (fTimer)
 		{
 			ImVec2 tSz = fTimer->CalcTextSizeA(fTimer->FontSize, FLT_MAX, 0.0f, timerStr);
-			ImU32 colTimer = (remaining <= 10 && !g_HUDState.bombPlanted && g_HUDState.roundTimeSeconds > 0 && g_HUDState.roundTimeSeconds <= 3600)
-				? IM_COL32(255, 75, 95, 255) : IM_COL32(235, 240, 250, 240);
+			ImU32 colTimer = colTimerOverride ? colTimerOverride
+				: ((remaining <= 10 && !g_HUDState.bombPlanted && g_HUDState.roundTimeSeconds > 0 && g_HUDState.roundTimeSeconds <= 3600)
+					? IM_COL32(255, 75, 95, 255) : IM_COL32(235, 240, 250, 240));
 			drawList->AddText(fTimer, fTimer->FontSize,
 				ImVec2(cx - tSz.x * 0.5f, tCapsuleY + (tCapsuleH - tSz.y) * 0.5f), colTimer, timerStr);
 		}
@@ -1382,6 +1426,184 @@ static void DrawCombatReport(ImDrawList* drawList, float screenW, float screenH,
 		{
 			drawList->AddText(g_pFontTiny, g_pFontTiny->FontSize, ImVec2(kwX, kwY), IM_COL32(255, 70, 85, aText), "HEADSHOT");
 		}
+	}
+}
+
+// 6.5. MODE & BOUNTY STATUS PILLS (VIP Bounty, Retake, Escalation)
+static void DrawModePillFrame(ImDrawList* drawList, float x, float y, float w, float h, float scale, ImU32 accentCol, ImU32 borderCol)
+{
+	float r = 6.0f * scale;
+	drawList->AddRectFilled(ImVec2(x, y + 2.0f * scale), ImVec2(x + w, y + h + 2.0f * scale), IM_COL32(0, 0, 0, 105), r);
+	drawList->AddRectFilled(ImVec2(x, y), ImVec2(x + w, y + h), IM_COL32(14, 19, 28, 228), r);
+	drawList->AddRect(ImVec2(x, y), ImVec2(x + w, y + h), borderCol, r, 0, 1.0f * scale);
+	drawList->AddRectFilled(ImVec2(x, y + 3.0f * scale), ImVec2(x + 3.0f * scale, y + h - 3.0f * scale), accentCol, 1.5f * scale);
+}
+
+static void DrawModeStatusPills(ImDrawList* drawList, float screenW, float screenH, float scale, float curTime)
+{
+	(void)screenH;
+	ImFont* fHead = g_pFontCS2Header ? g_pFontCS2Header : (g_pFontSmall ? g_pFontSmall : g_pFontTiny);
+	ImFont* fSub  = g_pFontCS2Sub ? g_pFontCS2Sub : fHead;
+	if (!fHead)
+		return;
+
+	float cx = screenW * 0.5f;
+	float curY = (vh_dm_topbar && vh_dm_topbar->value > 0.0f && vh_dm_timer && vh_dm_timer->value > 0.0f)
+		? (118.0f * scale)
+		: (96.0f * scale);
+
+	// 1. VIP BOUNTY PILL
+	if (g_HUDState.vipBounty.active)
+	{
+		float elapsed = curTime - g_HUDState.vipBounty.lastUpdateTime;
+		if (elapsed < 0.0f) elapsed = 0.0f;
+		float rem = g_HUDState.vipBounty.timeLeft - elapsed;
+		if (rem < 0.0f) rem = 0.0f;
+		float maxT = (g_HUDState.vipBounty.maxTime > 0.1f) ? g_HUDState.vipBounty.maxTime : 14.0f;
+		float pct = (g_HUDState.vipBounty.targetEnt > 0) ? (rem / maxT) : 0.0f;
+		if (pct < 0.0f) pct = 0.0f;
+		if (pct > 1.0f) pct = 1.0f;
+
+		char leftStr[32];
+		char midStr[24];
+		char rightStr[32];
+		snprintf(leftStr, sizeof(leftStr), "BOUNTY x%d", g_HUDState.vipBounty.streak);
+		if (g_HUDState.vipBounty.targetEnt > 0)
+			snprintf(midStr, sizeof(midStr), "%.1fs", rem);
+		else
+			snprintf(midStr, sizeof(midStr), "WAIT");
+		snprintf(rightStr, sizeof(rightStr), "REC: %d", g_HUDState.vipBounty.mapRecord);
+
+		ImVec2 szL = fHead->CalcTextSizeA(fHead->FontSize, FLT_MAX, 0.0f, leftStr);
+		ImVec2 szM = fHead->CalcTextSizeA(fHead->FontSize, FLT_MAX, 0.0f, midStr);
+		ImVec2 szR = fSub->CalcTextSizeA(fSub->FontSize, FLT_MAX, 0.0f, rightStr);
+
+		float padX = 12.0f * scale;
+		float gap = 14.0f * scale;
+		float pillW = padX * 2.0f + szL.x + szM.x + szR.x + gap * 2.0f;
+		if (pillW < 230.0f * scale) pillW = 230.0f * scale;
+		float pillH = 32.0f * scale;
+		float pillX = cx - pillW * 0.5f;
+
+		ImU32 colGold = IM_COL32(255, 215, 0, 245);
+		DrawModePillFrame(drawList, pillX, curY, pillW, pillH, scale, colGold, IM_COL32(255, 215, 0, 95));
+
+		float textY = curY + 5.0f * scale;
+		drawList->AddText(fHead, fHead->FontSize, ImVec2(pillX + padX, textY), colGold, leftStr);
+
+		ImU32 colTimer = (g_HUDState.vipBounty.targetEnt > 0 && rem <= 3.0f) ? IM_COL32(255, 110, 90, 255) : IM_COL32(245, 248, 255, 245);
+		drawList->AddText(fHead, fHead->FontSize, ImVec2(cx - szM.x * 0.5f, textY), colTimer, midStr);
+
+		drawList->AddText(fSub, fSub->FontSize, ImVec2(pillX + pillW - padX - szR.x, textY + (szL.y - szR.y) * 0.5f), IM_COL32(195, 208, 225, 225), rightStr);
+
+		// Thin gold countdown bar
+		float barX = pillX + 10.0f * scale;
+		float barW = pillW - 20.0f * scale;
+		float barH = 3.0f * scale;
+		float barY = curY + pillH - 6.0f * scale;
+		drawList->AddRectFilled(ImVec2(barX, barY), ImVec2(barX + barW, barY + barH), IM_COL32(30, 38, 52, 220), 1.5f * scale);
+		if (pct > 0.005f)
+		{
+			drawList->AddRectFilled(ImVec2(barX, barY), ImVec2(barX + barW * pct, barY + barH), colGold, 1.5f * scale);
+		}
+
+		curY += pillH + 6.0f * scale;
+	}
+
+	// 2. SOLO FAST RETAKE PILL (C4 countdown now lives in the main top timer capsule)
+	if (g_HUDState.retake.active)
+	{
+		float elapsed = curTime - g_HUDState.retake.lastUpdateTime;
+		if (elapsed < 0.0f) elapsed = 0.0f;
+		float bombRem = (g_HUDState.retake.state == 1) ? (g_HUDState.retake.bombLeft - elapsed) : g_HUDState.retake.bombLeft;
+		if (bombRem < 0.0f) bombRem = 0.0f;
+
+		ImU32 accentCol = IM_COL32(0, 245, 212, 240);
+		if (g_HUDState.retake.state == 1 && bombRem > 0.0f && bombRem <= 10.0f)
+			accentCol = IM_COL32(255, 75, 95, 245);
+		else if (g_HUDState.retake.state == 2)
+			accentCol = IM_COL32(255, 215, 0, 240);
+
+		char siteStr[32];
+		char botsStr[24];
+		char wsStr[32];
+		snprintf(siteStr, sizeof(siteStr), "RETAKE SITE %s", g_HUDState.retake.site[0] ? g_HUDState.retake.site : "A");
+		snprintf(botsStr, sizeof(botsStr), "%d ALIVE", g_HUDState.retake.aliveBots);
+		snprintf(wsStr, sizeof(wsStr), "W:%d  STR:%d", g_HUDState.retake.wins, g_HUDState.retake.streak);
+
+		ImVec2 szSite = fHead->CalcTextSizeA(fHead->FontSize, FLT_MAX, 0.0f, siteStr);
+		ImVec2 szBots = fHead->CalcTextSizeA(fHead->FontSize, FLT_MAX, 0.0f, botsStr);
+		ImVec2 szWS   = fSub->CalcTextSizeA(fSub->FontSize, FLT_MAX, 0.0f, wsStr);
+
+		float padX = 12.0f * scale;
+		float gap = 12.0f * scale;
+		float pillW = padX * 2.0f + szSite.x + szBots.x + szWS.x + gap * 2.0f;
+		float pillH = 26.0f * scale;
+		float pillX = cx - pillW * 0.5f;
+
+		DrawModePillFrame(drawList, pillX, curY, pillW, pillH, scale, accentCol, IM_COL32(255, 255, 255, 42));
+
+		float xPos = pillX + padX;
+		float textY = curY + (pillH - szSite.y) * 0.5f;
+		drawList->AddText(fHead, fHead->FontSize, ImVec2(xPos, textY), accentCol, siteStr);
+		xPos += szSite.x + gap;
+
+		drawList->AddText(fHead, fHead->FontSize, ImVec2(xPos, textY), IM_COL32(235, 240, 250, 240), botsStr);
+		xPos += szBots.x + gap;
+
+		drawList->AddText(fSub, fSub->FontSize, ImVec2(xPos, curY + (pillH - szWS.y) * 0.5f), IM_COL32(190, 205, 225, 230), wsStr);
+
+		curY += pillH + 6.0f * scale;
+	}
+
+	// 4. ESCALATION PILL
+	if (g_HUDState.escalation.active)
+	{
+		ImU32 accentCol = IM_COL32(0, 245, 212, 240);
+		if (g_HUDState.escalation.state == 2)
+			accentCol = IM_COL32(255, 215, 0, 240);
+		else if (g_HUDState.escalation.state == 0)
+			accentCol = IM_COL32(140, 158, 185, 220);
+
+		char waveStr[24];
+		char leftStr[24];
+		char streakStr[24];
+		char bestStr[24];
+		snprintf(waveStr, sizeof(waveStr), "WAVE 1v%d", g_HUDState.escalation.wave);
+		if (g_HUDState.escalation.state == 2)
+			snprintf(leftStr, sizeof(leftStr), "CLEAR");
+		else
+			snprintf(leftStr, sizeof(leftStr), "%d LEFT", g_HUDState.escalation.aliveBots);
+		snprintf(streakStr, sizeof(streakStr), "STREAK %d", g_HUDState.escalation.streak);
+		snprintf(bestStr, sizeof(bestStr), "BEST %d", g_HUDState.escalation.bestStreak);
+
+		ImVec2 szW = fHead->CalcTextSizeA(fHead->FontSize, FLT_MAX, 0.0f, waveStr);
+		ImVec2 szL = fHead->CalcTextSizeA(fHead->FontSize, FLT_MAX, 0.0f, leftStr);
+		ImVec2 szS = fSub->CalcTextSizeA(fSub->FontSize, FLT_MAX, 0.0f, streakStr);
+		ImVec2 szB = fSub->CalcTextSizeA(fSub->FontSize, FLT_MAX, 0.0f, bestStr);
+
+		float padX = 12.0f * scale;
+		float gap = 12.0f * scale;
+		float pillW = padX * 2.0f + szW.x + szL.x + szS.x + szB.x + gap * 3.0f;
+		float pillH = 28.0f * scale;
+		float pillX = cx - pillW * 0.5f;
+
+		DrawModePillFrame(drawList, pillX, curY, pillW, pillH, scale, accentCol, IM_COL32(255, 255, 255, 42));
+
+		float xPos = pillX + padX;
+		float textY = curY + (pillH - szW.y) * 0.5f;
+		drawList->AddText(fHead, fHead->FontSize, ImVec2(xPos, textY), accentCol, waveStr);
+		xPos += szW.x + gap;
+
+		drawList->AddText(fHead, fHead->FontSize, ImVec2(xPos, textY), IM_COL32(240, 245, 255, 245), leftStr);
+		xPos += szL.x + gap;
+
+		drawList->AddText(fSub, fSub->FontSize, ImVec2(xPos, curY + (pillH - szS.y) * 0.5f), IM_COL32(210, 222, 238, 235), streakStr);
+		xPos += szS.x + gap;
+
+		drawList->AddText(fSub, fSub->FontSize, ImVec2(xPos, curY + (pillH - szB.y) * 0.5f), IM_COL32(255, 215, 0, 225), bestStr);
+
+		curY += pillH + 6.0f * scale;
 	}
 }
 
@@ -2369,6 +2591,338 @@ void DrawCS2AllTimeScoreboard(float screenW, float screenH, float scale, float c
 	}
 }
 
+static void DrawCS2EndScreen(ImDrawList* drawList, float screenW, float screenH, float scale, float curTime)
+{
+	if (!g_HUDState.endScreen.active)
+		return;
+
+	const ValorantEndScreenState& es = g_HUDState.endScreen;
+	bool isPreview = (strcmp(es.nextMap, "PREVIEW") == 0);
+	float elapsed = curTime - es.startTime;
+	if (elapsed < 0.0f) elapsed = 0.0f;
+	float timeLeft = es.duration - elapsed;
+	if (timeLeft < 0.0f) timeLeft = 0.0f;
+	float progress = (es.duration > 0.0f) ? (timeLeft / es.duration) : 0.0f;
+	if (progress < 0.0f) progress = 0.0f;
+	if (progress > 1.0f) progress = 1.0f;
+
+	// Subtle top & bottom cinema gradients for crisp readability
+	float topGradH = 140.0f * scale;
+	float botGradH = 220.0f * scale;
+	drawList->AddRectFilledMultiColor(
+		ImVec2(0, 0), ImVec2(screenW, topGradH),
+		IM_COL32(8, 12, 20, 175), IM_COL32(8, 12, 20, 175),
+		IM_COL32(8, 12, 20, 0), IM_COL32(8, 12, 20, 0));
+	drawList->AddRectFilledMultiColor(
+		ImVec2(0, screenH - botGradH), ImVec2(screenW, screenH),
+		IM_COL32(8, 12, 20, 0), IM_COL32(8, 12, 20, 0),
+		IM_COL32(8, 12, 20, 185), IM_COL32(8, 12, 20, 185));
+
+	// Fonts
+	ImFont* fTitle = g_pFontCS2Title ? g_pFontCS2Title : g_pFontMediumBold;
+	ImFont* fSub   = g_pFontCS2Sub ? g_pFontCS2Sub : g_pFontSmall;
+	ImFont* fRow   = g_pFontCS2Row ? g_pFontCS2Row : g_pFontSmall;
+	ImFont* fDig   = g_pFontCS2Digits ? g_pFontCS2Digits : g_pFontSmall;
+	ImFont* fHead  = g_pFontCS2Header ? g_pFontCS2Header : g_pFontTiny;
+	ImFont* fTiny  = g_pFontTiny ? g_pFontTiny : g_pFontSmall;
+
+	// Top centered match-end banner
+	const char* titleText = isPreview ? "ТОП-5 ИГРОКОВ" : "МАТЧ ОКОНЧЕН";
+	float centerX = screenW * 0.5f;
+	float titleY = 26.0f * scale;
+	if (fTitle)
+	{
+		float tFontSz = fTitle->FontSize * 1.25f;
+		ImVec2 tSz = fTitle->CalcTextSizeA(tFontSz, FLT_MAX, 0.0f, titleText);
+		float tx = centerX - tSz.x * 0.5f;
+		drawList->AddText(fTitle, tFontSz, ImVec2(tx + 2.0f * scale, titleY + 2.0f * scale), IM_COL32(0, 0, 0, 170), titleText);
+		drawList->AddText(fTitle, tFontSz, ImVec2(tx, titleY), IM_COL32(255, 255, 255, 255), titleText);
+
+		// Thin gold accent underline
+		float lineW = tSz.x * 0.55f;
+		float lineY = titleY + tSz.y + 4.0f * scale;
+		drawList->AddRectFilled(
+			ImVec2(centerX - lineW * 0.5f, lineY),
+			ImVec2(centerX + lineW * 0.5f, lineY + 2.0f * scale),
+			IM_COL32(245, 197, 24, 230), 1.0f * scale);
+
+		// Subtitle + countdown
+		char subBuf[128];
+		if (isPreview)
+			snprintf(subBuf, sizeof(subBuf), "Предпросмотр (/endscreen — выход)  •  %.0f сек", ceilf(timeLeft));
+		else
+			snprintf(subBuf, sizeof(subBuf), "Следующая карта: %s  •  %.0f сек", es.nextMap, ceilf(timeLeft));
+
+		if (fSub)
+		{
+			float sY = lineY + 8.0f * scale;
+			ImVec2 sSz = fSub->CalcTextSizeA(fSub->FontSize, FLT_MAX, 0.0f, subBuf);
+			drawList->AddText(fSub, fSub->FontSize, ImVec2(centerX - sSz.x * 0.5f + 1.0f, sY + 1.0f), IM_COL32(0, 0, 0, 150), subBuf);
+			drawList->AddText(fSub, fSub->FontSize, ImVec2(centerX - sSz.x * 0.5f, sY), IM_COL32(215, 224, 238, 240), subBuf);
+
+			// Minimal countdown bar
+			float barW = 220.0f * scale;
+			float barH = 3.0f * scale;
+			float barX = centerX - barW * 0.5f;
+			float barY = sY + sSz.y + 7.0f * scale;
+			drawList->AddRectFilled(ImVec2(barX, barY), ImVec2(barX + barW, barY + barH), IM_COL32(255, 255, 255, 45), 1.5f * scale);
+			drawList->AddRectFilled(ImVec2(barX, barY), ImVec2(barX + barW * progress, barY + barH), IM_COL32(245, 197, 24, 235), 1.5f * scale);
+		}
+	}
+
+	// Project each Top-5 player's feet position to screen space
+	cl_entity_t* pLocal = gEngfuncs.GetLocalPlayer();
+	int localIdx = pLocal ? pLocal->index : -1;
+
+	struct ProjectedCard
+	{
+		int rank; // 0..4
+		int playerId;
+		float sx, sy;
+		float distSq;
+		int frags;
+		int deaths;
+		bool valid;
+	};
+
+	ProjectedCard cards[ENDSCREEN_MAX_SLOTS];
+	int cardCount = 0;
+	for (int i = 0; i < es.count && i < ENDSCREEN_MAX_SLOTS; i++)
+	{
+		const ValorantEndScreenSlot& slot = es.slots[i];
+		float feetWorld[3] = { slot.origin[0], slot.origin[1], slot.origin[2] + 2.0f };
+		float ndc[3] = { 0 };
+		bool ok = false;
+		if (gEngfuncs.pTriAPI && gEngfuncs.pTriAPI->WorldToScreen)
+		{
+			if (gEngfuncs.pTriAPI->WorldToScreen(feetWorld, ndc) == 0)
+			{
+				ok = true;
+			}
+		}
+
+		ProjectedCard c;
+		c.rank = i;
+		c.playerId = slot.playerId;
+		c.frags = slot.frags;
+		c.deaths = slot.deaths;
+		c.sx = (1.0f + ndc[0]) * 0.5f * screenW;
+		c.sy = (1.0f - ndc[1]) * 0.5f * screenH;
+		float dx = feetWorld[0] - es.camOrigin[0];
+		float dy = feetWorld[1] - es.camOrigin[1];
+		float dz = feetWorld[2] - es.camOrigin[2];
+		c.distSq = dx * dx + dy * dy + dz * dz;
+		c.valid = ok;
+		cards[cardCount++] = c;
+	}
+
+	// Sort back-to-front so closer MVP card renders cleanly on top
+	for (int a = 0; a < cardCount - 1; a++)
+	{
+		for (int b = a + 1; b < cardCount; b++)
+		{
+			if (cards[b].distSq > cards[a].distSq)
+			{
+				ProjectedCard tmp = cards[a];
+				cards[a] = cards[b];
+				cards[b] = tmp;
+			}
+		}
+	}
+
+	// Draw CS2-style player cards anchored right under each player's feet
+	float cardW = 166.0f * scale;
+	float cardH = 58.0f * scale;
+	float pad = 8.0f * scale;
+	float avSize = cardH - pad * 2.0f;
+
+	for (int i = 0; i < cardCount; i++)
+	{
+		const ProjectedCard& c = cards[i];
+		if (!c.valid) continue;
+
+		// Gentle vertical anchor right below feet
+		float cx = c.sx - cardW * 0.5f;
+		float cy = c.sy + 14.0f * scale;
+
+		// Keep cards inside screen margins
+		float margin = 14.0f * scale;
+		if (cx < margin) cx = margin;
+		if (cx + cardW > screenW - margin) cx = screenW - margin - cardW;
+		if (cy + cardH > screenH - margin) cy = screenH - margin - cardH;
+		if (cy < 90.0f * scale) cy = 90.0f * scale;
+
+		bool isMvp = (c.rank == 0);
+		bool isLocal = (c.playerId == localIdx);
+
+		// Lookup player name & team
+		char playerName[64] = { 0 };
+		hud_player_info_t pinfo;
+		memset(&pinfo, 0, sizeof(pinfo));
+		if (gEngfuncs.pfnGetPlayerInfo)
+			gEngfuncs.pfnGetPlayerInfo(c.playerId, &pinfo);
+		if (pinfo.name && pinfo.name[0])
+			strncpy(playerName, pinfo.name, sizeof(playerName) - 1);
+		else if (c.playerId >= 1 && c.playerId < MAX_PLAYERS && g_HUDState.players[c.playerId].name[0])
+			strncpy(playerName, g_HUDState.players[c.playerId].name, sizeof(playerName) - 1);
+		else
+			snprintf(playerName, sizeof(playerName), "Player %d", c.playerId);
+
+		int team = (c.playerId >= 1 && c.playerId < MAX_PLAYERS) ? g_HUDState.players[c.playerId].team : 0;
+		ImU32 accentCol = isMvp ? IM_COL32(245, 197, 24, 255) :
+			((team == 2) ? IM_COL32(93, 156, 236, 255) : IM_COL32(240, 168, 48, 255));
+		ImU32 bgCol = isMvp ? IM_COL32(18, 22, 30, 225) : IM_COL32(14, 18, 26, 210);
+		ImU32 borderCol = isMvp ? IM_COL32(245, 197, 24, 175) :
+			(isLocal ? IM_COL32(255, 215, 0, 180) : IM_COL32(255, 255, 255, 42));
+
+		// Subtle anchor tick pointing to the player's feet
+		drawList->AddLine(
+			ImVec2(c.sx, c.sy + 2.0f * scale),
+			ImVec2(c.sx, cy),
+			isMvp ? IM_COL32(245, 197, 24, 140) : IM_COL32(255, 255, 255, 70),
+			1.5f * scale);
+		drawList->AddCircleFilled(ImVec2(c.sx, c.sy + 2.0f * scale), 2.5f * scale, accentCol);
+
+		// Soft drop shadow
+		drawList->AddRectFilled(
+			ImVec2(cx + 2.0f * scale, cy + 4.0f * scale),
+			ImVec2(cx + cardW + 2.0f * scale, cy + cardH + 4.0f * scale),
+			IM_COL32(0, 0, 0, 110), 6.0f * scale);
+
+		// Card body
+		drawList->AddRectFilled(ImVec2(cx, cy), ImVec2(cx + cardW, cy + cardH), bgCol, 6.0f * scale);
+		drawList->AddRect(ImVec2(cx, cy), ImVec2(cx + cardW, cy + cardH), borderCol, 6.0f * scale, 0, isMvp ? 1.6f * scale : 1.0f * scale);
+
+		// Top colored accent stripe
+		drawList->AddRectFilled(
+			ImVec2(cx + 1.0f * scale, cy),
+			ImVec2(cx + cardW - 1.0f * scale, cy + 3.0f * scale),
+			accentCol, 6.0f * scale, ImDrawFlags_RoundCornersTop);
+
+		// Avatar box
+		float avX = cx + pad;
+		float avY = cy + pad + 1.0f * scale;
+		bool isBotDetected = false;
+		GLuint avTex = ValorantHUD_GetPlayerAvatar(c.playerId, &isBotDetected);
+
+		if (isBotDetected)
+		{
+			drawList->AddRectFilled(ImVec2(avX, avY), ImVec2(avX + avSize, avY + avSize),
+				IM_COL32(70, 78, 92, 255), 4.0f * scale);
+			if (fHead)
+			{
+				ImVec2 qSz = fHead->CalcTextSizeA(fHead->FontSize * 1.15f, FLT_MAX, 0.0f, "?");
+				drawList->AddText(fHead, fHead->FontSize * 1.15f,
+					ImVec2(avX + (avSize - qSz.x) * 0.5f, avY + 2.0f * scale),
+					IM_COL32(230, 236, 245, 255), "?");
+			}
+			if (fTiny)
+			{
+				ImVec2 bSz = fTiny->CalcTextSizeA(fTiny->FontSize * 0.85f, FLT_MAX, 0.0f, "BOT");
+				drawList->AddText(fTiny, fTiny->FontSize * 0.85f,
+					ImVec2(avX + (avSize - bSz.x) * 0.5f, avY + avSize - bSz.y - 2.0f * scale),
+					IM_COL32(205, 214, 228, 255), "BOT");
+			}
+		}
+		else if (avTex != 0)
+		{
+			drawList->AddImageRounded((ImTextureID)(intptr_t)avTex,
+				ImVec2(avX, avY), ImVec2(avX + avSize, avY + avSize),
+				ImVec2(0, 0), ImVec2(1, 1), IM_COL32(255, 255, 255, 255), 4.0f * scale);
+		}
+		else
+		{
+			drawList->AddRectFilled(ImVec2(avX, avY), ImVec2(avX + avSize, avY + avSize),
+				IM_COL32(60, 70, 86, 255), 4.0f * scale);
+			if (fHead)
+			{
+				ImVec2 qSz = fHead->CalcTextSizeA(fHead->FontSize * 1.1f, FLT_MAX, 0.0f, "?");
+				drawList->AddText(fHead, fHead->FontSize * 1.1f,
+					ImVec2(avX + (avSize - qSz.x) * 0.5f, avY + (avSize - qSz.y) * 0.5f),
+					IM_COL32(225, 232, 242, 255), "?");
+			}
+		}
+
+		// Avatar frame
+		drawList->AddRect(ImVec2(avX, avY), ImVec2(avX + avSize, avY + avSize),
+			isMvp ? IM_COL32(245, 197, 24, 220) : IM_COL32(255, 255, 255, 70), 4.0f * scale, 0, 1.2f * scale);
+
+		// Right-side info column
+		float textX = avX + avSize + 8.0f * scale;
+		float maxTextW = (cx + cardW - pad) - textX;
+
+		// Rank badge in top-right corner
+		char rankStr[8];
+		snprintf(rankStr, sizeof(rankStr), "#%d", c.rank + 1);
+		float rankW = 0.0f;
+		if (fTiny)
+		{
+			ImVec2 rSz = fTiny->CalcTextSizeA(fTiny->FontSize, FLT_MAX, 0.0f, rankStr);
+			rankW = rSz.x + 6.0f * scale;
+			drawList->AddText(fTiny, fTiny->FontSize,
+				ImVec2(cx + cardW - pad - rSz.x, avY + 1.0f * scale),
+				isMvp ? IM_COL32(245, 197, 24, 255) : IM_COL32(165, 178, 198, 220),
+				rankStr);
+		}
+
+		// Truncate nickname cleanly if needed
+		float nameMaxW = maxTextW - rankW;
+		char dispName[64];
+		strncpy(dispName, playerName, sizeof(dispName) - 1);
+		dispName[sizeof(dispName) - 1] = '\0';
+		if (fRow && nameMaxW > 12.0f)
+		{
+			float fSz = fRow->FontSize;
+			ImVec2 nSz = fRow->CalcTextSizeA(fSz, FLT_MAX, 0.0f, dispName);
+			if (nSz.x > nameMaxW)
+			{
+				size_t len = strlen(dispName);
+				while (len > 2)
+				{
+					// Step back UTF-8 continuation bytes
+					len--;
+					while (len > 0 && ((unsigned char)dispName[len] & 0xC0) == 0x80)
+						len--;
+					dispName[len] = '\0';
+					char tmp[68];
+					snprintf(tmp, sizeof(tmp), "%s...", dispName);
+					if (fRow->CalcTextSizeA(fSz, FLT_MAX, 0.0f, tmp).x <= nameMaxW)
+					{
+						strncpy(dispName, tmp, sizeof(dispName) - 1);
+						dispName[sizeof(dispName) - 1] = '\0';
+						break;
+					}
+				}
+			}
+			drawList->AddText(fRow, fSz, ImVec2(textX, avY + 0.5f * scale),
+				isMvp ? IM_COL32(255, 248, 220, 255) : IM_COL32(242, 246, 252, 255), dispName);
+		}
+
+		// Kills / Deaths row
+		float kdY = avY + avSize - (fDig ? fDig->FontSize : 14.0f * scale) + 1.0f * scale;
+		char killsBuf[16], deathsBuf[16];
+		snprintf(killsBuf, sizeof(killsBuf), "%d", c.frags);
+		snprintf(deathsBuf, sizeof(deathsBuf), "%d", c.deaths);
+		if (fDig)
+		{
+			float dSz = fDig->FontSize * 0.92f;
+			ImVec2 kSz = fDig->CalcTextSizeA(dSz, FLT_MAX, 0.0f, killsBuf);
+			ImVec2 sepSz = fDig->CalcTextSizeA(dSz, FLT_MAX, 0.0f, " / ");
+			drawList->AddText(fDig, dSz, ImVec2(textX, kdY), IM_COL32(255, 255, 255, 255), killsBuf);
+			drawList->AddText(fDig, dSz, ImVec2(textX + kSz.x, kdY), IM_COL32(130, 145, 168, 220), " / ");
+			drawList->AddText(fDig, dSz, ImVec2(textX + kSz.x + sepSz.x, kdY), IM_COL32(190, 200, 214, 235), deathsBuf);
+
+			if (fTiny)
+			{
+				ImVec2 lblSz = fTiny->CalcTextSizeA(fTiny->FontSize * 0.82f, FLT_MAX, 0.0f, "K / D");
+				drawList->AddText(fTiny, fTiny->FontSize * 0.82f,
+					ImVec2(cx + cardW - pad - lblSz.x, kdY + (dSz - lblSz.y) * 0.55f),
+					IM_COL32(145, 158, 178, 210), "K / D");
+			}
+		}
+	}
+}
+
 void ValorantRender_Draw(float time)
 {
 	SCREENINFO scrinfo;
@@ -2388,7 +2942,15 @@ void ValorantRender_Draw(float time)
 	ImGui_ImplWin32_NewFrame();
 	ImGui::NewFrame();
 
-	if (vh_enable && vh_enable->value > 0.0f)
+	if (ValorantEndScreen_IsActive())
+	{
+		ImDrawList* drawList = ImGui::GetBackgroundDrawList();
+		float screenW = (float)scrinfo.iWidth;
+		float screenH = (float)scrinfo.iHeight;
+		float curTime = gEngfuncs.GetClientTime();
+		DrawCS2EndScreen(drawList, screenW, screenH, scale, curTime);
+	}
+	else if (vh_enable && vh_enable->value > 0.0f)
 	{
 		ImDrawList* drawList = ImGui::GetBackgroundDrawList();
 
@@ -2420,10 +2982,13 @@ void ValorantRender_Draw(float time)
 
 		// 6. Combat Report (Death Damage Card)
 		DrawCombatReport(drawList, screenW, screenH, scale, curTime);
+
+		// 6.5. Mode & Bounty Status Pills (VIP Bounty, Retake, Escalation)
+		DrawModeStatusPills(drawList, screenW, screenH, scale, curTime);
 	}
 
-	// 7. Keybind Notice Overlay (always drawn when active)
-	if (g_KeyPrompt.active)
+	// 7. Keybind Notice Overlay (always drawn when active, hidden during endscreen)
+	if (g_KeyPrompt.active && !ValorantEndScreen_IsActive())
 	{
 		ImDrawList* drawList = ImGui::GetBackgroundDrawList();
 		float screenW = (float)scrinfo.iWidth;

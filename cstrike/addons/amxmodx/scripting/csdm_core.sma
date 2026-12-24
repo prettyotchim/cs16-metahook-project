@@ -6,6 +6,7 @@
 #include <fun>
 #include <cstrike>
 #include <nvault>
+#include <xs>
 
 #define PLUGIN "CSDM Core"
 #define VERSION "1.0"
@@ -59,6 +60,51 @@ new g_pCvarHeadshotSound;
 new g_pCvarKillVolume;
 new g_pCvarBotDifficulty;
 new g_pCvarArmsRace;
+new g_pCvarGameMode;
+new g_pCvarSmartSpawn;
+new g_pCvarHsRefill;
+new g_pCvarBotsPaused;
+new g_pCvarEndScreen;
+new g_pCvarEndScreenTime;
+
+// --- CS2 End-of-Match Top-5 Lineup ---
+#define TASK_ENDSCREEN_HOLD 777
+#define TASK_ENDSCREEN_END  778
+#define ENDSCREEN_MAX_SLOTS 5
+
+new bool:g_bEndScreenActive = false;
+new bool:g_bEndScreenPreview = false;
+new g_iEndScreenCount = 0;
+new g_iEndScreenSlots[ENDSCREEN_MAX_SLOTS];
+new Float:g_fEndScreenSlotPos[ENDSCREEN_MAX_SLOTS][3];
+new Float:g_fEndScreenSlotYaw[ENDSCREEN_MAX_SLOTS];
+new Float:g_fEndScreenCam[3];
+new Float:g_fEndScreenLook[3];
+new Float:g_fEndScreenOrigPos[33][3];
+new Float:g_fEndScreenOrigAng[33][3];
+new g_iEndScreenSavedEffects[33];
+new g_iEndScreenSavedSolid[33];
+new g_iEndScreenSavedMovetype[33];
+new g_iEndScreenSavedTakeDamage[33];
+new Float:g_fEndScreenSavedGravity[33];
+new g_szEndScreenNextMap[64];
+
+stock GetGameMode() {
+    return g_pCvarGameMode ? get_pcvar_num(g_pCvarGameMode) : get_cvar_num("amx_gamemode");
+}
+
+public plugin_natives() {
+    register_native("csdm_is_protected", "native_csdm_is_protected", 0);
+    register_native("csdm_get_player_weapons", "native_csdm_get_player_weapons", 0);
+}
+
+public native_csdm_is_protected(plugin_id, num_params) {
+    new id = get_param(1);
+    if (1 <= id <= 32) {
+        return g_bProtected[id] ? 1 : 0;
+    }
+    return 0;
+}
 
 new g_iDamageDealtLife[33][33];
 new g_iHitsDealtLife[33][33];
@@ -128,6 +174,19 @@ new g_iPrimarySelected[33];
 new g_iSecondarySelected[33];
 new bool:g_bAutoEquip[33];
 new bool:g_bHasWeaponsSelected[33];
+new bool:g_bM4A1Silencer[33];
+
+public native_csdm_get_player_weapons(plugin_id, num_params) {
+    new id = get_param(1);
+    if (1 <= id <= 32) {
+        set_param_byref(2, g_iPrimarySelected[id]);
+        set_param_byref(3, g_iSecondarySelected[id]);
+        return g_bHasWeaponsSelected[id] ? 1 : 0;
+    }
+    set_param_byref(2, 0);
+    set_param_byref(3, 0);
+    return 0;
+}
 
 // Оружия для меню
 new const g_szPrimaryNames[][] = { "M4A1", "AK-47", "AWP", "Scout", "FAMAS", "MP5", "M3 Super90" };
@@ -181,6 +240,12 @@ public plugin_init() {
     
     g_pCvarFFA = register_cvar("csdm_ffa", "0");
     g_pCvarArmsRace = register_cvar("csdm_armsrace", "0");
+    g_pCvarGameMode = register_cvar("amx_gamemode", "0");
+    g_pCvarSmartSpawn = register_cvar("csdm_smart_spawn", "1");
+    g_pCvarHsRefill = register_cvar("dm_hs_refill", "0");
+    g_pCvarBotsPaused = register_cvar("amx_bots_paused", "0");
+    g_pCvarEndScreen = register_cvar("csdm_endscreen", "1");
+    g_pCvarEndScreenTime = register_cvar("csdm_endscreen_time", "10.0");
     g_pCvarVisualSpawns = register_cvar("csdm_visual_spawns", "1");
     g_pCvarSpawnGlow = register_cvar("csdm_spawn_glow", "0");
     g_pCvarDamageIndicator = register_cvar("csdm_damage_indicator", "1");
@@ -198,6 +263,8 @@ public plugin_init() {
     g_pCvarShotgunBuff = register_cvar("csdm_shotgun_buff", "1");
     RegisterHam(Ham_Weapon_PrimaryAttack, "weapon_m3", "OnM3PrimaryAttack_Pre", 0);
     RegisterHam(Ham_Weapon_PrimaryAttack, "weapon_m3", "OnM3PrimaryAttack_Post", 1);
+
+    RegisterHam(Ham_Item_AddToPlayer, "weapon_m4a1", "OnM4A1_AddToPlayer_Post", 1);
     
     register_clcmd("amx_csdm_dmg_set_scatter", "cmd_csdm_set_scatter");
     register_clcmd("amx_csdm_set_volume", "cmd_csdm_set_volume");
@@ -234,18 +301,21 @@ public plugin_init() {
     register_clcmd("csdm_set_primary", "Cmd_SetPrimary_Ext");
     register_clcmd("csdm_set_secondary", "Cmd_SetSecondary_Ext");
     register_clcmd("csdm_set_weapons", "Cmd_SetWeapons_Ext");
+    register_clcmd("csdm_set_m4a1_silencer", "Cmd_SetM4A1Silencer_Ext");
     register_clcmd("csdm_toggle_gungame", "Cmd_ToggleGunGame_Ext");
     register_clcmd("csdm_set_gungame", "Cmd_SetGunGame_Ext");
     register_clcmd("csdm_set_visual_spawns", "Cmd_SetVisualSpawns_Ext");
+    register_concmd("csdm_set_smart_spawn", "Cmd_SetSmartSpawn_Ext");
+    register_concmd("dm_set_hs_refill", "Cmd_SetHsRefill_Ext");
     register_clcmd("csdm_reload_spawns", "Cmd_ReloadSpawns");
     register_clcmd("amx_csdm_gungame", "Cmd_ToggleGunGame_Ext");
     register_clcmd("say /gungame", "Cmd_ToggleGunGame_Ext");
     register_clcmd("say_team /gungame", "Cmd_ToggleGunGame_Ext");
     register_clcmd("say /gg", "Cmd_ToggleGunGame_Ext");
     register_clcmd("say_team /gg", "Cmd_ToggleGunGame_Ext");
-    register_clcmd("csdm_bot_add", "Cmd_BotAdd_Ext");
-    register_clcmd("csdm_bot_kick", "Cmd_BotKick_Ext");
-    register_clcmd("csdm_bot_kickall", "Cmd_BotKickAll_Ext");
+    register_concmd("csdm_bot_add", "Cmd_BotAdd_Ext");
+    register_concmd("csdm_bot_kick", "Cmd_BotKick_Ext");
+    register_concmd("csdm_bot_kickall", "Cmd_BotKickAll_Ext");
     register_clcmd("say /botadd", "Cmd_BotAdd_Ext");
     register_clcmd("say /botkick", "Cmd_BotKick_Ext");
     register_clcmd("say /botkickall", "Cmd_BotKickAll_Ext");
@@ -275,6 +345,9 @@ public plugin_init() {
     register_clcmd("spawn", "Cmd_Play");
     register_clcmd("say /play", "Cmd_Play");
     register_clcmd("say /spawn", "Cmd_Play");
+    register_clcmd("say /endscreen", "Cmd_EndScreenPreview");
+    register_clcmd("say_team /endscreen", "Cmd_EndScreenPreview");
+    register_clcmd("amx_endscreen", "Cmd_EndScreenPreview");
 
     // Удаление целей карты для бесконечного раунда
     set_task(1.0, "Task_CleanMap");
@@ -325,37 +398,39 @@ public plugin_cfg() {
         server_exec();
     }
     
-    // Настраиваем сервер для CSDM (бесконечный раунд, FFA, отключение авто-казней)
-    set_cvar_num("mp_timelimit", 10);
-    set_cvar_num("mp_roundtime", 9);
-    set_cvar_num("mp_freezetime", 0);
-    set_cvar_num("mp_buytime", 0);
-    set_cvar_num("mp_freeforall", 1);
-    set_cvar_num("mp_tkpunish", 0);
-    set_cvar_num("mp_autokick", 0);
-    set_cvar_num("mp_autoteambalance", 0);
-    set_cvar_num("mp_limitteams", 0);
-    set_cvar_num("mp_round_infinite", 1);
-    set_cvar_num("mp_kill_filled_spawn", 0);
-    if (cvar_exists("mp_weapondrop")) set_cvar_num("mp_weapondrop", 0);
-    if (cvar_exists("mp_ammodrop")) set_cvar_num("mp_ammodrop", 0);
-    
-    server_cmd("mp_roundtime 9");
-    server_cmd("mp_timelimit 10");
-    server_cmd("mp_freezetime 0");
-    server_cmd("mp_buytime 0");
-    server_cmd("mp_freeforall 1");
-    server_cmd("mp_tkpunish 0");
-    server_cmd("mp_autokick 0");
-    server_cmd("mp_autoteambalance 0");
-    server_cmd("mp_limitteams 0");
-    server_cmd("mp_round_infinite 1");
-    server_cmd("mp_kill_filled_spawn 0");
-    server_cmd("mp_weapondrop 0");
-    server_cmd("mp_ammodrop 0");
-    server_cmd("yb_csdm_mode %d", get_pcvar_num(g_pCvarFFA) ? 2 : 1);
-    server_cmd("yb_difficulty %d", get_pcvar_num(g_pCvarBotDifficulty));
-    server_cmd("mp_freezetime 0");
+    // Настраиваем сервер для CSDM только в режиме Deathmatch (amx_gamemode == 0)
+    if (GetGameMode() == 0) {
+        set_cvar_num("mp_timelimit", 10);
+        set_cvar_num("mp_roundtime", 9);
+        set_cvar_num("mp_freezetime", 0);
+        set_cvar_num("mp_buytime", 0);
+        set_cvar_num("mp_freeforall", 1);
+        set_cvar_num("mp_tkpunish", 0);
+        set_cvar_num("mp_autokick", 0);
+        set_cvar_num("mp_autoteambalance", 0);
+        set_cvar_num("mp_limitteams", 0);
+        set_cvar_num("mp_round_infinite", 1);
+        set_cvar_num("mp_kill_filled_spawn", 0);
+        if (cvar_exists("mp_weapondrop")) set_cvar_num("mp_weapondrop", 0);
+        if (cvar_exists("mp_ammodrop")) set_cvar_num("mp_ammodrop", 0);
+        
+        server_cmd("mp_roundtime 9");
+        server_cmd("mp_timelimit 10");
+        server_cmd("mp_freezetime 0");
+        server_cmd("mp_buytime 0");
+        server_cmd("mp_freeforall 1");
+        server_cmd("mp_tkpunish 0");
+        server_cmd("mp_autokick 0");
+        server_cmd("mp_autoteambalance 0");
+        server_cmd("mp_limitteams 0");
+        server_cmd("mp_round_infinite 1");
+        server_cmd("mp_kill_filled_spawn 0");
+        server_cmd("mp_weapondrop 0");
+        server_cmd("mp_ammodrop 0");
+        server_cmd("yb_csdm_mode %d", get_pcvar_num(g_pCvarFFA) ? 2 : 1);
+        server_cmd("yb_difficulty %d", get_pcvar_num(g_pCvarBotDifficulty));
+        server_cmd("mp_freezetime 0");
+    }
     
     // Загрузка кастомных спавнов
     if (!g_bHasCustomSpawns) {
@@ -449,6 +524,7 @@ public CleanMapBarriers() {
 }
 
 public Task_CleanMap() {
+    new gamemode = GetGameMode();
     new ent = -1;
     new const szRemoveEntities[][] = {
         "func_bomb_target", "info_bomb_target", "hostage_entity",
@@ -458,6 +534,10 @@ public Task_CleanMap() {
     };
     
     for (new i = 0; i < sizeof(szRemoveEntities); i++) {
+        // В режиме Retake (amx_gamemode == 1) сохраняем пленты C4
+        if (gamemode == 1 && (equal(szRemoveEntities[i], "func_bomb_target") || equal(szRemoveEntities[i], "info_bomb_target"))) {
+            continue;
+        }
         ent = -1;
         while ((ent = engfunc(EngFunc_FindEntityByString, ent, "classname", szRemoveEntities[i])) > 0) {
             engfunc(EngFunc_RemoveEntity, ent);
@@ -466,12 +546,21 @@ public Task_CleanMap() {
     
     CleanMapBarriers();
     
+    if (gamemode != 0) {
+        return;
+    }
+    
     // Блокируем естественное завершение раунда движком (дефолтный лимит 9 минут в CS 1.6)
     set_gamerules_int("CHalfLifeMultiplay", "m_iRoundTime", 99999);
     set_gamerules_int("CHalfLifeMultiplay", "m_iRoundTimeSecs", 99999);
     server_cmd("mp_freezetime 0");
-    server_cmd("yb_quota_mode fill");
-    server_cmd("yb_quota 9");
+    if (g_pCvarBotsPaused && get_pcvar_num(g_pCvarBotsPaused) > 0) {
+        server_cmd("yb_quota_mode normal");
+        server_cmd("yb_quota 0");
+    } else {
+        server_cmd("yb_quota_mode fill");
+        server_cmd("yb_quota 9");
+    }
     
     // Гарантируем 10 минут лимита на карте даже если серверные конфиги пытались перезаписать его
     if (get_cvar_num("mp_timelimit") != 10) {
@@ -491,6 +580,7 @@ public Task_CleanMap() {
 
 // Хук сетевого сообщения RoundTime: синхронизирует HUD-таймер раунда с временем карты (10:00 -> 0:00)
 public Message_RoundTime(msg_id, msg_dest, msg_entity) {
+    if (GetGameMode() != 0) return;
     if (get_cvar_num("mp_timelimit") > 0) {
         new timeleft = GetTimeRemaining();
         if (timeleft > 0) {
@@ -533,11 +623,18 @@ public plugin_end() {
     }
 }
 
+stock GetPlayerAuthKey(id, szOut[], maxLen) {
+    get_user_authid(id, szOut, maxLen);
+    if (equal(szOut, "STEAM_ID_LAN") || equal(szOut, "VALVE_ID_LAN") || !szOut[0]) {
+        copy(szOut, maxLen, "STEAM_0:1:841132893");
+    }
+}
+
 stock SaveCsdmSettings(id) {
     if (is_user_bot(id) || g_hVaultCsdm == INVALID_HANDLE) return;
     
     new szAuth[35], szKey[64], szVal[16];
-    get_user_authid(id, szAuth, charsmax(szAuth));
+    GetPlayerAuthKey(id, szAuth, charsmax(szAuth));
     
     formatex(szKey, charsmax(szKey), "%s_has_wpns", szAuth);
     nvault_set(g_hVaultCsdm, szKey, g_bHasWeaponsSelected[id] ? "1" : "0");
@@ -552,11 +649,16 @@ stock SaveCsdmSettings(id) {
     
     formatex(szKey, charsmax(szKey), "%s_auto", szAuth);
     nvault_set(g_hVaultCsdm, szKey, g_bAutoEquip[id] ? "1" : "0");
+
+    formatex(szKey, charsmax(szKey), "%s_m4silen", szAuth);
+    nvault_set(g_hVaultCsdm, szKey, g_bM4A1Silencer[id] ? "1" : "0");
 }
 
 public client_putinserver(id) {
+    g_bProtected[id] = false;
     g_bAutoEquip[id] = false;
     g_bHasWeaponsSelected[id] = false;
+    g_bM4A1Silencer[id] = false;
     g_iPrimarySelected[id] = 0;
     g_iSecondarySelected[id] = 0;
     g_iFakeTeam[id] = 0;
@@ -579,21 +681,21 @@ public client_putinserver(id) {
         // Load saved weapons and auto-equip setting from vault
         if (g_hVaultCsdm != INVALID_HANDLE) {
             new szAuth[35], szKey[64], szVal[16];
-            get_user_authid(id, szAuth, charsmax(szAuth));
+            GetPlayerAuthKey(id, szAuth, charsmax(szAuth));
+            
+            formatex(szKey, charsmax(szKey), "%s_prim", szAuth);
+            if (nvault_get(g_hVaultCsdm, szKey, szVal, charsmax(szVal))) {
+                g_iPrimarySelected[id] = clamp(str_to_num(szVal), 0, sizeof(g_szPrimaryEnts) - 1);
+            }
+            
+            formatex(szKey, charsmax(szKey), "%s_sec", szAuth);
+            if (nvault_get(g_hVaultCsdm, szKey, szVal, charsmax(szVal))) {
+                g_iSecondarySelected[id] = clamp(str_to_num(szVal), 0, sizeof(g_szSecondaryEnts) - 1);
+            }
             
             formatex(szKey, charsmax(szKey), "%s_has_wpns", szAuth);
             if (nvault_get(g_hVaultCsdm, szKey, szVal, charsmax(szVal)) && str_to_num(szVal)) {
                 g_bHasWeaponsSelected[id] = true;
-                
-                formatex(szKey, charsmax(szKey), "%s_prim", szAuth);
-                if (nvault_get(g_hVaultCsdm, szKey, szVal, charsmax(szVal))) {
-                    g_iPrimarySelected[id] = clamp(str_to_num(szVal), 0, sizeof(g_szPrimaryEnts) - 1);
-                }
-                
-                formatex(szKey, charsmax(szKey), "%s_sec", szAuth);
-                if (nvault_get(g_hVaultCsdm, szKey, szVal, charsmax(szVal))) {
-                    g_iSecondarySelected[id] = clamp(str_to_num(szVal), 0, sizeof(g_szSecondaryEnts) - 1);
-                }
                 
                 formatex(szKey, charsmax(szKey), "%s_auto", szAuth);
                 if (nvault_get(g_hVaultCsdm, szKey, szVal, charsmax(szVal))) {
@@ -602,14 +704,22 @@ public client_putinserver(id) {
                     g_bAutoEquip[id] = true;
                 }
             }
+
+            formatex(szKey, charsmax(szKey), "%s_m4silen", szAuth);
+            if (nvault_get(g_hVaultCsdm, szKey, szVal, charsmax(szVal))) {
+                g_bM4A1Silencer[id] = bool:str_to_num(szVal);
+            }
         }
     } else {
-        // Если подключился бот во время идущей игры, запускаем проверку для респавна
-        set_task(0.5, "Task_CheckBotSpawn", id + 200);
+        // Если подключился бот во время идущей игры (только в DM), запускаем проверку для респавна
+        if (GetGameMode() == 0) {
+            set_task(0.5, "Task_CheckBotSpawn", id + 200);
+        }
     }
 }
 
 public client_disconnected(id) {
+    g_bProtected[id] = false;
     g_KillCount[id] = 0;
     g_iArmsRaceWeapon[id] = -1;
     g_iArmsRaceKills[id] = 0;
@@ -642,6 +752,7 @@ public Message_ClCorpse(msg_id, msg_dest, msg_entity) {
 }
 
 public Task_CheckBotSpawn(taskid) {
+    if (GetGameMode() != 0) return;
     new id = taskid - 200;
     if (!is_user_connected(id) || is_user_alive(id)) return;
     
@@ -671,6 +782,7 @@ public Task_CheckBotSpawn(taskid) {
 }
 
 public Message_TeamInfo(msg_id, msg_dest, msg_entity) {
+    if (GetGameMode() != 0) return PLUGIN_CONTINUE;
     new id = get_msg_arg_int(1);
     if (!is_user_connected(id) || is_user_alive(id)) return PLUGIN_CONTINUE;
     
@@ -693,6 +805,8 @@ public OnPlayerKilled_Pre(victim, attacker, shouldgib) {
 }
 
 public OnPlayerKilled_Post(victim, attacker, shouldgib) {
+    g_bProtected[victim] = false;
+    if (GetGameMode() != 0) return;
     if (is_user_connected(victim)) {
         // Запускаем таймер респавна
         set_task(RESPAWN_DELAY, "Task_Respawn", victim);
@@ -706,7 +820,7 @@ public OnPlayerKilled_Post(victim, attacker, shouldgib) {
 }
 
 public Task_Respawn(id) {
-    if (g_bMapChanging) return;
+    if (g_bMapChanging || g_bEndScreenActive || GetGameMode() != 0) return;
     
     if (is_user_connected(id) && !is_user_alive(id)) {
         new CsTeams:team = cs_get_user_team(id);
@@ -902,6 +1016,7 @@ stock EquipArmsRaceWeapon(id, bool:preserveArmor = false) {
 
 public OnPlayerSpawn_Post(id) {
     if (!is_user_alive(id)) return;
+    if (g_bEndScreenActive) return;
     
     // Снимаем блокировку передвижения ReGameDLL даже при отсутствии ботов в раунде
     set_pev(id, pev_maxspeed, 250.0);
@@ -922,6 +1037,12 @@ public OnPlayerSpawn_Post(id) {
     g_PlayerSeries[id]++;
     if (g_PlayerSeries[id] > NUM_SERIES) {
         g_PlayerSeries[id] = 1;
+    }
+    
+    // В режимах Retake / Escalation (amx_gamemode != 0) CSDM уступает спавн, защиту и выдачу оружия
+    if (GetGameMode() != 0) {
+        g_bProtected[id] = false;
+        return;
     }
     
     // Синхронизация HUD-таймера раунда с временем карты при спавне
@@ -1005,7 +1126,7 @@ public OnResetMaxSpeed_Post(id) {
 
 // Событие обновления оружия у игрока (стрельба, смена оружия)
 public Event_CurWeapon(id) {
-    if (!is_user_alive(id)) return;
+    if (!is_user_alive(id) || GetGameMode() != 0) return;
     
     new weapon = read_data(2);
     // Игнорируем гранаты, нож и бомбу
@@ -1050,23 +1171,28 @@ public RemoveProtection(id) {
 }
 
 public OnPlayerTakeDamage_Pre(victim, inflictor, attacker, Float:damage, damagebits) {
-    // Если жертва под защитой, блокируем урон
-    if (g_bProtected[victim]) {
+    if (g_bEndScreenActive) {
         return HAM_SUPERCEDE;
     }
-    
-    if (get_pcvar_num(g_pCvarFFA)) {
-        if (is_user_connected(attacker) && victim != attacker) {
-            if (cs_get_user_team(victim) == cs_get_user_team(attacker)) {
-                g_iFakeTeam[victim] = get_pdata_int(victim, OFFSET_TEAM, EXTRA_OFFSET);
-                new fake_team = (g_iFakeTeam[victim] == 1) ? 2 : 1;
-                set_pdata_int(victim, OFFSET_TEAM, fake_team, EXTRA_OFFSET);
-            }
+    if (GetGameMode() == 0) {
+        // Если жертва под защитой, блокируем урон
+        if (g_bProtected[victim]) {
+            return HAM_SUPERCEDE;
         }
-    } else {
-        if (is_user_connected(attacker) && victim != attacker) {
-            if (cs_get_user_team(victim) == cs_get_user_team(attacker)) {
-                return HAM_SUPERCEDE;
+        
+        if (get_pcvar_num(g_pCvarFFA)) {
+            if (is_user_connected(attacker) && victim != attacker) {
+                if (cs_get_user_team(victim) == cs_get_user_team(attacker)) {
+                    g_iFakeTeam[victim] = get_pdata_int(victim, OFFSET_TEAM, EXTRA_OFFSET);
+                    new fake_team = (g_iFakeTeam[victim] == 1) ? 2 : 1;
+                    set_pdata_int(victim, OFFSET_TEAM, fake_team, EXTRA_OFFSET);
+                }
+            }
+        } else {
+            if (is_user_connected(attacker) && victim != attacker) {
+                if (cs_get_user_team(victim) == cs_get_user_team(attacker)) {
+                    return HAM_SUPERCEDE;
+                }
             }
         }
     }
@@ -1110,7 +1236,7 @@ public OnPlayerTakeDamage_Post(victim, inflictor, attacker, Float:damage, damage
 }
 
 public OnPlayerTraceAttack_Pre(victim, attacker, Float:damage, Float:direction[3], tracehandle, damagebits) {
-    if (get_pcvar_num(g_pCvarShotgunBuff) && is_user_alive(attacker) && is_user_alive(victim) && victim != attacker) {
+    if (GetGameMode() == 0 && get_pcvar_num(g_pCvarShotgunBuff) && is_user_alive(attacker) && is_user_alive(victim) && victim != attacker) {
         if ((damagebits & DMG_BULLET) && get_user_weapon(attacker) == CSW_M3) {
             new Float:vAttacker[3], Float:vVictim[3];
             pev(attacker, pev_origin, vAttacker);
@@ -1132,18 +1258,20 @@ public OnPlayerTraceAttack_Pre(victim, attacker, Float:damage, Float:direction[3
         }
     }
     
-    if (get_pcvar_num(g_pCvarFFA)) {
-        if (is_user_connected(attacker) && victim != attacker) {
-            if (cs_get_user_team(victim) == cs_get_user_team(attacker)) {
-                g_iFakeTeam[victim] = get_pdata_int(victim, OFFSET_TEAM, EXTRA_OFFSET);
-                new fake_team = (g_iFakeTeam[victim] == 1) ? 2 : 1;
-                set_pdata_int(victim, OFFSET_TEAM, fake_team, EXTRA_OFFSET);
+    if (GetGameMode() == 0) {
+        if (get_pcvar_num(g_pCvarFFA)) {
+            if (is_user_connected(attacker) && victim != attacker) {
+                if (cs_get_user_team(victim) == cs_get_user_team(attacker)) {
+                    g_iFakeTeam[victim] = get_pdata_int(victim, OFFSET_TEAM, EXTRA_OFFSET);
+                    new fake_team = (g_iFakeTeam[victim] == 1) ? 2 : 1;
+                    set_pdata_int(victim, OFFSET_TEAM, fake_team, EXTRA_OFFSET);
+                }
             }
-        }
-    } else {
-        if (is_user_connected(attacker) && victim != attacker) {
-            if (cs_get_user_team(victim) == cs_get_user_team(attacker)) {
-                return HAM_SUPERCEDE;
+        } else {
+            if (is_user_connected(attacker) && victim != attacker) {
+                if (cs_get_user_team(victim) == cs_get_user_team(attacker)) {
+                    return HAM_SUPERCEDE;
+                }
             }
         }
     }
@@ -1173,6 +1301,7 @@ public Fwd_CmdStart(id, uc_handle, seed) {
 // МОДУЛЬ: Смена команды
 // ----------------------------------------------------
 public Cmd_TeamChange(id) {
+    if (GetGameMode() != 0) return PLUGIN_CONTINUE;
     if (is_user_connected(id)) {
         new arg[16];
         read_argv(1, arg, charsmax(arg));
@@ -1203,6 +1332,7 @@ public Cmd_TeamChange(id) {
 
 public Cmd_Play(id) {
     if (!is_user_connected(id)) return PLUGIN_HANDLED;
+    if (GetGameMode() != 0) return PLUGIN_HANDLED;
     new CsTeams:team = cs_get_user_team(id);
     if (team != CS_TEAM_T && team != CS_TEAM_CT) {
         new tCount = 0, ctCount = 0;
@@ -1228,6 +1358,7 @@ public Cmd_Play(id) {
 }
 
 public Cmd_JoinClass(id) {
+    if (GetGameMode() != 0) return PLUGIN_CONTINUE;
     if (is_user_connected(id) && !is_user_alive(id)) {
         // Запускаем респавн с небольшой задержкой, чтобы движок успел перевести игрока в команду
         set_task(0.5, "Task_Respawn", id);
@@ -1300,6 +1431,7 @@ public ArmsRaceMenu_Handler(id, menu, item) {
 
 public Cmd_Guns(id) {
     if (!is_user_connected(id)) return PLUGIN_HANDLED;
+    if (GetGameMode() != 0) return PLUGIN_HANDLED;
     
     if (get_pcvar_num(g_pCvarArmsRace)) {
         ShowArmsRaceMenu(id);
@@ -1317,51 +1449,87 @@ public Cmd_Guns(id) {
 
 public Cmd_SetPrimary_Ext(id) {
     if (!is_user_connected(id)) return PLUGIN_HANDLED;
-    if (get_pcvar_num(g_pCvarArmsRace)) {
+    new gm = GetGameMode();
+    if (gm == 0 && get_pcvar_num(g_pCvarArmsRace)) {
         client_print(id, print_chat, "[CSDM] Выбор оружия недоступен в режиме 'Гонка вооружений'");
         return PLUGIN_HANDLED;
     }
     new arg[8];
     read_argv(1, arg, charsmax(arg));
     new p = str_to_num(arg);
-    if (p >= 0 && p < sizeof(g_szPrimaryEnts)) {
+    if (arg[0] && p >= 0 && p < sizeof(g_szPrimaryEnts)) {
         g_iPrimarySelected[id] = p;
         g_bHasWeaponsSelected[id] = true;
         g_bAutoEquip[id] = true;
         SaveCsdmSettings(id);
-        if (is_user_alive(id)) {
-            EquipPlayerAfterSelect(id, true, false);
+        if (gm == 0) {
+            if (is_user_alive(id)) {
+                EquipPlayerAfterSelect(id, true, false);
+            }
+            client_print(id, print_chat, "[CSDM] Выбрано основное оружие: %s", g_szPrimaryNames[p]);
         }
-        client_print(id, print_chat, "[CSDM] Выбрано основное оружие: %s", g_szPrimaryNames[p]);
     }
-    return PLUGIN_HANDLED;
+    return PLUGIN_CONTINUE;
 }
 
 public Cmd_SetSecondary_Ext(id) {
     if (!is_user_connected(id)) return PLUGIN_HANDLED;
-    if (get_pcvar_num(g_pCvarArmsRace)) {
+    new gm = GetGameMode();
+    if (gm == 0 && get_pcvar_num(g_pCvarArmsRace)) {
         client_print(id, print_chat, "[CSDM] Выбор оружия недоступен в режиме 'Гонка вооружений'");
         return PLUGIN_HANDLED;
     }
     new arg[8];
     read_argv(1, arg, charsmax(arg));
     new s = str_to_num(arg);
-    if (s >= 0 && s < sizeof(g_szSecondaryEnts)) {
+    if (arg[0] && s >= 0 && s < sizeof(g_szSecondaryEnts)) {
         g_iSecondarySelected[id] = s;
         g_bHasWeaponsSelected[id] = true;
         g_bAutoEquip[id] = true;
         SaveCsdmSettings(id);
-        if (is_user_alive(id)) {
-            EquipPlayerAfterSelect(id, false, true);
+        if (gm == 0) {
+            if (is_user_alive(id)) {
+                EquipPlayerAfterSelect(id, false, true);
+            }
+            client_print(id, print_chat, "[CSDM] Выбран пистолет: %s", g_szSecondaryNames[s]);
         }
-        client_print(id, print_chat, "[CSDM] Выбран пистолет: %s", g_szSecondaryNames[s]);
+    }
+    return PLUGIN_CONTINUE;
+}
+
+public OnM4A1_AddToPlayer_Post(ent, id) {
+    if (id < 1 || id > 32 || !is_user_connected(id) || is_user_bot(id)) return HAM_IGNORED;
+    if (!pev_valid(ent)) return HAM_IGNORED;
+    if (g_bM4A1Silencer[id]) {
+        cs_set_weapon_silen(ent, 1, 0);
+    }
+    return HAM_IGNORED;
+}
+
+public Cmd_SetM4A1Silencer_Ext(id) {
+    if (!is_user_connected(id)) return PLUGIN_HANDLED;
+    new arg[8];
+    read_argv(1, arg, charsmax(arg));
+    new bool:bEnable = (str_to_num(arg) != 0);
+    g_bM4A1Silencer[id] = bEnable;
+    SaveCsdmSettings(id);
+
+    if (is_user_alive(id)) {
+        new ent = find_ent_by_owner(-1, "weapon_m4a1", id);
+        if (pev_valid(ent)) {
+            cs_set_weapon_silen(ent, bEnable ? 1 : 0, 0);
+            if (get_user_weapon(id) == CSW_M4A1) {
+                ExecuteHamB(Ham_Item_Deploy, ent);
+            }
+        }
     }
     return PLUGIN_HANDLED;
 }
 
 public Cmd_SetWeapons_Ext(id) {
     if (!is_user_connected(id)) return PLUGIN_HANDLED;
-    if (get_pcvar_num(g_pCvarArmsRace)) {
+    new gm = GetGameMode();
+    if (gm == 0 && get_pcvar_num(g_pCvarArmsRace)) {
         client_print(id, print_chat, "[CSDM] Выбор оружия недоступен в режиме 'Гонка вооружений'");
         return PLUGIN_HANDLED;
     }
@@ -1383,12 +1551,14 @@ public Cmd_SetWeapons_Ext(id) {
         g_bHasWeaponsSelected[id] = true;
         g_bAutoEquip[id] = true;
         SaveCsdmSettings(id);
-        if (is_user_alive(id)) {
-            EquipPlayerAfterSelect(id, true, false);
+        if (gm == 0) {
+            if (is_user_alive(id)) {
+                EquipPlayerAfterSelect(id, true, false);
+            }
+            client_print(id, print_chat, "[CSDM] Оружие выбрано: %s + %s", g_szPrimaryNames[g_iPrimarySelected[id]], g_szSecondaryNames[g_iSecondarySelected[id]]);
         }
-        client_print(id, print_chat, "[CSDM] Оружие выбрано: %s + %s", g_szPrimaryNames[g_iPrimarySelected[id]], g_szSecondaryNames[g_iSecondarySelected[id]]);
     }
-    return PLUGIN_HANDLED;
+    return PLUGIN_CONTINUE;
 }
 
 stock SetArmsRaceMode(bAR, bool:bForce = false) {
@@ -1430,6 +1600,7 @@ stock SetArmsRaceMode(bAR, bool:bForce = false) {
 }
 
 public Cmd_ToggleGunGame_Ext(id) {
+    if (GetGameMode() != 0) return PLUGIN_HANDLED;
     new bAR = !get_pcvar_num(g_pCvarArmsRace);
     SetArmsRaceMode(bAR, true);
     return PLUGIN_HANDLED;
@@ -1443,7 +1614,26 @@ public Cmd_SetVisualSpawns_Ext(id) {
     return PLUGIN_HANDLED;
 }
 
+public Cmd_SetSmartSpawn_Ext(id) {
+    if (read_argc() >= 2) {
+        new arg[8];
+        read_argv(1, arg, charsmax(arg));
+        set_pcvar_num(g_pCvarSmartSpawn, clamp(str_to_num(arg), 0, 1));
+    }
+    return PLUGIN_HANDLED;
+}
+
+public Cmd_SetHsRefill_Ext(id) {
+    if (read_argc() >= 2) {
+        new arg[8];
+        read_argv(1, arg, charsmax(arg));
+        set_pcvar_num(g_pCvarHsRefill, clamp(str_to_num(arg), 0, 1));
+    }
+    return PLUGIN_HANDLED;
+}
+
 public Cmd_SetGunGame_Ext(id) {
+    if (GetGameMode() != 0) return PLUGIN_HANDLED;
     new arg[8];
     read_argv(1, arg, charsmax(arg));
     new bAR = str_to_num(arg);
@@ -1452,23 +1642,79 @@ public Cmd_SetGunGame_Ext(id) {
 }
 
 public Cmd_BotAdd_Ext(id) {
+    set_pcvar_num(g_pCvarBotsPaused, 0);
+    if (GetGameMode() != 0) {
+        return PLUGIN_CONTINUE;
+    }
     server_cmd("yb add^n");
     server_cmd("bot_add^n");
-    client_print(id, print_chat, "[CSDM] Добавлен бот");
+    if (id > 0 && is_user_connected(id)) {
+        client_print(id, print_chat, "[CSDM] Добавлен бот");
+    } else {
+        server_print("[CSDM] Добавлен бот");
+    }
     return PLUGIN_HANDLED;
 }
 
 public Cmd_BotKick_Ext(id) {
-    server_cmd("yb kick^n");
-    server_cmd("bot_kick^n");
-    client_print(id, print_chat, "[CSDM] Убран бот");
+    new botTarget = 0;
+    new botCount = 0;
+    new maxp = get_maxplayers();
+    for (new i = 1; i <= maxp; i++) {
+        if (is_user_connected(i) && is_user_bot(i)) {
+            botCount++;
+            botTarget = i;
+        }
+    }
+    new curQuota = cvar_exists("yb_quota") ? get_cvar_num("yb_quota") : botCount;
+    new newQuota = max(0, curQuota - 1);
+    if (cvar_exists("yb_quota")) {
+        set_cvar_num("yb_quota", newQuota);
+        server_cmd("yb_quota %d^n", newQuota);
+    }
+    if (botTarget > 0) {
+        server_cmd("kick #%d^n", get_user_userid(botTarget));
+    } else {
+        server_cmd("yb kick^n");
+        server_cmd("bot_kick^n");
+    }
+    if (GetGameMode() != 0) {
+        return PLUGIN_CONTINUE;
+    }
+    if (newQuota == 0 || botCount <= 1) {
+        set_pcvar_num(g_pCvarBotsPaused, 1);
+    }
+    if (id > 0 && is_user_connected(id)) {
+        client_print(id, print_chat, "[CSDM] Убран бот");
+    } else {
+        server_print("[CSDM] Убран бот");
+    }
     return PLUGIN_HANDLED;
 }
 
 public Cmd_BotKickAll_Ext(id) {
+    set_pcvar_num(g_pCvarBotsPaused, 1);
+    server_cmd("yb_quota_mode normal^n");
+    if (cvar_exists("yb_quota")) {
+        set_cvar_num("yb_quota", 0);
+    }
+    server_cmd("yb_quota 0^n");
     server_cmd("yb kickall^n");
     server_cmd("bot_kickall^n");
-    client_print(id, print_chat, "[CSDM] Все боты убраны");
+    new maxp = get_maxplayers();
+    for (new i = 1; i <= maxp; i++) {
+        if (is_user_connected(i) && is_user_bot(i)) {
+            server_cmd("kick #%d^n", get_user_userid(i));
+        }
+    }
+    if (GetGameMode() != 0) {
+        return PLUGIN_CONTINUE;
+    }
+    if (id > 0 && is_user_connected(id)) {
+        client_print(id, print_chat, "[CSDM] Все боты убраны");
+    } else {
+        server_print("[CSDM] Все боты убраны");
+    }
     return PLUGIN_HANDLED;
 }
 
@@ -2036,45 +2282,136 @@ public DoCustomSpawn(id) {
     new bFFA = get_pcvar_num(g_pCvarFFA);
     new CsTeams:idTeam = cs_get_user_team(id);
     
-    // 1. Попытка найти спавн: физически свободный + дальше 600 юнитов от врагов
-    for (new attempt = 0; attempt < maxAttempts; attempt++) {
-        new randIndex = random_num(0, g_iSpawnCount - 1);
-        
-        new Float:vTest[3];
-        vTest[0] = g_fSpawns[randIndex][0];
-        vTest[1] = g_fSpawns[randIndex][1];
-        vTest[2] = g_fSpawns[randIndex][2] + 15.0; // Безопасный подъем над поверхностью
-        
-        // Проверка на физическую проходимость (не в стене / не в игроке)
-        if (!IsSpawnPointClear(id, vTest)) {
-            continue;
-        }
-        
-        if (firstClearIndex == -1) {
-            firstClearIndex = randIndex;
-        }
-        
-        // Проверка дистанции до живых врагов
-        new bool:bTooClose = false;
-        for (new i = 1; i <= get_maxplayers(); i++) {
-            if (!is_user_alive(i) || i == id)
-                continue;
-                
-            if (!bFFA && cs_get_user_team(i) == idTeam)
-                continue;
-                
-            new Float:fPlrOrigin[3];
-            pev(i, pev_origin, fPlrOrigin);
-            
-            if (get_distance_f(g_fSpawns[randIndex], fPlrOrigin) < 600.0) {
-                bTooClose = true;
-                break;
+    // Smart Spawn Density (Tier 1 -> Tier 2 -> Tier 3 fallback) для ботов в DM
+    if (GetGameMode() == 0 && get_pcvar_num(g_pCvarSmartSpawn) && is_user_bot(id)) {
+        new humans[32], numHumans = 0;
+        new Float:vHOrg[32][3], Float:vHEye[32][3], Float:vHFwd[32][3];
+        new maxPlr = get_maxplayers();
+        for (new h = 1; h <= maxPlr; h++) {
+            if (is_user_alive(h) && h != id && !is_user_bot(h)) {
+                humans[numHumans] = h;
+                pev(h, pev_origin, vHOrg[numHumans]);
+                new Float:vViewOfs[3], Float:vHAng[3];
+                pev(h, pev_view_ofs, vViewOfs);
+                xs_vec_add(vHOrg[numHumans], vViewOfs, vHEye[numHumans]);
+                pev(h, pev_v_angle, vHAng);
+                engfunc(EngFunc_MakeVectors, vHAng);
+                global_get(glb_v_forward, vHFwd[numHumans]);
+                numHumans++;
             }
         }
         
-        if (!bTooClose) {
-            chosenIndex = randIndex;
-            break;
+        if (numHumans > 0) {
+            new tier1[MAX_SPAWNS], t1 = 0;
+            new tier2[MAX_SPAWNS], t2 = 0;
+            
+            for (new idx = 0; idx < g_iSpawnCount; idx++) {
+                new Float:vTest[3];
+                vTest[0] = g_fSpawns[idx][0];
+                vTest[1] = g_fSpawns[idx][1];
+                vTest[2] = g_fSpawns[idx][2] + 15.0;
+                
+                if (!IsSpawnPointClear(id, vTest)) {
+                    continue;
+                }
+                
+                new Float:vChest[3];
+                vChest[0] = vTest[0];
+                vChest[1] = vTest[1];
+                vChest[2] = vTest[2] + 24.0;
+                
+                new bool:bTooClose = false;
+                new bool:bInRange = false;
+                new bool:bOutsideFOV = true;
+                new bool:bBlockedLOS = true;
+                
+                for (new k = 0; k < numHumans; k++) {
+                    new Float:dist = get_distance_f(vTest, vHOrg[k]);
+                    if (dist < 500.0) {
+                        bTooClose = true;
+                        break;
+                    }
+                    if (dist <= 1400.0) {
+                        bInRange = true;
+                    }
+                    
+                    new Float:vDir[3];
+                    xs_vec_sub(vChest, vHEye[k], vDir);
+                    if (xs_vec_len(vDir) > 1.0) {
+                        xs_vec_normalize(vDir, vDir);
+                        if (xs_vec_dot(vHFwd[k], vDir) >= 0.45) {
+                            bOutsideFOV = false;
+                        }
+                    }
+                    
+                    engfunc(EngFunc_TraceLine, vHEye[k], vChest, IGNORE_MONSTERS, humans[k], 0);
+                    new Float:frac;
+                    get_tr2(0, TR_flFraction, frac);
+                    if (frac >= 0.98) {
+                        bBlockedLOS = false;
+                    }
+                }
+                
+                if (bTooClose || !bInRange || !bBlockedLOS) {
+                    continue;
+                }
+                
+                if (bOutsideFOV) {
+                    tier1[t1++] = idx;
+                } else {
+                    tier2[t2++] = idx;
+                }
+            }
+            
+            if (t1 > 0) {
+                chosenIndex = tier1[random_num(0, t1 - 1)];
+            } else if (t2 > 0) {
+                chosenIndex = tier2[random_num(0, t2 - 1)];
+            }
+        }
+    }
+    
+    // Tier 3 (Классический fallback): физически свободный + дальше 600 юнитов от врагов
+    if (chosenIndex == -1) {
+        for (new attempt = 0; attempt < maxAttempts; attempt++) {
+            new randIndex = random_num(0, g_iSpawnCount - 1);
+            
+            new Float:vTest[3];
+            vTest[0] = g_fSpawns[randIndex][0];
+            vTest[1] = g_fSpawns[randIndex][1];
+            vTest[2] = g_fSpawns[randIndex][2] + 15.0; // Безопасный подъем над поверхностью
+            
+            // Проверка на физическую проходимость (не в стене / не в игроке)
+            if (!IsSpawnPointClear(id, vTest)) {
+                continue;
+            }
+            
+            if (firstClearIndex == -1) {
+                firstClearIndex = randIndex;
+            }
+            
+            // Проверка дистанции до живых врагов
+            new bool:bTooClose = false;
+            for (new i = 1; i <= get_maxplayers(); i++) {
+                if (!is_user_alive(i) || i == id)
+                    continue;
+                    
+                if (!bFFA && cs_get_user_team(i) == idTeam)
+                    continue;
+                    
+                new Float:fPlrOrigin[3];
+                pev(i, pev_origin, fPlrOrigin);
+                
+                if (get_distance_f(g_fSpawns[randIndex], fPlrOrigin) < 600.0) {
+                    bTooClose = true;
+                    break;
+                }
+            }
+            
+            if (!bTooClose) {
+                chosenIndex = randIndex;
+                break;
+            }
         }
     }
     
@@ -2194,73 +2531,97 @@ public Event_DeathMsg() {
         return PLUGIN_CONTINUE;
     }
     
-    new bool:bFFA = bool:get_pcvar_num(g_pCvarFFA);
-    new bool:isTeamKill = bool:(!bFFA && cs_get_user_team(killer) == cs_get_user_team(victim));
+    new gamemode = GetGameMode();
+    new bool:bFFA = (gamemode == 0 && get_pcvar_num(g_pCvarFFA) != 0);
+    new bool:isTeamKill = (!bFFA && cs_get_user_team(killer) == cs_get_user_team(victim));
     
-    if (get_pcvar_num(g_pCvarArmsRace) && !isTeamKill && is_user_alive(killer)) {
-        if (g_iArmsRaceWeapon[killer] < 0 || g_iArmsRaceWeapon[killer] >= NUM_ARMS_RACE_WEAPONS) {
-            g_iArmsRaceWeapon[killer] = RollArmsRaceWeapon(killer, -1);
-            g_iArmsRaceKills[killer] = 0;
-            if (g_ArmsRaceWeapons[g_iArmsRaceWeapon[killer]][AR_TYPE] == AR_TYPE_PRIMARY) {
-                RollArmsRaceSecondary(killer);
+    if (gamemode == 0) {
+        if (get_pcvar_num(g_pCvarArmsRace) && !isTeamKill && is_user_alive(killer)) {
+            if (g_iArmsRaceWeapon[killer] < 0 || g_iArmsRaceWeapon[killer] >= NUM_ARMS_RACE_WEAPONS) {
+                g_iArmsRaceWeapon[killer] = RollArmsRaceWeapon(killer, -1);
+                g_iArmsRaceKills[killer] = 0;
+                if (g_ArmsRaceWeapons[g_iArmsRaceWeapon[killer]][AR_TYPE] == AR_TYPE_PRIMARY) {
+                    RollArmsRaceSecondary(killer);
+                }
+            }
+            
+            g_iArmsRaceKills[killer]++;
+            new curWpn = g_iArmsRaceWeapon[killer];
+            new reqKills = g_ArmsRaceWeapons[curWpn][AR_REQ_KILLS];
+            
+            if (g_iArmsRaceKills[killer] >= reqKills) {
+                new nextWpn = RollArmsRaceWeapon(killer, curWpn);
+                g_iArmsRaceWeapon[killer] = nextWpn;
+                g_iArmsRaceKills[killer] = 0;
+                if (g_ArmsRaceWeapons[nextWpn][AR_TYPE] == AR_TYPE_PRIMARY) {
+                    RollArmsRaceSecondary(killer);
+                }
+                
+                EquipArmsRaceWeapon(killer, true);
+                ShowArmsRaceStatus(killer, true);
+            } else {
+                ShowArmsRaceStatus(killer, false);
             }
         }
         
-        g_iArmsRaceKills[killer]++;
-        new curWpn = g_iArmsRaceWeapon[killer];
-        new reqKills = g_ArmsRaceWeapons[curWpn][AR_REQ_KILLS];
-        
-        if (g_iArmsRaceKills[killer] >= reqKills) {
-            new nextWpn = RollArmsRaceWeapon(killer, curWpn);
-            g_iArmsRaceWeapon[killer] = nextWpn;
-            g_iArmsRaceKills[killer] = 0;
-            if (g_ArmsRaceWeapons[nextWpn][AR_TYPE] == AR_TYPE_PRIMARY) {
-                RollArmsRaceSecondary(killer);
-            }
-            
-            EquipArmsRaceWeapon(killer, true);
-            ShowArmsRaceStatus(killer, true);
-        } else {
-            ShowArmsRaceStatus(killer, false);
-        }
-    }
-    
-    if(!is_user_bot(killer)) {
-        new hp = get_user_health(killer);
-        set_user_health(killer, min(hp + 30, 100));
-        
-        new weapons[32], num;
-        get_user_weapons(killer, weapons, num);
-        
-        for(new i = 0; i < num; i++) {
-            new wpn_id = weapons[i];
-            if(wpn_id == CSW_KNIFE || wpn_id == CSW_HEGRENADE || wpn_id == CSW_FLASHBANG || wpn_id == CSW_SMOKEGRENADE || wpn_id == CSW_C4) {
-                continue;
-            }
-            
-            new wpn_name[32];
-            get_weaponname(wpn_id, wpn_name, charsmax(wpn_name));
-            new wpn_ent = fm_find_ent_by_owner(-1, wpn_name, killer);
-            
-            if(wpn_ent > 0) {
-                new clip = cs_get_weapon_ammo(wpn_ent);
-                new max_clip = g_iMaxClip[wpn_id];
-                new add_ammo = 0;
+        if (!isTeamKill && is_user_alive(killer) && !is_user_bot(killer)) {
+            if (headshot && get_pcvar_num(g_pCvarHsRefill)) {
+                // Headshot Refill: мгновенное пополнение магазинов основного и вторичного оружия + +25 HP (до 100)
+                new hp = get_user_health(killer);
+                set_user_health(killer, min(hp + 25, 100));
                 
-                if(wpn_id == CSW_P228 || wpn_id == CSW_ELITE || wpn_id == CSW_FIVESEVEN || wpn_id == CSW_USP || wpn_id == CSW_GLOCK18 || wpn_id == CSW_DEAGLE) {
-                    add_ammo = max_clip - clip;
-                } else if(wpn_id == CSW_AWP || wpn_id == CSW_SCOUT || wpn_id == CSW_G3SG1 || wpn_id == CSW_SG550) {
-                    add_ammo = 3;
-                } else {
-                    add_ammo = 10;
+                new weapons[32], num;
+                get_user_weapons(killer, weapons, num);
+                for (new i = 0; i < num; i++) {
+                    new wpn_id = weapons[i];
+                    if (wpn_id == CSW_KNIFE || wpn_id == CSW_HEGRENADE || wpn_id == CSW_FLASHBANG || wpn_id == CSW_SMOKEGRENADE || wpn_id == CSW_C4) {
+                        continue;
+                    }
+                    new wpn_name[32];
+                    get_weaponname(wpn_id, wpn_name, charsmax(wpn_name));
+                    new wpn_ent = fm_find_ent_by_owner(-1, wpn_name, killer);
+                    if (wpn_ent > 0 && 1 <= wpn_id < sizeof(g_iMaxClip) && g_iMaxClip[wpn_id] > 0) {
+                        cs_set_weapon_ammo(wpn_ent, g_iMaxClip[wpn_id]);
+                    }
                 }
+            } else {
+                new hp = get_user_health(killer);
+                set_user_health(killer, min(hp + 30, 100));
                 
-                new new_clip = clip + add_ammo;
-                if(new_clip > max_clip) {
-                    new_clip = max_clip;
+                new weapons[32], num;
+                get_user_weapons(killer, weapons, num);
+                
+                for(new i = 0; i < num; i++) {
+                    new wpn_id = weapons[i];
+                    if(wpn_id == CSW_KNIFE || wpn_id == CSW_HEGRENADE || wpn_id == CSW_FLASHBANG || wpn_id == CSW_SMOKEGRENADE || wpn_id == CSW_C4) {
+                        continue;
+                    }
+                    
+                    new wpn_name[32];
+                    get_weaponname(wpn_id, wpn_name, charsmax(wpn_name));
+                    new wpn_ent = fm_find_ent_by_owner(-1, wpn_name, killer);
+                    
+                    if(wpn_ent > 0) {
+                        new clip = cs_get_weapon_ammo(wpn_ent);
+                        new max_clip = g_iMaxClip[wpn_id];
+                        new add_ammo = 0;
+                        
+                        if(wpn_id == CSW_P228 || wpn_id == CSW_ELITE || wpn_id == CSW_FIVESEVEN || wpn_id == CSW_USP || wpn_id == CSW_GLOCK18 || wpn_id == CSW_DEAGLE) {
+                            add_ammo = max_clip - clip;
+                        } else if(wpn_id == CSW_AWP || wpn_id == CSW_SCOUT || wpn_id == CSW_G3SG1 || wpn_id == CSW_SG550) {
+                            add_ammo = 3;
+                        } else {
+                            add_ammo = 10;
+                        }
+                        
+                        new new_clip = clip + add_ammo;
+                        if(new_clip > max_clip) {
+                            new_clip = max_clip;
+                        }
+                        
+                        cs_set_weapon_ammo(wpn_ent, new_clip);
+                    }
                 }
-                
-                cs_set_weapon_ammo(wpn_ent, new_clip);
             }
         }
     }
@@ -2368,7 +2729,7 @@ stock fm_find_ent_by_owner(index, const classname[], owner, jghgtype = 0) {
 }
 
 public OnDeaglePrimaryAttack_Pre(weapon) {
-    if (!get_pcvar_num(g_pCvarDeagleBuff)) return HAM_IGNORED;
+    if (GetGameMode() != 0 || !get_pcvar_num(g_pCvarDeagleBuff)) return HAM_IGNORED;
     if (!pev_valid(weapon)) return HAM_IGNORED;
     
     new id = pev(weapon, pev_owner);
@@ -2386,7 +2747,7 @@ public OnDeaglePrimaryAttack_Pre(weapon) {
 }
 
 public OnDeaglePrimaryAttack_Post(weapon) {
-    if (!get_pcvar_num(g_pCvarDeagleBuff)) return;
+    if (GetGameMode() != 0 || !get_pcvar_num(g_pCvarDeagleBuff)) return;
     if (!pev_valid(weapon)) return;
     
     new id = pev(weapon, pev_owner);
@@ -2407,7 +2768,7 @@ public OnDeaglePrimaryAttack_Post(weapon) {
 }
 
 public OnM3PrimaryAttack_Pre(weapon) {
-    if (!get_pcvar_num(g_pCvarShotgunBuff)) return HAM_IGNORED;
+    if (GetGameMode() != 0 || !get_pcvar_num(g_pCvarShotgunBuff)) return HAM_IGNORED;
     if (!pev_valid(weapon)) return HAM_IGNORED;
     
     new id = pev(weapon, pev_owner);
@@ -2423,7 +2784,7 @@ public OnM3PrimaryAttack_Pre(weapon) {
 }
 
 public OnM3PrimaryAttack_Post(weapon) {
-    if (!get_pcvar_num(g_pCvarShotgunBuff)) return;
+    if (GetGameMode() != 0 || !get_pcvar_num(g_pCvarShotgunBuff)) return;
     if (!pev_valid(weapon)) return;
     
     new id = pev(weapon, pev_owner);
@@ -2465,12 +2826,16 @@ stock GetTimeRemaining() {
 // МОДУЛЬ: Голосование за Карту (Map Voting)
 // ----------------------------------------------------
 public Task_CheckTimeleft() {
+    if (GetGameMode() != 0) {
+        return;
+    }
+    
     // Поддерживаем серверный таймер раунда бесконечным, чтобы движок CS 1.6 не перезапускал раунд
     set_gamerules_int("CHalfLifeMultiplay", "m_iRoundTime", 99999);
     set_gamerules_int("CHalfLifeMultiplay", "m_iRoundTimeSecs", 99999);
 
     // Автоматическое воскрешение зависших мертвых ботов/игроков в командах на CSDM
-    if (!g_bMapChanging) {
+    if (!g_bMapChanging && !g_bEndScreenActive) {
         for (new i = 1; i <= get_maxplayers(); i++) {
             if (is_user_connected(i) && !is_user_alive(i)) {
                 new CsTeams:team = cs_get_user_team(i);
@@ -2554,7 +2919,7 @@ public Task_CheckTimeleft() {
             }
             
             client_print(0, print_chat, "[CSDM] Время карты вышло! Следующая карта: %s", nextMap);
-            SafeChangeLevel(nextMap);
+            SafeChangeLevel(nextMap, true);
         }
     }
 }
@@ -2816,7 +3181,448 @@ public Cmd_SayVote(id) {
 
 new g_szTargetChangeMap[64];
 
-stock SafeChangeLevel(const mapName[]) {
+stock SendEndScreenDirector(id, const packet[]) {
+    if (!is_user_connected(id) || is_user_bot(id))
+        return;
+
+    message_begin(MSG_ONE, 51, _, id); // SVC_DIRECTOR = 51
+    write_byte(strlen(packet) + 31);
+    write_byte(6);        // DRC_CMD_MESSAGE
+    write_byte(0);        // effect
+    write_long(0);        // color
+    write_long(_:-2.0);   // off-screen x = -2.0
+    write_long(_:-2.0);   // off-screen y = -2.0
+    write_long(_:0.0);
+    write_long(_:0.0);
+    write_long(_:0.0);
+    write_long(_:0.0);
+    write_string(packet);
+    message_end();
+}
+
+stock BroadcastEndScreenStop() {
+    for (new i = 1; i <= get_maxplayers(); i++) {
+        if (is_user_connected(i) && !is_user_bot(i)) {
+            SendEndScreenDirector(i, "ENDM:0");
+        }
+    }
+}
+
+stock bool:TraceSlotFloorAndClear(Float:sx, Float:sy, Float:refFloorZ, Float:outFloorZ[1], const Float:camPos[3]) {
+    new Float:start[3], Float:end[3], Float:hit[3], Float:frac;
+    new tr = create_tr2();
+
+    // 1. Find floor Z below refFloorZ + 48
+    start[0] = sx; start[1] = sy; start[2] = refFloorZ + 48.0;
+    end[0]   = sx; end[1]   = sy; end[2]   = refFloorZ - 48.0;
+    engfunc(EngFunc_TraceLine, start, end, IGNORE_MONSTERS, 0, tr);
+    get_tr2(tr, TR_flFraction, frac);
+    if (frac >= 0.99 || get_tr2(tr, TR_StartSolid) || get_tr2(tr, TR_AllSolid)) {
+        free_tr2(tr);
+        return false;
+    }
+    get_tr2(tr, TR_vecEndPos, hit);
+    new Float:slotFloorZ = hit[2];
+    if (floatabs(slotFloorZ - refFloorZ) > 24.0) {
+        free_tr2(tr);
+        return false;
+    }
+
+    // 2. Check standing human hull fits cleanly
+    new Float:hullCenter[3];
+    hullCenter[0] = sx;
+    hullCenter[1] = sy;
+    hullCenter[2] = slotFloorZ + 38.0;
+    engfunc(EngFunc_TraceHull, hullCenter, hullCenter, IGNORE_MONSTERS, HULL_HUMAN, 0, tr);
+    if (get_tr2(tr, TR_StartSolid) || get_tr2(tr, TR_AllSolid)) {
+        free_tr2(tr);
+        return false;
+    }
+
+    // 3. Ceiling clearance above head
+    start[0] = sx; start[1] = sy; start[2] = slotFloorZ + 36.0;
+    end[0]   = sx; end[1]   = sy; end[2]   = slotFloorZ + 92.0;
+    engfunc(EngFunc_TraceLine, start, end, IGNORE_MONSTERS, 0, tr);
+    get_tr2(tr, TR_flFraction, frac);
+    if (frac < 0.85) {
+        free_tr2(tr);
+        return false;
+    }
+
+    // 4. Line of sight from camera to chest and head
+    new Float:chest[3], Float:head[3];
+    chest[0] = sx; chest[1] = sy; chest[2] = slotFloorZ + 28.0;
+    head[0]  = sx; head[1]  = sy; head[2]  = slotFloorZ + 56.0;
+
+    engfunc(EngFunc_TraceLine, camPos, chest, IGNORE_MONSTERS, 0, tr);
+    get_tr2(tr, TR_flFraction, frac);
+    if (frac < 0.99) {
+        free_tr2(tr);
+        return false;
+    }
+
+    engfunc(EngFunc_TraceLine, camPos, head, IGNORE_MONSTERS, 0, tr);
+    get_tr2(tr, TR_flFraction, frac);
+    if (frac < 0.99) {
+        free_tr2(tr);
+        return false;
+    }
+
+    free_tr2(tr);
+    outFloorZ[0] = slotFloorZ;
+    return true;
+}
+
+stock bool:TryBuildLineupAt(const Float:anchor[3], Float:yawDeg, Float:camDist, Float:latStep, Float:fwdStep, Float:outCam[3], Float:outLook[3], Float:outSlots[ENDSCREEN_MAX_SLOTS][3]) {
+    new Float:rad = yawDeg * 0.0174532925;
+    new Float:fwdX = floatcos(rad);
+    new Float:fwdY = floatsin(rad);
+    new Float:rightX = fwdY;
+    new Float:rightY = -fwdX;
+
+    // CS2 V-shape formation relative to anchor (slot 0 = MVP front center)
+    static const Float:s_latMul[ENDSCREEN_MAX_SLOTS] = { 0.0, -1.0,  1.0, -2.0,  2.0 };
+    static const Float:s_fwdMul[ENDSCREEN_MAX_SLOTS] = { 0.0,  1.0,  1.0,  2.1,  2.1 };
+
+    new tr = create_tr2();
+    new Float:start[3], Float:end[3], Float:hit[3], Float:frac;
+
+    // Find floor under anchor
+    start[0] = anchor[0]; start[1] = anchor[1]; start[2] = anchor[2] + 32.0;
+    end[0]   = anchor[0]; end[1]   = anchor[1]; end[2]   = anchor[2] - 160.0;
+    engfunc(EngFunc_TraceLine, start, end, IGNORE_MONSTERS, 0, tr);
+    get_tr2(tr, TR_flFraction, frac);
+    if (frac >= 0.99 || get_tr2(tr, TR_StartSolid) || get_tr2(tr, TR_AllSolid)) {
+        free_tr2(tr);
+        return false;
+    }
+    get_tr2(tr, TR_vecEndPos, hit);
+    new Float:floorZ = hit[2];
+
+    // Camera position in front of the lineup looking toward +fwd
+    outCam[0] = anchor[0] - fwdX * camDist;
+    outCam[1] = anchor[1] - fwdY * camDist;
+    outCam[2] = floorZ + 44.0;
+
+    // Ensure camera is in open space and clear from anchor chest
+    engfunc(EngFunc_TraceHull, outCam, outCam, IGNORE_MONSTERS, HULL_POINT, 0, tr);
+    if (get_tr2(tr, TR_StartSolid) || get_tr2(tr, TR_AllSolid)) {
+        free_tr2(tr);
+        return false;
+    }
+
+    start[0] = anchor[0]; start[1] = anchor[1]; start[2] = floorZ + 38.0;
+    engfunc(EngFunc_TraceLine, start, outCam, IGNORE_MONSTERS, 0, tr);
+    get_tr2(tr, TR_flFraction, frac);
+    if (frac < 0.99) {
+        free_tr2(tr);
+        return false;
+    }
+    free_tr2(tr);
+
+    // Check all 5 slots
+    new Float:slotFloorZ[1];
+    for (new s = 0; s < ENDSCREEN_MAX_SLOTS; s++) {
+        new Float:sx = anchor[0] + rightX * (s_latMul[s] * latStep) + fwdX * (s_fwdMul[s] * fwdStep);
+        new Float:sy = anchor[1] + rightY * (s_latMul[s] * latStep) + fwdY * (s_fwdMul[s] * fwdStep);
+        if (!TraceSlotFloorAndClear(sx, sy, floorZ, slotFloorZ, outCam)) {
+            return false;
+        }
+        outSlots[s][0] = sx;
+        outSlots[s][1] = sy;
+        outSlots[s][2] = slotFloorZ[0] + 36.0;
+    }
+
+    // Look point slightly above center waist so heads and feet cards both frame cleanly
+    outLook[0] = anchor[0] + fwdX * (fwdStep * 0.65);
+    outLook[1] = anchor[1] + fwdY * (fwdStep * 0.65);
+    outLook[2] = floorZ + 30.0;
+    return true;
+}
+
+stock FindEndScreenSpot(Float:outCam[3], Float:outLook[3], Float:outSlots[ENDSCREEN_MAX_SLOTS][3]) {
+    new Float:candidates[64][3];
+    new candCount = 0;
+
+    // 1. Collect random spawn points from CSDM spawns
+    if (g_iSpawnCount > 0) {
+        new tries = (g_iSpawnCount < 48) ? g_iSpawnCount : 48;
+        for (new i = 0; i < tries && candCount < 64; i++) {
+            new idx = random_num(0, g_iSpawnCount - 1);
+            candidates[candCount][0] = g_fSpawns[idx][0];
+            candidates[candCount][1] = g_fSpawns[idx][1];
+            candidates[candCount][2] = g_fSpawns[idx][2];
+            candCount++;
+        }
+    }
+
+    // 2. Supplement with map spawns if needed
+    if (candCount < 16) {
+        new ent = -1;
+        while ((ent = engfunc(EngFunc_FindEntityByString, ent, "classname", "info_player_deathmatch")) > 0 && candCount < 64) {
+            pev(ent, pev_origin, candidates[candCount]);
+            candCount++;
+        }
+        ent = -1;
+        while ((ent = engfunc(EngFunc_FindEntityByString, ent, "classname", "info_player_start")) > 0 && candCount < 64) {
+            pev(ent, pev_origin, candidates[candCount]);
+            candCount++;
+        }
+    }
+
+    // 3. Try wide CS2 spacing first, then tighter fallback spacing
+    for (new pass = 0; pass < 2; pass++) {
+        new Float:camDist = (pass == 0) ? 185.0 : 148.0;
+        new Float:latStep = (pass == 0) ? 46.0  : 38.0;
+        new Float:fwdStep = (pass == 0) ? 20.0  : 16.0;
+
+        for (new c = 0; c < candCount; c++) {
+            new Float:baseYaw = float(random_num(0, 359));
+            for (new d = 0; d < 8; d++) {
+                new Float:yaw = baseYaw + float(d) * 45.0;
+                if (TryBuildLineupAt(candidates[c], yaw, camDist, latStep, fwdStep, outCam, outLook, outSlots)) {
+                    return 1;
+                }
+            }
+        }
+    }
+
+    // 4. Emergency fallback around first available spawn or alive player
+    new Float:fb[3];
+    if (candCount > 0) {
+        fb[0] = candidates[0][0]; fb[1] = candidates[0][1]; fb[2] = candidates[0][2];
+    } else {
+        for (new i = 1; i <= get_maxplayers(); i++) {
+            if (is_user_alive(i)) {
+                pev(i, pev_origin, fb);
+                break;
+            }
+        }
+    }
+    outCam[0] = fb[0] - 160.0; outCam[1] = fb[1]; outCam[2] = fb[2] + 12.0;
+    outLook[0] = fb[0]; outLook[1] = fb[1]; outLook[2] = fb[2] - 4.0;
+    static const Float:s_fbLat[ENDSCREEN_MAX_SLOTS] = { 0.0, -40.0, 40.0, -80.0, 80.0 };
+    static const Float:s_fbFwd[ENDSCREEN_MAX_SLOTS] = { 0.0, 16.0, 16.0, 34.0, 34.0 };
+    for (new s = 0; s < ENDSCREEN_MAX_SLOTS; s++) {
+        outSlots[s][0] = fb[0] + s_fbFwd[s];
+        outSlots[s][1] = fb[1] - s_fbLat[s];
+        outSlots[s][2] = fb[2];
+    }
+    return 0;
+}
+
+stock RankTopPlayers(outIds[ENDSCREEN_MAX_SLOTS]) {
+    new players[32], pCount = 0;
+    new maxp = get_maxplayers();
+    for (new i = 1; i <= maxp; i++) {
+        if (!is_user_connected(i)) continue;
+        new CsTeams:tm = cs_get_user_team(i);
+        if (tm != CS_TEAM_T && tm != CS_TEAM_CT) continue;
+        players[pCount++] = i;
+    }
+
+    // Sort by frags DESC, deaths ASC, id ASC
+    for (new a = 0; a < pCount - 1; a++) {
+        for (new b = a + 1; b < pCount; b++) {
+            new idA = players[a], idB = players[b];
+            new frA = get_user_frags(idA), frB = get_user_frags(idB);
+            new dtA = get_user_deaths(idA), dtB = get_user_deaths(idB);
+            new bool:swap = false;
+            if (frB > frA) swap = true;
+            else if (frB == frA && dtB < dtA) swap = true;
+            else if (frB == frA && dtB == dtA && idB < idA) swap = true;
+            if (swap) {
+                players[a] = idB;
+                players[b] = idA;
+            }
+        }
+    }
+
+    new count = (pCount < ENDSCREEN_MAX_SLOTS) ? pCount : ENDSCREEN_MAX_SLOTS;
+    for (new i = 0; i < count; i++) {
+        outIds[i] = players[i];
+    }
+    return count;
+}
+
+stock ApplyEndScreenHold() {
+    for (new s = 0; s < g_iEndScreenCount; s++) {
+        new id = g_iEndScreenSlots[s];
+        if (!is_user_connected(id)) continue;
+
+        new Float:ang[3];
+        ang[0] = 0.0;
+        ang[1] = g_fEndScreenSlotYaw[s];
+        ang[2] = 0.0;
+
+        set_pev(id, pev_origin, g_fEndScreenSlotPos[s]);
+        set_pev(id, pev_velocity, Float:{0.0, 0.0, 0.0});
+        set_pev(id, pev_angles, ang);
+        set_pev(id, pev_v_angle, ang);
+        set_pev(id, pev_fixangle, 1);
+        set_pev(id, pev_movetype, MOVETYPE_NONE);
+        set_pev(id, pev_solid, SOLID_NOT);
+        set_pev(id, pev_flags, pev(id, pev_flags) | FL_FROZEN);
+        set_pev(id, pev_effects, pev(id, pev_effects) & ~EF_NODRAW);
+        set_pev(id, pev_takedamage, DAMAGE_NO);
+        set_pev(id, pev_gravity, 0.0);
+        set_pev(id, pev_sequence, 1);     // idle1 (verified across all 11 player MDLs)
+        set_pev(id, pev_gaitsequence, 1); // idle1
+        set_pev(id, pev_framerate, 0.0);
+        set_pev(id, pev_frame, 0.0);
+    }
+}
+
+public Task_EndScreenHold() {
+    if (!g_bEndScreenActive) {
+        remove_task(TASK_ENDSCREEN_HOLD);
+        return;
+    }
+    ApplyEndScreenHold();
+}
+
+public StartEndScreen(const nextMap[], Float:duration, bool:isPreview) {
+    if (g_bEndScreenActive) return;
+
+    g_bEndScreenActive = true;
+    g_bEndScreenPreview = isPreview;
+    copy(g_szEndScreenNextMap, charsmax(g_szEndScreenNextMap), nextMap);
+
+    // Save current states so preview can cleanly restore everyone
+    new maxp = get_maxplayers();
+    for (new i = 1; i <= maxp; i++) {
+        remove_task(i);
+        if (!is_user_connected(i)) continue;
+        pev(i, pev_origin, g_fEndScreenOrigPos[i]);
+        pev(i, pev_angles, g_fEndScreenOrigAng[i]);
+        g_iEndScreenSavedEffects[i] = pev(i, pev_effects);
+        g_iEndScreenSavedSolid[i] = pev(i, pev_solid);
+        g_iEndScreenSavedMovetype[i] = pev(i, pev_movetype);
+        g_iEndScreenSavedTakeDamage[i] = pev(i, pev_takedamage);
+        pev(i, pev_gravity, g_fEndScreenSavedGravity[i]);
+    }
+
+    // 1. Pick Top 5 players by DM rating (frags DESC, deaths ASC)
+    g_iEndScreenCount = RankTopPlayers(g_iEndScreenSlots);
+
+    // 2. Find random open spot on the map with clear sightline for camera & all 5 slots
+    FindEndScreenSpot(g_fEndScreenCam, g_fEndScreenLook, g_fEndScreenSlotPos);
+
+    // 3. Respawn any dead Top-5 players & compute yaw facing the camera
+    new bool:inTop[33];
+    for (new s = 0; s < g_iEndScreenCount; s++) {
+        new id = g_iEndScreenSlots[s];
+        inTop[id] = true;
+        if (!is_user_alive(id)) {
+            set_pdata_int(id, 125, get_pdata_int(id, 125, EXTRA_OFFSET) & ~(1<<8), EXTRA_OFFSET);
+            set_pdata_int(id, 121, 0, EXTRA_OFFSET);
+            ExecuteHamB(Ham_CS_RoundRespawn, id);
+        }
+        new Float:dx = g_fEndScreenCam[0] - g_fEndScreenSlotPos[s][0];
+        new Float:dy = g_fEndScreenCam[1] - g_fEndScreenSlotPos[s][1];
+        g_fEndScreenSlotYaw[s] = floatatan2(dy, dx, degrees);
+    }
+
+    // 4. Freeze & hide non-Top-5 players
+    for (new i = 1; i <= maxp; i++) {
+        if (!is_user_connected(i) || inTop[i]) continue;
+        set_pev(i, pev_velocity, Float:{0.0, 0.0, 0.0});
+        set_pev(i, pev_movetype, MOVETYPE_NONE);
+        set_pev(i, pev_solid, SOLID_NOT);
+        set_pev(i, pev_flags, pev(i, pev_flags) | FL_FROZEN);
+        set_pev(i, pev_effects, pev(i, pev_effects) | EF_NODRAW);
+        set_pev(i, pev_takedamage, DAMAGE_NO);
+    }
+
+    // 5. Place & freeze Top 5 players in static idle pose
+    ApplyEndScreenHold();
+    remove_task(TASK_ENDSCREEN_HOLD);
+    set_task(0.1, "Task_EndScreenHold", TASK_ENDSCREEN_HOLD, _, _, "b");
+
+    // 6. Send compact ENDM packet via SVC_DIRECTOR to all human clients
+    // Format: ENDM:1:<dur>:<cx>:<cy>:<cz>:<lx>:<ly>:<lz>:<nextMap>:<cnt>:<id,x,y,z,k,d;...>
+    new pkt[220];
+    new pos = formatex(pkt, charsmax(pkt), "ENDM:1:%.1f:%.0f:%.0f:%.0f:%.0f:%.0f:%.0f:%s:%d:",
+        duration,
+        g_fEndScreenCam[0], g_fEndScreenCam[1], g_fEndScreenCam[2],
+        g_fEndScreenLook[0], g_fEndScreenLook[1], g_fEndScreenLook[2],
+        nextMap, g_iEndScreenCount);
+
+    for (new s = 0; s < g_iEndScreenCount; s++) {
+        new id = g_iEndScreenSlots[s];
+        new fr = get_user_frags(id);
+        new dt = get_user_deaths(id);
+        if (s > 0 && pos < charsmax(pkt) - 2) {
+            pkt[pos++] = ';';
+            pkt[pos] = 0;
+        }
+        pos += formatex(pkt[pos], charsmax(pkt) - pos, "%d,%.0f,%.0f,%.0f,%d,%d",
+            id,
+            g_fEndScreenSlotPos[s][0], g_fEndScreenSlotPos[s][1], g_fEndScreenSlotPos[s][2] - 36.0,
+            fr, dt);
+    }
+
+    for (new i = 1; i <= maxp; i++) {
+        if (is_user_connected(i) && !is_user_bot(i)) {
+            SendEndScreenDirector(i, pkt);
+        }
+    }
+
+    remove_task(TASK_ENDSCREEN_END);
+    if (isPreview) {
+        set_task(duration, "Task_EndScreenPreviewEnd", TASK_ENDSCREEN_END);
+    }
+}
+
+public StopEndScreenPreview() {
+    if (!g_bEndScreenActive || !g_bEndScreenPreview) return;
+
+    g_bEndScreenActive = false;
+    g_bEndScreenPreview = false;
+    remove_task(TASK_ENDSCREEN_HOLD);
+    remove_task(TASK_ENDSCREEN_END);
+
+    BroadcastEndScreenStop();
+
+    new maxp = get_maxplayers();
+    for (new i = 1; i <= maxp; i++) {
+        if (!is_user_connected(i)) continue;
+        set_pev(i, pev_flags, pev(i, pev_flags) & ~FL_FROZEN);
+        set_pev(i, pev_effects, g_iEndScreenSavedEffects[i]);
+        set_pev(i, pev_solid, g_iEndScreenSavedSolid[i]);
+        set_pev(i, pev_movetype, g_iEndScreenSavedMovetype[i]);
+        set_pev(i, pev_takedamage, g_iEndScreenSavedTakeDamage[i]);
+        set_pev(i, pev_gravity, g_fEndScreenSavedGravity[i]);
+        set_pev(i, pev_framerate, 1.0);
+        set_pev(i, pev_velocity, Float:{0.0, 0.0, 0.0});
+        if (is_user_alive(i)) {
+            set_pev(i, pev_origin, g_fEndScreenOrigPos[i]);
+            set_pev(i, pev_angles, g_fEndScreenOrigAng[i]);
+            set_pev(i, pev_v_angle, g_fEndScreenOrigAng[i]);
+            set_pev(i, pev_fixangle, 1);
+        }
+    }
+}
+
+public Task_EndScreenPreviewEnd() {
+    StopEndScreenPreview();
+}
+
+public Cmd_EndScreenPreview(id) {
+    if (g_bMapChanging) return PLUGIN_HANDLED;
+    if (g_bEndScreenActive && g_bEndScreenPreview) {
+        StopEndScreenPreview();
+        client_print(id, print_chat, "[CSDM] Предпросмотр экрана конца матча закрыт.");
+    } else if (!g_bEndScreenActive) {
+        new Float:dur = get_pcvar_float(g_pCvarEndScreenTime);
+        if (dur < 3.0) dur = 10.0;
+        StartEndScreen("PREVIEW", dur, true);
+        client_print(id, print_chat, "[CSDM] Предпросмотр CS2 Top-5 экрана (%.0f сек). Напишите /endscreen еще раз чтобы выйти.", dur);
+    }
+    return PLUGIN_HANDLED;
+}
+
+stock SafeChangeLevel(const mapName[], bool:showEndScreen = false) {
     if (g_bMapChanging) return;
     g_bMapChanging = true;
     
@@ -2833,6 +3639,15 @@ stock SafeChangeLevel(const mapName[]) {
     // 2. Отменяем все активные таски воскрешения игроков и ботов
     for (new i = 1; i <= get_maxplayers(); i++) {
         remove_task(i);
+    }
+    
+    if (showEndScreen && get_pcvar_num(g_pCvarEndScreen) > 0 && !g_bEndScreenActive) {
+        new Float:dur = get_pcvar_float(g_pCvarEndScreenTime);
+        if (dur < 3.0) dur = 10.0;
+        client_print(0, print_chat, "[CSDM] Конец матча! Смена карты на %s через %.0f сек...", g_szTargetChangeMap, dur);
+        StartEndScreen(g_szTargetChangeMap, dur, false);
+        set_task(dur, "Task_ExecuteChangelevel");
+        return;
     }
     
     // 3. Оповещаем в чат о смене карты

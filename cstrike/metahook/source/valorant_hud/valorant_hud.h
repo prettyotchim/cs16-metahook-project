@@ -60,6 +60,63 @@ struct ValorantCombatReport
 	float duration;        // Display duration
 };
 
+struct ValorantVipBountyState
+{
+	bool active;
+	int targetEnt;
+	float timeLeft;
+	float maxTime;
+	int streak;
+	int mapRecord;
+	float lastUpdateTime;
+};
+
+struct ValorantRetakeState
+{
+	bool active;
+	char site[8];          // "A" or "B"
+	int aliveBots;
+	float bombLeft;
+	int wins;
+	int streak;
+	int state;             // 0=idle, 1=live, 2=round_end
+	float lastUpdateTime;
+};
+
+struct ValorantEscalationState
+{
+	bool active;
+	int wave;              // 1..5
+	int aliveBots;
+	int streak;
+	int bestStreak;
+	int state;             // 0=idle, 1=fighting, 2=intermission
+	float lastUpdateTime;
+};
+
+#define ENDSCREEN_MAX_SLOTS 5
+
+struct ValorantEndScreenSlot
+{
+	int playerId;
+	float origin[3]; // Floor point right under player's feet
+	int frags;
+	int deaths;
+};
+
+struct ValorantEndScreenState
+{
+	bool active;
+	float startTime;
+	float duration;
+	float camOrigin[3];
+	float camLook[3];
+	float camAngles[3];
+	char nextMap[64];
+	int count;
+	ValorantEndScreenSlot slots[ENDSCREEN_MAX_SLOTS];
+};
+
 struct ValorantHUDState
 {
 	// Local player state
@@ -99,6 +156,14 @@ struct ValorantHUDState
 
 	// Combat report upon death
 	ValorantCombatReport combatReport;
+
+	// Mode & DM Upgrade HUD states (VIPB, RETK, ESCA)
+	ValorantVipBountyState vipBounty;
+	ValorantRetakeState retake;
+	ValorantEscalationState escalation;
+
+	// CS2 End-of-Match Top-5 lineup state (ENDM)
+	ValorantEndScreenState endScreen;
 };
 
 extern ValorantHUDState g_HUDState;
@@ -134,6 +199,7 @@ extern cvar_t *vh_debug;
 extern cvar_t *vh_scoreboard;
 extern cvar_t *vh_dm_topbar;
 extern cvar_t *vh_dm_timer;
+extern cvar_t *vh_endscreen;
 
 extern bool g_bSideMenuOpen;
 extern float g_flMenuExpireTime;
@@ -167,6 +233,10 @@ void ValorantHUD_MouseEvent(int mstate);
 void ValorantHUD_Accumulate(void);
 void ValorantHUD_CreateMove(float frametime, struct usercmd_s *cmd, int active);
 void ValorantHUD_DirectorMessage(int iSize, void *pbuf);
+
+bool ValorantEndScreen_IsActive(void);
+void ValorantEndScreen_CalcRefdef(struct ref_params_s *pparams);
+bool ValorantEndScreen_GetLocalLookAngles(float out[3]);
 
 bool ValorantHUD_IsPlayerBot(int playerIndex);
 void ValorantHUD_AddKillNotice(const char* killer, const char* victim, const char* weapon, int killerId, int victimId, int kTeam, int vTeam, bool isHs, bool isLocal, int streak, int isKillerBot = -1, int isVictimBot = -1);
