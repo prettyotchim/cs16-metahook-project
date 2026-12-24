@@ -1298,6 +1298,7 @@ static void MasterMenu_SyncServerSettings(void)
     snprintf(cmd, sizeof(cmd), "amx_set_abilities_round_reset %d\n", roundResetAbil);
     gEngfuncs.pfnClientCmd(cmd);
 
+    MasterMenu_ApplyEquippedSkins();
     MasterMenu_SendSkinRotationConfig();
     MasterMenu_SendAllSkinPools();
 }

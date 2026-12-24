@@ -59,9 +59,18 @@ $zipPath = Join-Path $hlDir "cs16-assets-v1.zip"
 
 if (-not (Test-Path -LiteralPath $skinsDir)) {
     if (-not (Test-Path -LiteralPath $zipPath)) {
+        $assetUrl = "https://github.com/prettyotchim/cs16-metahook-project/releases/download/v1.0.0/cs16-assets-v1.zip"
         if (Get-Command gh -ErrorAction SilentlyContinue) {
             Write-Host "  -> Downloading cs16-assets-v1.zip from GitHub Releases via gh..."
             & gh release download v1.0.0 -R prettyotchim/cs16-metahook-project -p "cs16-assets-v1.zip" --dir $hlDir --clobber
+        }
+        if (-not (Test-Path -LiteralPath $zipPath)) {
+            Write-Host "  -> Downloading cs16-assets-v1.zip directly from GitHub Releases..."
+            if (Get-Command curl.exe -ErrorAction SilentlyContinue) {
+                & curl.exe -fL --progress-bar -o $zipPath $assetUrl
+            } else {
+                Invoke-WebRequest -Uri $assetUrl -OutFile $zipPath -UseBasicParsing
+            }
         }
     }
     if (Test-Path -LiteralPath $zipPath) {
@@ -69,9 +78,8 @@ if (-not (Test-Path -LiteralPath $skinsDir)) {
         Expand-Archive -LiteralPath $zipPath -DestinationPath $hlDir -Force
         Write-Host "  -> Asset pack extracted." -ForegroundColor Green
     } else {
-        Write-Warning "  -> Asset pack not found. Download cs16-assets-v1.zip from:"
+        Write-Warning "  -> Asset pack download failed. Download cs16-assets-v1.zip manually from:"
         Write-Warning "     https://github.com/prettyotchim/cs16-metahook-project/releases/tag/v1.0.0"
-        Write-Warning "     or run: gh release download v1.0.0 -R prettyotchim/cs16-metahook-project -p cs16-assets-v1.zip"
     }
 } else {
     Write-Host "  -> Assets already installed." -ForegroundColor Green

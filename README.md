@@ -32,10 +32,7 @@
 
 ### Шаги установки
 1. Скопируйте содержимое репозитория **поверх** вашей папки `...\Steam\steamapps\common\Half-Life\` (не удаляя ванильные файлы Steam!).
-2. Скачайте **`cs16-assets-v1.zip`** из раздела [Releases (`v1.0.0`)](https://github.com/prettyotchim/cs16-metahook-project/releases/tag/v1.0.0) и положите в корень `Half-Life\` (или авторизуйтесь в `gh` — установщик скачает его сам):
-   ```powershell
-   gh release download v1.0.0 -R prettyotchim/cs16-metahook-project -p cs16-assets-v1.zip
-   ```
+2. Запустите **`install_windows.bat`** — он сам скачает **`cs16-assets-v1.zip`** из [Releases (`v1.0.0`)](https://github.com/prettyotchim/cs16-metahook-project/releases/tag/v1.0.0) (репозиторий публичный; при наличии `gh` использует `gh`, иначе `curl.exe` / PowerShell), либо положите архив заранее в корень `Half-Life\`.
 3. Запустите **`install_windows.bat`** — он сам:
    - проверит наличие HL25 (`hl.exe`, `hw.dll`, `cstrike\`),
    - **сохранит** ваш родной `cstrike\cl_dlls\client.dll` в `client_orig.dll` и установит CSLDR,
@@ -92,7 +89,7 @@ MetaHookSv и клиентские `.dll` собраны под Windows, поэ�
 ## 4. Чеклист для AI-агента (установка)
 
 Если пользователь дал вам ссылку на этот репозиторий для установки:
-1. Убедитесь, что у пользователя установлена **Steam CS 1.6 (HL25, не `steam_legacy`)** и есть доступ к этому **private** репозиторию (`gh auth status` / права Collaborator).
+1. Убедитесь, что у пользователя установлена **Steam CS 1.6 (HL25, не `steam_legacy`)** (репозиторий публичный, авторизация не требуется).
 2. Не удаляйте ванильные файлы Steam (`hl.exe`, `hw.dll`, `steam_api.dll`, `valve/`, `platform/`, `cstrike_hd/`).
 3. Склонируйте или распакуйте репозиторий в целевую папку `Half-Life/` (без перезаписи `steam_api.dll` в корне!).
 4. Скачайте Release-архив `v1.0.0` → `cs16-assets-v1.zip` и распакуйте в корень `Half-Life/`.

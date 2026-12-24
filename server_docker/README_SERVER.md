@@ -16,8 +16,8 @@
 
 ## Быстрый старт (с нуля)
 ```bash
-# 1. В корне репозитория скачайте и распакуйте ассеты (нужна авторизация gh для private repo):
-gh release download v1.0.0 -R prettyotchim/cs16-metahook-project -p cs16-assets-v1.zip
+# 1. В корне репозитория скачайте и распакуйте ассеты (репозиторий публичный):
+curl -fLO https://github.com/prettyotchim/cs16-metahook-project/releases/download/v1.0.0/cs16-assets-v1.zip
 unzip -o cs16-assets-v1.zip -d .
 
 # 2. Перейдите в server_docker/, при желании измените CS_RCON_PASSWORD в docker-compose.yml:
