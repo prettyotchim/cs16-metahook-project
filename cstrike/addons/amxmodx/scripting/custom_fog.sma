@@ -200,6 +200,7 @@ public plugin_init() {
     register_clcmd("amx_dmg_menu",    "cmd_dmg_menu",    0, "- shows damage settings menu");
     register_clcmd("amx_damage_menu", "cmd_dmg_menu",    0, "- shows damage settings menu");
     register_clcmd("amx_dmg_toggle",  "cmd_dmg_toggle",  0, "- toggles damage indicator");
+    register_clcmd("amx_anime_hit_enable", "cmd_anime_hit_enable_ext", 0, "- toggles custom hit sprite");
     register_clcmd("amx_skybox_menu", "cmd_skybox_menu", 0, "- shows skybox settings menu");
     register_clcmd("amx_skins_menu",  "cmd_skins_menu",  0, "- shows weapon skins menu");
     register_clcmd("amx_set_skin",    "cmd_set_skin_ext", 0, "- sets skin for weapon");
@@ -1020,7 +1021,7 @@ public fw_EmitSound(id, channel, const sample[], Float:volume, Float:attn, flags
 // Anime Hit Effect & Damage indicator
 // ============================================================
 stock SpawnAnimeHitEffect(attacker, Float:origin[3], scale) {
-    if (!is_user_connected(attacker)) return;
+    if (!g_spriteAnimeHit || !is_user_connected(attacker)) return;
     message_begin(MSG_ONE_UNRELIABLE, SVC_TEMPENTITY, _, attacker);
     write_byte(TE_EXPLOSION);
     engfunc(EngFunc_WriteCoord, origin[0]);
@@ -2309,6 +2310,20 @@ public cmd_bhop_enable_ext(id) {
     new szAuth[32];
     GetPlayerAuth(id, szAuth, charsmax(szAuth));
     SavePlayerInt(szAuth, "bhop_enable", g_iBhopEnable[id]);
+    return PLUGIN_HANDLED;
+}
+
+public cmd_anime_hit_enable_ext(id) {
+    if (id < 1 || id > 32 || !is_user_connected(id)) return PLUGIN_HANDLED;
+    if (read_argc() >= 2) {
+        new arg[8]; read_argv(1, arg, charsmax(arg));
+        g_iHitEffectEnable[id] = (str_to_num(arg) != 0);
+    } else {
+        g_iHitEffectEnable[id] = !g_iHitEffectEnable[id];
+    }
+    new szAuth[32];
+    GetPlayerAuth(id, szAuth, charsmax(szAuth));
+    SavePlayerInt(szAuth, "hit_effect_enable", g_iHitEffectEnable[id]);
     return PLUGIN_HANDLED;
 }
 

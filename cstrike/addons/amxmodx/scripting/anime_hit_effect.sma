@@ -17,7 +17,6 @@ new g_pCvarFps
 new g_pCvarTeam
 
 new Float:g_fLastHitTime[33]
-new bool:g_bPlayerEnabled[33] = { true, ... }
 
 public plugin_init()
 {
@@ -31,8 +30,6 @@ public plugin_init()
     g_pCvarFps       = register_cvar("amx_anime_hit_fps", "30")        // кадров в секунду
     g_pCvarTeam      = register_cvar("amx_anime_hit_team", "0")       // 0 = только по врагам, 1 = и по своим
 
-    register_clcmd("amx_anime_hit_enable", "cmd_anime_hit_enable", 0, "- toggles custom hit sprite")
-
     // Хук прямого попадания (пули, нож) с получением точной 3D-точки попадания
     RegisterHam(Ham_TraceAttack, "player", "fw_TraceAttack_Post", 1)
 
@@ -42,39 +39,7 @@ public plugin_init()
 
 public plugin_precache()
 {
-    if (file_exists(SPRITE_PATH))
-        g_sHitSprite = precache_model(SPRITE_PATH)
-}
-
-public client_putinserver(id)
-{
-    g_bPlayerEnabled[id] = true
-    g_fLastHitTime[id] = 0.0
-}
-
-public client_disconnected(id)
-{
-    g_bPlayerEnabled[id] = true
-    g_fLastHitTime[id] = 0.0
-}
-
-public cmd_anime_hit_enable(id)
-{
-    if (id < 1 || id > 32 || !is_user_connected(id))
-        return PLUGIN_HANDLED
-
-    if (read_argc() >= 2)
-    {
-        new arg[8]
-        read_argv(1, arg, charsmax(arg))
-        g_bPlayerEnabled[id] = (str_to_num(arg) != 0)
-    }
-    else
-    {
-        g_bPlayerEnabled[id] = !g_bPlayerEnabled[id]
-    }
-
-    return PLUGIN_HANDLED
+    g_sHitSprite = precache_model(SPRITE_PATH)
 }
 
 public fw_TraceAttack_Post(victim, attacker, Float:damage, Float:direction[3], tr, damagebits)
@@ -128,17 +93,11 @@ public fw_TakeDamage_Post(victim, inflictor, attacker, Float:damage, damage_type
 
 bool:IsValidHit(victim, attacker)
 {
-    if (!g_sHitSprite)
-        return false
-
     new mode = get_pcvar_num(g_pCvarMode)
     if (mode <= 0)
         return false
 
     if (attacker < 1 || attacker > 32 || !is_user_connected(attacker) || !is_user_alive(attacker))
-        return false
-
-    if (!g_bPlayerEnabled[attacker])
         return false
 
     if (!is_user_connected(victim) || !is_user_alive(victim) || attacker == victim)
