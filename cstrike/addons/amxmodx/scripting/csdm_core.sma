@@ -1363,21 +1363,9 @@ public Fwd_EndScreen_PreThink(id) {
 public Fwd_EndScreen_PostThink(id) {
     if (!g_bEndScreenActive || !is_user_connected(id)) return FMRES_IGNORED;
 
-    new s = GetEndScreenSlotIndex(id);
-    if (s >= 0) {
-        // Re-apply after ReGameDLL PlayerPostThink so SetAnimation() never overrides our emote!
-        new Float:ang[3];
-        ang[0] = 0.0;
-        ang[1] = g_fEndScreenCurYaw[s];
-        ang[2] = 0.0;
-        set_pev(id, pev_origin, g_fEndScreenCurPos[s]);
-        set_pev(id, pev_velocity, Float:{0.0, 0.0, 0.0});
-        set_pev(id, pev_angles, ang);
-        set_pev(id, pev_v_angle, ang);
-        set_pev(id, pev_flags, (pev(id, pev_flags) | FL_FROZEN) & ~FL_DUCKING);
-        set_pev(id, pev_sequence, 1);
-        set_pev(id, pev_gaitsequence, 1);
-    }
+    // Keep player frozen without spamming position/angle snaps every frame
+    set_pev(id, pev_velocity, Float:{0.0, 0.0, 0.0});
+    set_pev(id, pev_flags, (pev(id, pev_flags) | FL_FROZEN) & ~FL_DUCKING);
     return FMRES_IGNORED;
 }
 
@@ -3652,10 +3640,9 @@ public StartEndScreen(const nextMap[], Float:duration, bool:isPreview) {
         }
     }
 
-    // 5. Place & freeze Top 5 once cleanly (client-side valorant_hud drives 200 FPS custom bone emotes with ZERO jitter!)
+    // 5. Place & freeze Top 5 ONCE cleanly (no repeating timer snapping — client-side valorant_hud locks & animates at full FPS!)
     ApplyEndScreenHold();
     remove_task(TASK_ENDSCREEN_HOLD);
-    set_task(0.5, "Task_EndScreenHold", TASK_ENDSCREEN_HOLD, _, _, "b");
 
     // 6. Send compact ENDM packet via SVC_DIRECTOR to all human clients
     // Format: ENDM:1:<dur>:<cx>:<cy>:<cz>:<lx>:<ly>:<lz>:<nextMap>:<cnt>:<id,x,y,z,k,d,anim;...>

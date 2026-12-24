@@ -5,6 +5,8 @@
 #include <ref_params.h>
 #include <r_studioint.h>
 #include <studio.h>
+#include <stdio.h>
+#include <stdarg.h>
 #include "plugins.h"
 #include "valorant_hud.h"
 #include "valorant_gui.h"
@@ -419,6 +421,21 @@ static int (*g_pfnVHOrigStudioDrawPlayer)(int flags, struct entity_state_s *ppla
 static VH_StudioDrawPoints_t g_pfnVHPrevStudioDrawPoints = NULL;
 static void **g_ppvVHStudioDrawPointsSlot = NULL;
 static int s_iVHActiveEndScreenSlot = -1;
+static bool s_bVHDebugLoggedDrawPlayer = false;
+static bool s_bVHDebugLoggedDrawPoints = false;
+
+static void VH_EndScreenLog(const char *fmt, ...)
+{
+	FILE *f = fopen("cstrike/metahook/endscreen_debug.log", "a");
+	if (!f) f = fopen("metahook/endscreen_debug.log", "a");
+	if (!f) return;
+	va_list ap;
+	va_start(ap, fmt);
+	vfprintf(f, fmt, ap);
+	va_end(ap);
+	fprintf(f, "\n");
+	fclose(f);
+}
 
 static void __attribute__((thiscall)) VH_Hook_StudioDrawPoints(void *pthis)
 {
@@ -432,24 +449,53 @@ static void __attribute__((thiscall)) VH_Hook_StudioDrawPoints(void *pthis)
 		{
 			const char *hn = hdr->name;
 			bool isAttachment = (hn && hn[0] && (strstr(hn, "p_") || strstr(hn, "w_") || strstr(hn, "v_")));
-			if (!isAttachment)
+			if (isAttachment)
 			{
-				float (*boneMat)[3][4] = (float (*)[3][4])g_pVHEngineStudio->StudioGetBoneTransform();
-				if (boneMat && !IsBadWritePtr(boneMat, hdr->numbones * sizeof(float[3][4])))
-				{
-					static float s_origBones[128][3][4];
-					size_t bytes = (size_t)hdr->numbones * sizeof(float[3][4]);
-					memcpy(s_origBones, boneMat, bytes);
-
-					ValorantEndScreen_ApplyBoneEmote(s_iVHActiveEndScreenSlot, hdr, boneMat);
-
-					if (g_pfnVHPrevStudioDrawPoints)
-						g_pfnVHPrevStudioDrawPoints(pthis);
-
-					memcpy(boneMat, s_origBones, bytes);
-					return;
-				}
+				// Hide third-person weapon attachments during CS2 emotes!
+				return;
 			}
+
+			float (*boneMat)[3][4] = (float (*)[3][4])g_pVHEngineStudio->StudioGetBoneTransform();
+			float (*lightMat)[3][4] = g_pVHEngineStudio->StudioGetLightTransform
+				? (float (*)[3][4])g_pVHEngineStudio->StudioGetLightTransform()
+				: NULL;
+
+			if (!s_bVHDebugLoggedDrawPoints)
+			{
+				s_bVHDebugLoggedDrawPoints = true;
+				VH_EndScreenLog("[DrawPoints] slot=%d numbones=%d hdr='%s' boneMat=%p lightMat=%p",
+					s_iVHActiveEndScreenSlot, hdr->numbones, hn ? hn : "NULL", boneMat, lightMat);
+			}
+
+			if (boneMat && !IsBadWritePtr(boneMat, hdr->numbones * sizeof(float[3][4])))
+			{
+				static float s_origBones[128][3][4];
+				static float s_origLight[128][3][4];
+				size_t bytes = (size_t)hdr->numbones * sizeof(float[3][4]);
+				memcpy(s_origBones, boneMat, bytes);
+				ValorantEndScreen_ApplyBoneEmote(s_iVHActiveEndScreenSlot, hdr, boneMat);
+
+				bool copyLight = (lightMat && lightMat != boneMat && !IsBadWritePtr(lightMat, bytes));
+				if (copyLight)
+				{
+					memcpy(s_origLight, lightMat, bytes);
+					ValorantEndScreen_ApplyBoneEmote(s_iVHActiveEndScreenSlot, hdr, lightMat);
+				}
+
+				if (g_pfnVHPrevStudioDrawPoints)
+					g_pfnVHPrevStudioDrawPoints(pthis);
+
+				memcpy(boneMat, s_origBones, bytes);
+				if (copyLight)
+					memcpy(lightMat, s_origLight, bytes);
+				return;
+			}
+		}
+		else if (!s_bVHDebugLoggedDrawPoints)
+		{
+			s_bVHDebugLoggedDrawPoints = true;
+			VH_EndScreenLog("[DrawPoints] hdr invalid or numbones out of range: hdr=%p numbones=%d",
+				hdr, hdr ? hdr->numbones : -1);
 		}
 	}
 
@@ -521,6 +567,7 @@ static void VH_HookStudioRenderer(void)
 			vtable[18] = (void *)VH_Hook_StudioDrawPoints;
 			g_ppvVHStudioDrawPointsSlot = &vtable[18];
 			VirtualProtect(&vtable[18], sizeof(void *), oldProtect, &oldProtect);
+			VH_EndScreenLog("[HookStudioRenderer] Hooked vtable[18]: pRenderer=%p prev=%p", pRenderer, g_pfnVHPrevStudioDrawPoints);
 		}
 	}
 }
@@ -556,6 +603,31 @@ static int VH_Hook_StudioDrawPlayer(int flags, struct entity_state_s *pplayer)
 
 	// Ensure StudioDrawPoints vtable hook is installed
 	VH_HookStudioRenderer();
+
+	if (!s_bVHDebugLoggedDrawPlayer)
+	{
+		s_bVHDebugLoggedDrawPlayer = true;
+		VH_EndScreenLog("[DrawPlayer] hit slot=%d pIdx=%d pplayerNum=%d hookSlot=%p",
+			slotIdx, pIdx, pplayer->number, g_ppvVHStudioDrawPointsSlot);
+	}
+
+	// Pause csldr GPU studio_fastpath so vertices skin directly from our modified bonetransform!
+	static cvar_t *s_pCvarFastPath = NULL;
+	static bool s_bLookedUpFP = false;
+	if (!s_bLookedUpFP)
+	{
+		s_bLookedUpFP = true;
+		if (gEngfuncs.pfnGetCvarPointer)
+			s_pCvarFastPath = gEngfuncs.pfnGetCvarPointer("studio_fastpath");
+	}
+	float savedFastPath = 0.0f;
+	bool pausedFP = false;
+	if (s_pCvarFastPath && s_pCvarFastPath->value != 0.0f)
+	{
+		savedFastPath = s_pCvarFastPath->value;
+		s_pCvarFastPath->value = 0.0f;
+		pausedFP = true;
+	}
 
 	// Save entity & state fields so we lock a 100% jitter-free standing idle1 base pose facing camera
 	const ValorantEndScreenSlot &slot = g_HUDState.endScreen.slots[slotIdx];
@@ -606,6 +678,9 @@ static int VH_Hook_StudioDrawPlayer(int flags, struct entity_state_s *pplayer)
 	int res = g_pfnVHOrigStudioDrawPlayer(flags, pplayer);
 	s_iVHActiveEndScreenSlot = prevSlot;
 
+	if (pausedFP && s_pCvarFastPath)
+		s_pCvarFastPath->value = savedFastPath;
+
 	*pplayer = savedPlr;
 	if (pCurEnt)
 		*pCurEnt = savedEnt;
@@ -618,6 +693,15 @@ int HUD_GetStudioModelInterface(int version, struct r_studio_interface_s **ppint
 	if (pstudio)
 		g_pVHEngineStudio = pstudio;
 
+	s_bVHDebugLoggedDrawPlayer = false;
+	s_bVHDebugLoggedDrawPoints = false;
+	// Reset debug log fresh each session
+	{
+		FILE *f = fopen("cstrike/metahook/endscreen_debug.log", "w");
+		if (!f) f = fopen("metahook/endscreen_debug.log", "w");
+		if (f) { fprintf(f, "[VH] HUD_GetStudioModelInterface called (pstudio=%p)\n", pstudio); fclose(f); }
+	}
+
 	int res = 0;
 	if (gExportfuncs.HUD_GetStudioModelInterface)
 		res = gExportfuncs.HUD_GetStudioModelInterface(version, ppinterface, pstudio);
@@ -627,6 +711,8 @@ int HUD_GetStudioModelInterface(int version, struct r_studio_interface_s **ppint
 		VH_HookStudioRenderer();
 		memcpy(&g_VHStudioHook, *ppinterface, sizeof(r_studio_interface_t));
 		g_pfnVHOrigStudioDrawPlayer = g_VHStudioHook.StudioDrawPlayer;
+		VH_EndScreenLog("[HUD_GetStudioModelInterface] origDrawPlayer=%p hookSlot=%p",
+			g_pfnVHOrigStudioDrawPlayer, g_ppvVHStudioDrawPointsSlot);
 		if (g_pfnVHOrigStudioDrawPlayer)
 		{
 			g_VHStudioHook.StudioDrawPlayer = VH_Hook_StudioDrawPlayer;
