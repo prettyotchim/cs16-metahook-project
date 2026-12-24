@@ -1045,6 +1045,31 @@ void ValorantEndScreen_CalcRefdef(struct ref_params_s *pparams)
 	pparams->intermission = 0;
 }
 
+int ValorantEndScreen_FindSlotByPlayerId(int playerId)
+{
+	if (!g_HUDState.endScreen.active)
+		return -1;
+	for (int s = 0; s < g_HUDState.endScreen.count; s++)
+	{
+		if (g_HUDState.endScreen.slots[s].playerId == playerId)
+			return s;
+	}
+	return -1;
+}
+
+void ValorantEndScreen_GetSlotFacingYaw(int slotIdx, float &outYaw)
+{
+	if (slotIdx < 0 || slotIdx >= g_HUDState.endScreen.count)
+	{
+		outYaw = 0.0f;
+		return;
+	}
+	const ValorantEndScreenSlot& slot = g_HUDState.endScreen.slots[slotIdx];
+	float dx = g_HUDState.endScreen.camOrigin[0] - slot.origin[0];
+	float dy = g_HUDState.endScreen.camOrigin[1] - slot.origin[1];
+	outYaw = atan2f(dy, dx) * (180.0f / 3.14159265f);
+}
+
 bool ValorantEndScreen_GetLocalLookAngles(float out[3])
 {
 	if (!g_HUDState.endScreen.active)
@@ -1255,9 +1280,10 @@ void ValorantHUD_DirectorMessage(int iSize, void *pbuf)
 						int parsed = 0;
 						while (pSlot && *pSlot && parsed < declaredCnt)
 						{
-							int pid = 0, fr = 0, dt = 0;
+							int pid = 0, fr = 0, dt = 0, anim = -1;
 							float sx = 0.0f, sy = 0.0f, sz = 0.0f;
-							if (sscanf(pSlot, "%d,%f,%f,%f,%d,%d", &pid, &sx, &sy, &sz, &fr, &dt) >= 6)
+							int got = sscanf(pSlot, "%d,%f,%f,%f,%d,%d,%d", &pid, &sx, &sy, &sz, &fr, &dt, &anim);
+							if (got >= 6)
 							{
 								es.slots[parsed].playerId = pid;
 								es.slots[parsed].origin[0] = sx;
@@ -1265,6 +1291,7 @@ void ValorantHUD_DirectorMessage(int iSize, void *pbuf)
 								es.slots[parsed].origin[2] = sz;
 								es.slots[parsed].frags = fr;
 								es.slots[parsed].deaths = dt;
+								es.slots[parsed].animId = (got >= 7 && anim >= 0) ? (anim % 5) : (parsed % 5);
 								parsed++;
 							}
 							const char* semi = strchr(pSlot, ';');

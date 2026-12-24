@@ -1,7 +1,10 @@
 #include <metahook.h>
 #include <entity_state.h>
+#include <cl_entity.h>
 #include <usercmd.h>
 #include <ref_params.h>
+#include <r_studioint.h>
+#include <studio.h>
 #include "plugins.h"
 #include "valorant_hud.h"
 #include "valorant_gui.h"
@@ -23,8 +26,11 @@ void IPluginsV4::Init(metahook_api_t *pAPI, mh_interface_t *pInterface, mh_engin
 	g_pMetaSave = pSave;
 }
 
+static void ValorantEndScreen_ShutdownStudioHooks(void);
+
 void IPluginsV4::Shutdown(void)
 {
+	ValorantEndScreen_ShutdownStudioHooks();
 	ValorantHUD_Shutdown();
 }
 
@@ -100,6 +106,7 @@ void IPluginsV4::LoadClient(cl_exportfuncs_t *pExportFunc)
 	pExportFunc->HUD_DirectorMessage = HUD_DirectorMessage;
 	pExportFunc->V_CalcRefdef = HUD_V_CalcRefdef;
 	pExportFunc->CL_IsThirdPerson = HUD_CL_IsThirdPerson;
+	pExportFunc->HUD_GetStudioModelInterface = HUD_GetStudioModelInterface;
 
 	ValorantHUD_LoadClient();
 }
@@ -399,4 +406,233 @@ int HUD_CL_IsThirdPerson(void)
 		return gExportfuncs.CL_IsThirdPerson();
 
 	return 0;
+}
+
+// =========================================================================
+// Studio Model Renderer hooks for zero-jitter CS2 End-of-Match bone emotes
+// =========================================================================
+typedef void (__attribute__((thiscall)) *VH_StudioDrawPoints_t)(void *pthis);
+
+static engine_studio_api_t *g_pVHEngineStudio = NULL;
+static r_studio_interface_t g_VHStudioHook = { 0 };
+static int (*g_pfnVHOrigStudioDrawPlayer)(int flags, struct entity_state_s *pplayer) = NULL;
+static VH_StudioDrawPoints_t g_pfnVHPrevStudioDrawPoints = NULL;
+static void **g_ppvVHStudioDrawPointsSlot = NULL;
+static int s_iVHActiveEndScreenSlot = -1;
+
+static void __attribute__((thiscall)) VH_Hook_StudioDrawPoints(void *pthis)
+{
+	if (s_iVHActiveEndScreenSlot >= 0 && ValorantEndScreen_IsActive() &&
+	    g_pVHEngineStudio && g_pVHEngineStudio->StudioGetBoneTransform &&
+	    pthis && !IsBadReadPtr(pthis, 0x50))
+	{
+		studiohdr_t *hdr = *(studiohdr_t **)((char *)pthis + 0x44);
+		if (hdr && !IsBadReadPtr(hdr, sizeof(studiohdr_t)) &&
+		    hdr->numbones >= 16 && hdr->numbones <= 128)
+		{
+			const char *hn = hdr->name;
+			bool isAttachment = (hn && hn[0] && (strstr(hn, "p_") || strstr(hn, "w_") || strstr(hn, "v_")));
+			if (!isAttachment)
+			{
+				float (*boneMat)[3][4] = (float (*)[3][4])g_pVHEngineStudio->StudioGetBoneTransform();
+				if (boneMat && !IsBadWritePtr(boneMat, hdr->numbones * sizeof(float[3][4])))
+				{
+					static float s_origBones[128][3][4];
+					size_t bytes = (size_t)hdr->numbones * sizeof(float[3][4]);
+					memcpy(s_origBones, boneMat, bytes);
+
+					ValorantEndScreen_ApplyBoneEmote(s_iVHActiveEndScreenSlot, hdr, boneMat);
+
+					if (g_pfnVHPrevStudioDrawPoints)
+						g_pfnVHPrevStudioDrawPoints(pthis);
+
+					memcpy(boneMat, s_origBones, bytes);
+					return;
+				}
+			}
+		}
+	}
+
+	if (g_pfnVHPrevStudioDrawPoints)
+		g_pfnVHPrevStudioDrawPoints(pthis);
+}
+
+static void VH_HookStudioRenderer(void)
+{
+	if (g_ppvVHStudioDrawPointsSlot)
+		return;
+
+	HMODULE hClient = GetModuleHandleA("client_orig.dll");
+	if (!hClient)
+		hClient = GetModuleHandleA("client.dll");
+	if (!hClient)
+		return;
+
+	// Scan PE .text section for the exact verified g_StudioRenderer pattern (same as spec_xray):
+	// A1 <p1> B9 <p2> 57 53 FF 50 64 (where p1 == p2 is &g_StudioRenderer)
+	unsigned char *base = (unsigned char *)hClient;
+	IMAGE_DOS_HEADER *dos = (IMAGE_DOS_HEADER *)base;
+	if (!dos || IsBadReadPtr(dos, sizeof(IMAGE_DOS_HEADER)) || dos->e_magic != IMAGE_DOS_SIGNATURE)
+		return;
+	IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)(base + dos->e_lfanew);
+	if (!nt || IsBadReadPtr(nt, sizeof(IMAGE_NT_HEADERS)) || nt->Signature != IMAGE_NT_SIGNATURE)
+		return;
+
+	void *pRenderer = NULL;
+	IMAGE_SECTION_HEADER *sec = IMAGE_FIRST_SECTION(nt);
+	for (int s = 0; s < nt->FileHeader.NumberOfSections && !pRenderer; s++, sec++)
+	{
+		if (memcmp(sec->Name, ".text", 5) != 0)
+			continue;
+		unsigned char *start = base + sec->VirtualAddress;
+		DWORD size = sec->Misc.VirtualSize;
+		if (size < 32) continue;
+		for (DWORD i = 0; i + 16 < size; i++)
+		{
+			if (start[i] == 0xA1 && start[i + 5] == 0xB9 &&
+			    start[i + 10] == 0x57 && start[i + 11] == 0x53 &&
+			    start[i + 12] == 0xFF && start[i + 13] == 0x50 && start[i + 14] == 0x64)
+			{
+				void *p1 = *(void **)&start[i + 1];
+				void *p2 = *(void **)&start[i + 6];
+				if (p1 == p2 && p1 != NULL && !IsBadReadPtr(p1, sizeof(void *)))
+				{
+					pRenderer = p1;
+					break;
+				}
+			}
+		}
+	}
+
+	if (!pRenderer)
+		return;
+
+	void **vtable = *(void ***)pRenderer;
+	if (!vtable || IsBadReadPtr(vtable, 24 * sizeof(void *)))
+		return;
+
+	// Slot 18 (+0x48) is CStudioModelRenderer::StudioDrawPoints — chains cleanly with spec_xray!
+	if (vtable[18] && vtable[18] != (void *)VH_Hook_StudioDrawPoints)
+	{
+		DWORD oldProtect = 0;
+		if (VirtualProtect(&vtable[18], sizeof(void *), PAGE_EXECUTE_READWRITE, &oldProtect))
+		{
+			g_pfnVHPrevStudioDrawPoints = (VH_StudioDrawPoints_t)vtable[18];
+			vtable[18] = (void *)VH_Hook_StudioDrawPoints;
+			g_ppvVHStudioDrawPointsSlot = &vtable[18];
+			VirtualProtect(&vtable[18], sizeof(void *), oldProtect, &oldProtect);
+		}
+	}
+}
+
+static void ValorantEndScreen_ShutdownStudioHooks(void)
+{
+	if (g_ppvVHStudioDrawPointsSlot && g_pfnVHPrevStudioDrawPoints)
+	{
+		DWORD oldProtect = 0;
+		if (VirtualProtect(g_ppvVHStudioDrawPointsSlot, sizeof(void *), PAGE_EXECUTE_READWRITE, &oldProtect))
+		{
+			*g_ppvVHStudioDrawPointsSlot = (void *)g_pfnVHPrevStudioDrawPoints;
+			VirtualProtect(g_ppvVHStudioDrawPointsSlot, sizeof(void *), oldProtect, &oldProtect);
+		}
+		g_ppvVHStudioDrawPointsSlot = NULL;
+		g_pfnVHPrevStudioDrawPoints = NULL;
+	}
+}
+
+static int VH_Hook_StudioDrawPlayer(int flags, struct entity_state_s *pplayer)
+{
+	if (!g_pfnVHOrigStudioDrawPlayer)
+		return 0;
+
+	if (!ValorantEndScreen_IsActive() || !pplayer || !g_pVHEngineStudio || !g_pVHEngineStudio->GetCurrentEntity)
+		return g_pfnVHOrigStudioDrawPlayer(flags, pplayer);
+
+	cl_entity_t *pCurEnt = g_pVHEngineStudio->GetCurrentEntity();
+	int pIdx = pCurEnt ? pCurEnt->index : pplayer->number;
+	int slotIdx = ValorantEndScreen_FindSlotByPlayerId(pIdx);
+	if (slotIdx < 0)
+		return g_pfnVHOrigStudioDrawPlayer(flags, pplayer);
+
+	// Ensure StudioDrawPoints vtable hook is installed
+	VH_HookStudioRenderer();
+
+	// Save entity & state fields so we lock a 100% jitter-free standing idle1 base pose facing camera
+	const ValorantEndScreenSlot &slot = g_HUDState.endScreen.slots[slotIdx];
+	float yaw = 0.0f;
+	ValorantEndScreen_GetSlotFacingYaw(slotIdx, yaw);
+	float lockedOrg[3] = { slot.origin[0], slot.origin[1], slot.origin[2] + 36.0f };
+	float lockedAng[3] = { 0.0f, yaw, 0.0f };
+
+	cl_entity_t savedEnt;
+	entity_state_t savedPlr;
+	if (pCurEnt)
+	{
+		savedEnt = *pCurEnt;
+		memcpy(pCurEnt->origin, lockedOrg, sizeof(lockedOrg));
+		memcpy(pCurEnt->angles, lockedAng, sizeof(lockedAng));
+		memcpy(pCurEnt->latched.prevorigin, lockedOrg, sizeof(lockedOrg));
+		memcpy(pCurEnt->latched.prevangles, lockedAng, sizeof(lockedAng));
+		memcpy(pCurEnt->curstate.origin, lockedOrg, sizeof(lockedOrg));
+		memcpy(pCurEnt->curstate.angles, lockedAng, sizeof(lockedAng));
+		pCurEnt->curstate.sequence = 1;
+		pCurEnt->curstate.gaitsequence = 1;
+		pCurEnt->curstate.frame = 0.0f;
+		pCurEnt->curstate.framerate = 0.0f;
+		pCurEnt->curstate.usehull = 0;
+		pCurEnt->curstate.weaponmodel = 0; // Hide gun during emote!
+		pCurEnt->latched.prevsequence = 1;
+		pCurEnt->latched.prevframe = 0.0f;
+		memset(pCurEnt->curstate.controller, 127, sizeof(pCurEnt->curstate.controller));
+		memset(pCurEnt->curstate.blending, 127, sizeof(pCurEnt->curstate.blending));
+		memset(pCurEnt->latched.prevcontroller, 127, sizeof(pCurEnt->latched.prevcontroller));
+		memset(pCurEnt->latched.prevblending, 127, sizeof(pCurEnt->latched.prevblending));
+	}
+
+	savedPlr = *pplayer;
+	memcpy(pplayer->origin, lockedOrg, sizeof(lockedOrg));
+	memcpy(pplayer->angles, lockedAng, sizeof(lockedAng));
+	pplayer->sequence = 1;
+	pplayer->gaitsequence = 1;
+	pplayer->frame = 0.0f;
+	pplayer->framerate = 0.0f;
+	pplayer->usehull = 0;
+	pplayer->weaponmodel = 0;
+	memset(pplayer->controller, 127, sizeof(pplayer->controller));
+	memset(pplayer->blending, 127, sizeof(pplayer->blending));
+
+	int prevSlot = s_iVHActiveEndScreenSlot;
+	s_iVHActiveEndScreenSlot = slotIdx;
+	int res = g_pfnVHOrigStudioDrawPlayer(flags, pplayer);
+	s_iVHActiveEndScreenSlot = prevSlot;
+
+	*pplayer = savedPlr;
+	if (pCurEnt)
+		*pCurEnt = savedEnt;
+
+	return res;
+}
+
+int HUD_GetStudioModelInterface(int version, struct r_studio_interface_s **ppinterface, struct engine_studio_api_s *pstudio)
+{
+	if (pstudio)
+		g_pVHEngineStudio = pstudio;
+
+	int res = 0;
+	if (gExportfuncs.HUD_GetStudioModelInterface)
+		res = gExportfuncs.HUD_GetStudioModelInterface(version, ppinterface, pstudio);
+
+	if (ppinterface && *ppinterface)
+	{
+		VH_HookStudioRenderer();
+		memcpy(&g_VHStudioHook, *ppinterface, sizeof(r_studio_interface_t));
+		g_pfnVHOrigStudioDrawPlayer = g_VHStudioHook.StudioDrawPlayer;
+		if (g_pfnVHOrigStudioDrawPlayer)
+		{
+			g_VHStudioHook.StudioDrawPlayer = VH_Hook_StudioDrawPlayer;
+			*ppinterface = &g_VHStudioHook;
+		}
+	}
+
+	return res;
 }

@@ -102,6 +102,7 @@ struct ValorantEndScreenSlot
 	float origin[3]; // Floor point right under player's feet
 	int frags;
 	int deaths;
+	int animId;      // Custom client-side bone emote (0..4)
 };
 
 struct ValorantEndScreenState
@@ -237,6 +238,9 @@ void ValorantHUD_DirectorMessage(int iSize, void *pbuf);
 bool ValorantEndScreen_IsActive(void);
 void ValorantEndScreen_CalcRefdef(struct ref_params_s *pparams);
 bool ValorantEndScreen_GetLocalLookAngles(float out[3]);
+int  ValorantEndScreen_FindSlotByPlayerId(int playerId);
+void ValorantEndScreen_GetSlotFacingYaw(int slotIdx, float &outYaw);
+void ValorantEndScreen_ApplyBoneEmote(int slotIdx, void *pHdrVoid, float (*boneMat)[3][4]);
 
 bool ValorantHUD_IsPlayerBot(int playerIndex);
 void ValorantHUD_AddKillNotice(const char* killer, const char* victim, const char* weapon, int killerId, int victimId, int kTeam, int vTeam, bool isHs, bool isLocal, int streak, int isKillerBot = -1, int isVictimBot = -1);

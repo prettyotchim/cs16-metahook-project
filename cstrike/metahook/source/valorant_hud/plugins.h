@@ -23,3 +23,4 @@ void HUD_CL_CreateMove(float frametime, struct usercmd_s *cmd, int active);
 void HUD_DirectorMessage(int iSize, void *pbuf);
 void HUD_V_CalcRefdef(struct ref_params_s *pparams);
 int  HUD_CL_IsThirdPerson(void);
+int  HUD_GetStudioModelInterface(int version, struct r_studio_interface_s **ppinterface, struct engine_studio_api_s *pstudio);

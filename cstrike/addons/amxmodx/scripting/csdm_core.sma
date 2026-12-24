@@ -77,9 +77,6 @@ new bool:g_bEndScreenPreview = false;
 new g_iEndScreenCount = 0;
 new g_iEndScreenSlots[ENDSCREEN_MAX_SLOTS];
 new g_iEndScreenAnim[ENDSCREEN_MAX_SLOTS];
-new g_iEndScreenLastSeq[ENDSCREEN_MAX_SLOTS];
-new g_iEndScreenLastGait[ENDSCREEN_MAX_SLOTS];
-new Float:g_fEndScreenStartTime = 0.0;
 new Float:g_fEndScreenSlotPos[ENDSCREEN_MAX_SLOTS][3];
 new Float:g_fEndScreenSlotYaw[ENDSCREEN_MAX_SLOTS];
 new Float:g_fEndScreenCurPos[ENDSCREEN_MAX_SLOTS][3];
@@ -92,8 +89,6 @@ new Float:g_fEndScreenOrigAng[33][3];
 new g_iEndScreenSavedEffects[33];
 new g_iEndScreenSavedSolid[33];
 new g_iEndScreenSavedMovetype[33];
-new g_iEndScreenSavedTakeDamage[33];
-new Float:g_fEndScreenSavedGravity[33];
 new g_szEndScreenNextMap[64];
 
 stock GetGameMode() {
@@ -1361,7 +1356,6 @@ public Fwd_EndScreen_PreThink(id) {
         set_pev(id, pev_origin, g_fEndScreenCurPos[s]);
         set_pev(id, pev_angles, ang);
         set_pev(id, pev_v_angle, ang);
-        set_pev(id, pev_fixangle, 1);
     }
     return FMRES_IGNORED;
 }
@@ -1380,10 +1374,9 @@ public Fwd_EndScreen_PostThink(id) {
         set_pev(id, pev_velocity, Float:{0.0, 0.0, 0.0});
         set_pev(id, pev_angles, ang);
         set_pev(id, pev_v_angle, ang);
-        set_pev(id, pev_fixangle, 1);
         set_pev(id, pev_flags, (pev(id, pev_flags) | FL_FROZEN) & ~FL_DUCKING);
-        set_pev(id, pev_sequence, g_iEndScreenLastSeq[s]);
-        set_pev(id, pev_gaitsequence, g_iEndScreenLastGait[s]);
+        set_pev(id, pev_sequence, 1);
+        set_pev(id, pev_gaitsequence, 1);
     }
     return FMRES_IGNORED;
 }
@@ -3548,143 +3541,28 @@ stock RankTopPlayers(outIds[ENDSCREEN_MAX_SLOTS]) {
     return count;
 }
 
-stock UpdateEndScreenSlotAnim(s, Float:elapsed, Float:now) {
-    new id = g_iEndScreenSlots[s];
-    if (!is_user_connected(id)) return;
-
-    new anim = g_iEndScreenAnim[s];
-    new Float:px = g_fEndScreenSlotPos[s][0];
-    new Float:py = g_fEndScreenSlotPos[s][1];
-    new Float:pz = g_fEndScreenSlotPos[s][2];
-    new Float:baseYaw = g_fEndScreenSlotYaw[s];
-    new Float:yaw = baseYaw;
-    new seq = 1;
-    new gait = 1;
-    new Float:fps = 1.0;
-
-    // Direction from player toward camera for slow forward walk
-    new Float:toCamX = g_fEndScreenCam[0] - px;
-    new Float:toCamY = g_fEndScreenCam[1] - py;
-    new Float:toCamLen = floatsqroot(toCamX * toCamX + toCamY * toCamY);
-    if (toCamLen > 1.0) {
-        toCamX /= toCamLen;
-        toCamY /= toCamLen;
-    } else {
-        toCamX = 1.0; toCamY = 0.0;
-    }
-
-    switch (anim) {
-        case 0: {
-            // "Подиумный шаг" — slow confident walk toward the camera, then proud idle
-            new Float:walkDur = 4.2;
-            if (elapsed < walkDur) {
-                new Float:w = elapsed / walkDur;
-                new Float:stepDist = 24.0 * w;
-                px += toCamX * stepDist;
-                py += toCamY * stepDist;
-                yaw = baseYaw + floatsin(elapsed * 2.2) * 5.0;
-                seq = 1;  // idle1 upper
-                gait = 3; // walk legs
-                fps = 0.85;
-            } else {
-                px += toCamX * 24.0;
-                py += toCamY * 24.0;
-                yaw = baseYaw + floatsin(elapsed * 1.1) * 4.0;
-                seq = 1;
-                gait = 1;
-                fps = 1.0;
-            }
-        }
-        case 1: {
-            // "Ритмичные приседания" — goofy chill squat groove
-            new phase = floatround(elapsed * 1.35, floatround_floor) % 2;
-            if (phase == 0) {
-                seq = 1;  // idle1
-                gait = 1;
-            } else {
-                seq = 2;  // crouch_idle
-                gait = 2;
-            }
-            yaw = baseYaw + floatsin(elapsed * 2.4) * 10.0;
-            fps = 1.0;
-        }
-        case 2: {
-            // "Плывёт по воздуху" — hilarious standing air-swim
-            seq = 8;  // swim
-            gait = 1; // idle1 legs
-            yaw = baseYaw + floatsin(elapsed * 1.8) * 14.0;
-            fps = 0.95;
-        }
-        case 3: {
-            // "Хайп / Махание" — overhead throw-wave alternating with knife flex
-            new phase = floatround(elapsed * 0.95, floatround_floor) % 2;
-            if (phase == 0) {
-                seq = 57; // ref_shoot_grenade (big overhead arm wave!)
-                gait = 1;
-                fps = 0.8;
-            } else {
-                seq = 76; // ref_shoot_knife (flex slash!)
-                gait = 1;
-                fps = 0.85;
-            }
-            yaw = baseYaw + floatsin(elapsed * 1.9) * 20.0;
-        }
-        default: {
-            // "Тактический оглядон + dual flex" — admires map & twirls arms
-            new phase = floatround(elapsed * 0.75, floatround_floor) % 2;
-            if (phase == 0) {
-                seq = 29; // ref_reload_dualpistols (double-hand flex!)
-                gait = 1;
-                fps = 0.9;
-            } else {
-                seq = 100; // head_flinch (funny head bob/nod!)
-                gait = 1;
-                fps = 0.65;
-            }
-            yaw = baseYaw + floatsin(elapsed * 1.35) * 32.0;
-        }
-    }
-
-    g_fEndScreenCurPos[s][0] = px;
-    g_fEndScreenCurPos[s][1] = py;
-    g_fEndScreenCurPos[s][2] = pz;
-    g_fEndScreenCurYaw[s] = yaw;
-
-    new Float:ang[3];
-    ang[0] = 0.0;
-    ang[1] = yaw;
-    ang[2] = 0.0;
-
-    set_pev(id, pev_origin, g_fEndScreenCurPos[s]);
-    set_pev(id, pev_velocity, Float:{0.0, 0.0, 0.0});
-    set_pev(id, pev_angles, ang);
-    set_pev(id, pev_v_angle, ang);
-    set_pev(id, pev_fixangle, 1);
-    set_pev(id, pev_movetype, MOVETYPE_NONE);
-    set_pev(id, pev_solid, SOLID_NOT);
-    set_pev(id, pev_flags, (pev(id, pev_flags) | FL_FROZEN) & ~FL_DUCKING);
-    set_pev(id, pev_effects, pev(id, pev_effects) & ~EF_NODRAW);
-    set_pev(id, pev_takedamage, DAMAGE_NO);
-    set_pev(id, pev_gravity, 0.0);
-    set_pev(id, pev_framerate, fps);
-
-    // Only reset animtime/frame when switching sequence so client interpolates smoothly!
-    if (g_iEndScreenLastSeq[s] != seq || g_iEndScreenLastGait[s] != gait) {
-        g_iEndScreenLastSeq[s] = seq;
-        g_iEndScreenLastGait[s] = gait;
-        set_pev(id, pev_sequence, seq);
-        set_pev(id, pev_gaitsequence, gait);
-        set_pev(id, pev_frame, 0.0);
-        set_pev(id, pev_animtime, now);
-    }
-}
-
 stock ApplyEndScreenHold() {
-    new Float:now = get_gametime();
-    new Float:elapsed = now - g_fEndScreenStartTime;
-    if (elapsed < 0.0) elapsed = 0.0;
     for (new s = 0; s < g_iEndScreenCount; s++) {
-        UpdateEndScreenSlotAnim(s, elapsed, now);
+        new id = g_iEndScreenSlots[s];
+        if (!is_user_connected(id)) continue;
+
+        new Float:ang[3];
+        ang[0] = 0.0;
+        ang[1] = g_fEndScreenSlotYaw[s];
+        ang[2] = 0.0;
+
+        set_pev(id, pev_origin, g_fEndScreenSlotPos[s]);
+        set_pev(id, pev_velocity, Float:{0.0, 0.0, 0.0});
+        set_pev(id, pev_angles, ang);
+        set_pev(id, pev_v_angle, ang);
+        set_pev(id, pev_movetype, MOVETYPE_NONE);
+        set_pev(id, pev_solid, SOLID_NOT);
+        set_pev(id, pev_flags, (pev(id, pev_flags) | FL_FROZEN) & ~FL_DUCKING);
+        set_pev(id, pev_effects, pev(id, pev_effects) & ~EF_NODRAW);
+        set_pev(id, pev_takedamage, DAMAGE_NO);
+        set_pev(id, pev_gravity, 0.0);
+        set_pev(id, pev_sequence, 1);
+        set_pev(id, pev_gaitsequence, 1);
     }
 }
 
@@ -3701,7 +3579,6 @@ public StartEndScreen(const nextMap[], Float:duration, bool:isPreview) {
 
     g_bEndScreenActive = true;
     g_bEndScreenPreview = isPreview;
-    g_fEndScreenStartTime = get_gametime();
     copy(g_szEndScreenNextMap, charsmax(g_szEndScreenNextMap), nextMap);
 
     // Freeze YaPB bot AI so bots stop aiming/shooting/crouching during the lineup
@@ -3721,8 +3598,6 @@ public StartEndScreen(const nextMap[], Float:duration, bool:isPreview) {
         g_iEndScreenSavedEffects[i] = pev(i, pev_effects);
         g_iEndScreenSavedSolid[i] = pev(i, pev_solid);
         g_iEndScreenSavedMovetype[i] = pev(i, pev_movetype);
-        g_iEndScreenSavedTakeDamage[i] = pev(i, pev_takedamage);
-        pev(i, pev_gravity, g_fEndScreenSavedGravity[i]);
     }
 
     // 1. Pick Top 5 players by DM rating (frags DESC, deaths ASC)
@@ -3738,8 +3613,6 @@ public StartEndScreen(const nextMap[], Float:duration, bool:isPreview) {
     }
     for (new s = 0; s < ENDSCREEN_MAX_SLOTS; s++) {
         g_iEndScreenAnim[s] = animPool[s];
-        g_iEndScreenLastSeq[s] = -1;
-        g_iEndScreenLastGait[s] = -1;
     }
 
     // 2. Find random open spot on the map with clear sightline for camera & all 5 slots
@@ -3779,13 +3652,13 @@ public StartEndScreen(const nextMap[], Float:duration, bool:isPreview) {
         }
     }
 
-    // 5. Place & animate Top 5 players smoothly (20 Hz position/yaw + native client seq interpolation)
+    // 5. Place & freeze Top 5 once cleanly (client-side valorant_hud drives 200 FPS custom bone emotes with ZERO jitter!)
     ApplyEndScreenHold();
     remove_task(TASK_ENDSCREEN_HOLD);
-    set_task(0.05, "Task_EndScreenHold", TASK_ENDSCREEN_HOLD, _, _, "b");
+    set_task(0.5, "Task_EndScreenHold", TASK_ENDSCREEN_HOLD, _, _, "b");
 
     // 6. Send compact ENDM packet via SVC_DIRECTOR to all human clients
-    // Format: ENDM:1:<dur>:<cx>:<cy>:<cz>:<lx>:<ly>:<lz>:<nextMap>:<cnt>:<id,x,y,z,k,d;...>
+    // Format: ENDM:1:<dur>:<cx>:<cy>:<cz>:<lx>:<ly>:<lz>:<nextMap>:<cnt>:<id,x,y,z,k,d,anim;...>
     new pkt[220];
     new pos = formatex(pkt, charsmax(pkt), "ENDM:1:%.1f:%.0f:%.0f:%.0f:%.0f:%.0f:%.0f:%s:%d:",
         duration,
@@ -3801,10 +3674,10 @@ public StartEndScreen(const nextMap[], Float:duration, bool:isPreview) {
             pkt[pos++] = ';';
             pkt[pos] = 0;
         }
-        pos += formatex(pkt[pos], charsmax(pkt) - pos, "%d,%.0f,%.0f,%.0f,%d,%d",
+        pos += formatex(pkt[pos], charsmax(pkt) - pos, "%d,%.0f,%.0f,%.0f,%d,%d,%d",
             id,
             g_fEndScreenSlotPos[s][0], g_fEndScreenSlotPos[s][1], g_fEndScreenSlotPos[s][2] - 36.0,
-            fr, dt);
+            fr, dt, g_iEndScreenAnim[s]);
     }
 
     for (new i = 1; i <= maxp; i++) {
@@ -3840,8 +3713,8 @@ public StopEndScreenPreview() {
         set_pev(i, pev_effects, g_iEndScreenSavedEffects[i]);
         set_pev(i, pev_solid, g_iEndScreenSavedSolid[i]);
         set_pev(i, pev_movetype, g_iEndScreenSavedMovetype[i]);
-        set_pev(i, pev_takedamage, g_iEndScreenSavedTakeDamage[i]);
-        set_pev(i, pev_gravity, g_fEndScreenSavedGravity[i]);
+        set_pev(i, pev_takedamage, is_user_alive(i) ? DAMAGE_AIM : DAMAGE_NO);
+        set_pev(i, pev_gravity, 1.0);
         set_pev(i, pev_framerate, 1.0);
         set_pev(i, pev_velocity, Float:{0.0, 0.0, 0.0});
         if (is_user_alive(i)) {

@@ -41,6 +41,7 @@ if exist "%LOCAL_OUT%" del /f /q "%LOCAL_OUT%"
   "valorant_render.cpp" ^
   "valorant_gui.cpp" ^
   "valorant_stats.cpp" ^
+  "valorant_endscreen.cpp" ^
   "imgui\imgui.cpp" ^
   "imgui\imgui_draw.cpp" ^
   "imgui\imgui_tables.cpp" ^
