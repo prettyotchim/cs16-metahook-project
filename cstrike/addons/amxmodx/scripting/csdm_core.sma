@@ -86,6 +86,7 @@ new Float:g_fEndScreenCam[3];
 new Float:g_fEndScreenLook[3];
 new Float:g_fEndScreenOrigPos[33][3];
 new Float:g_fEndScreenOrigAng[33][3];
+new bool:g_bEndScreenWasAlive[33];
 new g_iEndScreenSavedEffects[33];
 new g_iEndScreenSavedSolid[33];
 new g_iEndScreenSavedMovetype[33];
@@ -3583,6 +3584,7 @@ public StartEndScreen(const nextMap[], Float:duration, bool:isPreview) {
         if (!is_user_connected(i)) continue;
         pev(i, pev_origin, g_fEndScreenOrigPos[i]);
         pev(i, pev_angles, g_fEndScreenOrigAng[i]);
+        g_bEndScreenWasAlive[i] = bool:is_user_alive(i);
         g_iEndScreenSavedEffects[i] = pev(i, pev_effects);
         g_iEndScreenSavedSolid[i] = pev(i, pev_solid);
         g_iEndScreenSavedMovetype[i] = pev(i, pev_movetype);
@@ -3721,10 +3723,27 @@ public StopEndScreenPreview() {
             set_pev(i, pev_takedamage, DAMAGE_AIM);
             set_pev(i, pev_maxspeed, 250.0);
             set_pdata_float(i, 83, 0.0, EXTRA_OFFSET); // Restore m_flNextAttack
-            set_pev(i, pev_origin, g_fEndScreenOrigPos[i]);
-            set_pev(i, pev_angles, g_fEndScreenOrigAng[i]);
-            set_pev(i, pev_v_angle, g_fEndScreenOrigAng[i]);
-            set_pev(i, pev_fixangle, 1);
+            engfunc(EngFunc_SetSize, i, Float:{-16.0, -16.0, -36.0}, Float:{16.0, 16.0, 36.0});
+
+            new bool:canRestorePos = g_bEndScreenWasAlive[i];
+            if (canRestorePos) {
+                new tr = create_tr2();
+                engfunc(EngFunc_TraceHull, g_fEndScreenOrigPos[i], g_fEndScreenOrigPos[i], IGNORE_MONSTERS, HULL_HUMAN, i, tr);
+                if (get_tr2(tr, TR_StartSolid) || get_tr2(tr, TR_AllSolid)) {
+                    canRestorePos = false;
+                }
+                free_tr2(tr);
+            }
+
+            if (canRestorePos) {
+                set_pev(i, pev_origin, g_fEndScreenOrigPos[i]);
+                set_pev(i, pev_angles, g_fEndScreenOrigAng[i]);
+                set_pev(i, pev_v_angle, g_fEndScreenOrigAng[i]);
+                set_pev(i, pev_fixangle, 1);
+            } else {
+                // Player was dead, crouching, or inside floor/wall -> place cleanly on a valid CSDM spawn!
+                DoCustomSpawn(i);
+            }
         } else {
             set_pev(i, pev_solid, SOLID_NOT);
             set_pev(i, pev_movetype, g_iEndScreenSavedMovetype[i]);
