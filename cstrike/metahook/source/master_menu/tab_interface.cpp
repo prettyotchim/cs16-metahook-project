@@ -203,6 +203,10 @@ static void DrawSubtab_KillfeedAndReport(float scale)
             if (Tac_Toggle(Loc("Выделение своих фрагов", "Highlight Own Frags"), &bMe))
                 SetCVarBool("vh_killfeed_me_name", bMe);
 
+            bool bPvpHl = GetCVarBool("vh_killfeed_pvp_highlight", true);
+            if (Tac_Toggle(Loc("Подсветка PvP (игрок vs игрок)", "PvP Highlight (Human vs Human)"), &bPvpHl))
+                SetCVarBool("vh_killfeed_pvp_highlight", bPvpHl);
+
             DrawInterfaceDivider(scale);
 
             float kfTime = GetCVarFloat("vh_killfeed_time", 5.0f);
@@ -249,6 +253,9 @@ static void DrawSubtab_KillfeedAndReport(float scale)
             ImGui::SameLine(0.0f, btnGap);
             if (Tac_Button(Loc("Тест: Серия IV", "Test: Streak IV"), ImVec2(btnW, 28.0f * scale), TAC_BTN_PRIMARY))
                 ExecCmd("vh_test_kill_streak");
+            ImGui::Dummy(ImVec2(1.0f, 2.0f * scale));
+            if (Tac_Button(Loc("Тест: PvP (огонь)", "Test: PvP (Fire)"), ImVec2(-1, 28.0f * scale), TAC_BTN_PRIMARY))
+                ExecCmd("vh_test_kill_pvp");
             ImGui::Dummy(ImVec2(1.0f, 2.0f * scale));
         }
         Tac_EndModuleCard();

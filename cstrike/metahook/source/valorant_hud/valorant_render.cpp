@@ -1068,6 +1068,130 @@ static void DrawBottomRightAmmo(ImDrawList* drawList, float screenW, float scree
 	drawList->AddRectFilled(ImVec2(barX, barY), ImVec2(barX + barMaxLen, barY + barH), colCyan);
 }
 
+static void ExpandSlantedCard(const ImVec2 base[4], float padX, float padY, float slantRatio, ImVec2 out[4])
+{
+	float dxSlant = padY * slantRatio;
+	out[0] = ImVec2(base[0].x - padX + dxSlant, base[0].y - padY);
+	out[1] = ImVec2(base[1].x + padX + dxSlant, base[1].y - padY);
+	out[2] = ImVec2(base[2].x + padX - dxSlant, base[2].y + padY);
+	out[3] = ImVec2(base[3].x - padX - dxSlant, base[3].y + padY);
+}
+
+static ImVec2 SampleSlantedPerimeter(const ImVec2 poly[4], const float segLen[4], float perim, float u)
+{
+	float d = fmodf(u, 1.0f);
+	if (d < 0.0f) d += 1.0f;
+	d *= perim;
+
+	for (int e = 0; e < 4; ++e)
+	{
+		if (d <= segLen[e] || e == 3)
+		{
+			float len = (segLen[e] > 0.001f) ? segLen[e] : 1.0f;
+			float t = d / len;
+			if (t < 0.0f) t = 0.0f;
+			if (t > 1.0f) t = 1.0f;
+			const ImVec2& a = poly[e];
+			const ImVec2& b = poly[(e + 1) & 3];
+			return ImVec2(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
+		}
+		d -= segLen[e];
+	}
+	return poly[0];
+}
+
+static int FindPerimeterEdge(const float segLen[4], float perim, float u)
+{
+	float d = fmodf(u, 1.0f);
+	if (d < 0.0f) d += 1.0f;
+	d *= perim;
+
+	for (int e = 0; e < 4; ++e)
+	{
+		if (d <= segLen[e] || e == 3)
+			return e;
+		d -= segLen[e];
+	}
+	return 0;
+}
+
+static void DrawSlantedFlameArc(ImDrawList* drawList, const ImVec2 poly[4], const float segLen[4],
+                                float perim, float headU, float arcFrac, float scale, float alpha, float pulse)
+{
+	const int NUM_SEGS = 10;
+	for (int s = 0; s < NUM_SEGS; ++s)
+	{
+		float f0 = (float)s / (float)NUM_SEGS;
+		float f1 = (float)(s + 1) / (float)NUM_SEGS;
+		// f = 0 is tail, f = 1 is bright leading flame tip
+		float u0 = headU - (1.0f - f0) * arcFrac;
+		float u1 = headU - (1.0f - f1) * arcFrac;
+
+		float glow = f1 * f1;
+		int r = 255;
+		int g = (int)(110.0f + 135.0f * glow);
+		int b = (int)(25.0f + 145.0f * glow * glow);
+		int a = (int)(alpha * (55.0f + 195.0f * f1) * (0.85f + 0.15f * pulse));
+		if (a > 255) a = 255;
+		float thick = (1.6f + 1.15f * f1) * scale;
+		ImU32 col = IM_COL32(r, g, b, a);
+
+		ImVec2 p0 = SampleSlantedPerimeter(poly, segLen, perim, u0);
+		ImVec2 p1 = SampleSlantedPerimeter(poly, segLen, perim, u1);
+		int e0 = FindPerimeterEdge(segLen, perim, u0);
+		int e1 = FindPerimeterEdge(segLen, perim, u1);
+		if (e0 == e1)
+		{
+			drawList->AddLine(p0, p1, col, thick);
+		}
+		else
+		{
+			ImVec2 corner = poly[(e0 + 1) & 3];
+			drawList->AddLine(p0, corner, col, thick);
+			drawList->AddLine(corner, p1, col, thick);
+		}
+	}
+}
+
+static void DrawPvPKillFireEmbers(ImDrawList* drawList, float topLeftX, float topRightX, float topY,
+                                  float scale, float curTime, float seed, float alpha)
+{
+	const int NUM_EMBERS = 6;
+	float spanW = topRightX - topLeftX;
+	if (spanW <= 10.0f) return;
+
+	for (int k = 0; k < NUM_EMBERS; ++k)
+	{
+		float fk = (float)k;
+		float period = 0.88f + 0.11f * fmodf(fk * 1.73f, 4.0f);
+		float phase = fmodf((curTime + seed * 0.41f + fk * 0.29f) / period, 1.0f);
+		if (phase < 0.0f) phase += 1.0f;
+
+		float baseU = 0.08f + 0.84f * ((fk + 0.5f) / (float)NUM_EMBERS);
+		float sway = sinf(phase * 6.28318f + seed + fk * 2.1f) * 3.0f * scale;
+		float rise = (1.5f + phase * 9.5f) * scale;
+		float ex = topLeftX + baseU * spanW + sway;
+		float ey = topY - rise;
+
+		if (ey < 2.0f) continue;
+
+		// Soft birth and fade-out, plus gentle edge fade if near very top of screen
+		float lifeAlpha = sinf(phase * 3.14159f);
+		if (ey < 8.0f)
+			lifeAlpha *= (ey - 2.0f) / 6.0f;
+		float finalA = alpha * lifeAlpha;
+		if (finalA <= 0.04f) continue;
+
+		int r = 255;
+		int g = (int)(228.0f - 125.0f * phase);
+		int b = (int)(120.0f * (1.0f - phase) * (1.0f - phase));
+		float radius = (1.9f - 1.1f * phase) * scale;
+
+		drawList->AddCircleFilled(ImVec2(ex, ey), radius * 1.9f, IM_COL32(255, 105, 25, (int)(finalA * 72.0f)), 8);
+		drawList->AddCircleFilled(ImVec2(ex, ey), radius, IM_COL32(r, g, b, (int)(finalA * 225.0f)), 8);
+	}
+}
+
 // 5. KILL FEED (TOP RIGHT) - Valorant 1:1 Chevron Design & Steam Avatars
 static void DrawKillFeed(ImDrawList* drawList, float screenW, float scale, float curTime)
 {
@@ -1077,6 +1201,7 @@ static void DrawKillFeed(ImDrawList* drawList, float screenW, float scale, float
 	float cardH = 34.0f * scale;
 	float cardW = 390.0f * scale;
 	float slant = 9.0f * scale; // 45° slant on outer edges matching the streak badge
+	float slantRatio = (cardH > 0.001f) ? (slant / cardH) : 0.0f;
 	float chevronW = 8.0f * scale;
 	float startX = screenW - cardW - 20.0f;
 	float startY = 22.0f;
@@ -1087,10 +1212,14 @@ static void DrawKillFeed(ImDrawList* drawList, float screenW, float scale, float
 
 	if (!vh_killfeed_time && gEngfuncs.pfnGetCvarPointer)
 		vh_killfeed_time = gEngfuncs.pfnGetCvarPointer("vh_killfeed_time");
+	if (!vh_killfeed_pvp_highlight && gEngfuncs.pfnGetCvarPointer)
+		vh_killfeed_pvp_highlight = gEngfuncs.pfnGetCvarPointer("vh_killfeed_pvp_highlight");
 
+	bool bPvPEnabled = (!vh_killfeed_pvp_highlight || vh_killfeed_pvp_highlight->value > 0.0f);
 	float maxLife = (vh_killfeed_time && vh_killfeed_time->value > 0.5f) ? vh_killfeed_time->value : 5.0f;
 
-	for (int i = 0; i < maxNotices; i++)
+	// Draw bottom-to-top so newer kill rows sit cleanly above any subtle glow/embers of older rows
+	for (int i = maxNotices - 1; i >= 0; i--)
 	{
 		const ValorantKillNotice& notice = g_HUDState.killNotices[i];
 		float age = curTime - notice.timestamp;
@@ -1108,6 +1237,37 @@ static void DrawKillFeed(ImDrawList* drawList, float screenW, float scale, float
 
 		float rowX = startX + slideOffset;
 		float cy = startY + i * (cardH + 5.0f * scale);
+
+		bool isPvP = (!notice.isKillerBot && !notice.isVictimBot &&
+		              notice.killerId > 0 && notice.victimId > 0 &&
+		              notice.killerId != notice.victimId);
+		bool bShowPvP = (bPvPEnabled && isPvP);
+
+		ImVec2 cardPoly[4] = {
+			ImVec2(rowX + slant, cy),
+			ImVec2(rowX + cardW, cy),
+			ImVec2(rowX + cardW - slant, cy + cardH),
+			ImVec2(rowX, cy + cardH)
+		};
+
+		float pvpPulse = 1.0f;
+		if (bShowPvP)
+		{
+			float waveA = sinf(curTime * 4.4f + (float)i * 1.37f + notice.timestamp * 1.7f);
+			float waveB = 0.78f + 0.22f * sinf(curTime * 10.6f + notice.timestamp * 3.1f);
+			pvpPulse = 0.80f + 0.20f * waveA * waveB;
+
+			// Soft double slanted fiery aura behind the card (matching the ACE badge glow aesthetic)
+			ImVec2 auraOuter[4];
+			ImVec2 auraInner[4];
+			ExpandSlantedCard(cardPoly, 4.6f * scale, 2.6f * scale, slantRatio, auraOuter);
+			ExpandSlantedCard(cardPoly, 2.4f * scale, 1.5f * scale, slantRatio, auraInner);
+			drawList->AddConvexPolyFilled(auraOuter, 4, IM_COL32(255, 65, 20, (int)(alpha * pvpPulse * 46.0f)));
+			drawList->AddConvexPolyFilled(auraInner, 4, IM_COL32(255, 145, 32, (int)(alpha * pvpPulse * 78.0f)));
+
+			// Minimal rising ember sparks along the top edge (behind newer rows above)
+			DrawPvPKillFireEmbers(drawList, cardPoly[0].x, cardPoly[1].x, cy, scale, curTime, notice.timestamp + (float)i * 0.7f, alpha);
+		}
 
 		// Colors
 		float cvarAlphaVal = (vh_killfeed_alpha && vh_killfeed_alpha->value >= 10.0f) ? vh_killfeed_alpha->value : 210.0f;
@@ -1157,8 +1317,34 @@ static void DrawKillFeed(ImDrawList* drawList, float screenW, float scale, float
 		};
 		drawList->AddConvexPolyFilled(kPoly, 5, colKiller);
 
-		// 3. Highlight for LOCAL PLAYER kills (Tapering lime border around left message section)
-		if (notice.isKillerLocal)
+		// 3. Highlight border: animated fiery ACE-style frame for Human vs Human kills,
+		//    or tapering lime left-edge highlight for local player bot kills
+		if (bShowPvP)
+		{
+			// Full-card crisp fiery border
+			ImU32 baseBorderCol = IM_COL32(255, 142, 34, (int)(alpha * (198.0f + 42.0f * pvpPulse)));
+			drawList->AddPolyline(cardPoly, 4, baseBorderCol, ImDrawFlags_Closed, 1.9f * scale);
+
+			// Two smooth opposite traveling flame shimmer arcs hugging the slanted perimeter
+			float segLen[4];
+			float perim = 0.0f;
+			for (int e = 0; e < 4; ++e)
+			{
+				const ImVec2& a = cardPoly[e];
+				const ImVec2& b = cardPoly[(e + 1) & 3];
+				float dx = b.x - a.x;
+				float dy = b.y - a.y;
+				segLen[e] = sqrtf(dx * dx + dy * dy);
+				perim += segLen[e];
+			}
+			if (perim > 1.0f)
+			{
+				float headU = fmodf(curTime * 0.36f + notice.timestamp * 0.31f, 1.0f);
+				DrawSlantedFlameArc(drawList, cardPoly, segLen, perim, headU, 0.20f, scale, alpha, pvpPulse);
+				DrawSlantedFlameArc(drawList, cardPoly, segLen, perim, headU + 0.5f, 0.20f, scale, alpha, pvpPulse);
+			}
+		}
+		else if (notice.isKillerLocal)
 		{
 			// Left slanted edge (full thickness)
 			drawList->AddLine(ImVec2(rowX, cy + cardH), ImVec2(rowX + slant, cy), IM_COL32(220, 235, 90, (int)(alpha * 255)), 2.6f * scale);

@@ -431,6 +431,7 @@ static const CVarConfigDef s_CVarConfigTable[] = {
     { "Interface", "killfeed_avatars", "vh_killfeed_avatars", "1" },
     { "Interface", "killfeed_streaks", "vh_killfeed_streaks", "1" },
     { "Interface", "killfeed_me_name", "vh_killfeed_me_name", "1" },
+    { "Interface", "killfeed_pvp_highlight", "vh_killfeed_pvp_highlight", "1" },
     { "Interface", "killfeed_time", "vh_killfeed_time", "5.0" },
     { "Interface", "combatreport", "vh_combatreport", "1" },
     { "Interface", "combatreport_show_enemy_hp", "vh_combatreport_show_enemy_hp", "1" },
@@ -3074,6 +3075,7 @@ static void SyncCrosshairCfg(void)
     fprintf(fp, "vh_killfeed_avatars %s\n", GetCVarValueSafe("vh_killfeed_avatars", "1"));
     fprintf(fp, "vh_killfeed_streaks %s\n", GetCVarValueSafe("vh_killfeed_streaks", "1"));
     fprintf(fp, "vh_killfeed_me_name %s\n", GetCVarValueSafe("vh_killfeed_me_name", "1"));
+    fprintf(fp, "vh_killfeed_pvp_highlight %s\n", GetCVarValueSafe("vh_killfeed_pvp_highlight", "1"));
     fprintf(fp, "vh_killfeed_time %s\n", GetCVarValueSafe("vh_killfeed_time", "5.0"));
     fprintf(fp, "vh_killfeed_alpha %s\n", GetCVarValueSafe("vh_killfeed_alpha", "210"));
     fprintf(fp, "vh_killfeed_max %s\n", GetCVarValueSafe("vh_killfeed_max", "5"));

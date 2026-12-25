@@ -37,14 +37,14 @@ void DrawTab_Visuals(float scale, HWND hGameWnd, bool* pbWaitingTPKey, bool* pbW
     Tac_Segmented("##vis_subtabs", &s_iSubTabVisuals, subTabs, 3, 28.0f);
     ImGui::Dummy(ImVec2(1.0f, 6.0f * scale));
 
-    // Pinned, non-scrolling X-Ray Target Filter bar (applies to Player ESP and Chams / Glow)
+    // Pinned, prominent X-Ray Target Filter toggle bar (applies to Player ESP and Chams / Glow)
     if (s_iSubTabVisuals == 0 || s_iSubTabVisuals == 1)
     {
         const TacPalette& p = MasterTheme_GetPalette();
         bool bHumansOnly = GetCVarBool("spec_xray_humans_only", false);
 
         float barW = ImMax(1.0f, ImGui::GetContentRegionAvail().x);
-        float barH = 44.0f * scale;
+        float barH = 54.0f * scale;
         float rounding = 2.0f * scale;
         ImVec2 barPos = ImGui::GetCursorScreenPos();
         ImVec2 barMax(barPos.x + barW, barPos.y + barH);
@@ -58,87 +58,150 @@ void DrawTab_Visuals(float scale, HWND hGameWnd, bool* pbWaitingTPKey, bool* pbW
             ImGui::ColorConvertFloat4ToU32(p.ShadowHard),
             rounding);
 
-        // Panel background + subtle accent tint wash when active
+        // Panel background + clear accent tint wash when active
         dl->AddRectFilled(barPos, barMax, ImGui::ColorConvertFloat4ToU32(p.Panel), rounding);
         if (bHumansOnly)
         {
             ImVec4 tint = p.Accent;
-            tint.w = MasterTheme_IsDark() ? 0.10f : 0.08f;
+            tint.w = MasterTheme_IsDark() ? 0.14f : 0.10f;
             dl->AddRectFilled(barPos, barMax, ImGui::ColorConvertFloat4ToU32(tint), rounding);
         }
 
-        // Crisp border & left accent indicator strip
+        // Crisp border & bold left accent indicator bar
         ImU32 borderCol = ImGui::ColorConvertFloat4ToU32(bHumansOnly ? p.Accent : p.BorderInk);
         ImU32 stripCol  = ImGui::ColorConvertFloat4ToU32(bHumansOnly ? p.Accent : p.Muted);
-        dl->AddRect(barPos, barMax, borderCol, rounding, 0, bHumansOnly ? 1.8f : 1.5f);
-        dl->AddRectFilled(barPos, ImVec2(barPos.x + 4.0f * scale, barMax.y), stripCol);
+        dl->AddRect(barPos, barMax, borderCol, rounding, 0, bHumansOnly ? 2.0f : 1.5f);
+        dl->AddRectFilled(barPos, ImVec2(barPos.x + 6.0f * scale, barMax.y), stripCol);
 
         // 1px top inner bevel
         dl->AddLine(
-            ImVec2(barPos.x + 4.0f * scale, barPos.y + 1.0f),
+            ImVec2(barPos.x + 6.0f * scale, barPos.y + 1.0f),
             ImVec2(barMax.x - 1.0f, barPos.y + 1.0f),
             ImGui::ColorConvertFloat4ToU32(p.Bevel), 1.0f);
 
-        // Right-aligned segmented switch
-        float padR = 10.0f * scale;
-        float segW = barW * 0.38f;
-        if (segW < 220.0f * scale) segW = 220.0f * scale;
-        if (segW > 290.0f * scale) segW = 290.0f * scale;
-        if (segW > barW * 0.56f) segW = ImMax(1.0f, barW * 0.56f);
-        float segH = 26.0f;
-        float segX = barMax.x - padR - segW;
-        float segY = barPos.y + (barH - segH * scale) * 0.5f;
+        // Right-aligned large tactile ON/OFF toggle switch
+        float padR = 14.0f * scale;
+        float swW = 94.0f * scale;
+        float swH = 30.0f * scale;
+        float swX = barMax.x - padR - swW;
+        float swY = barPos.y + (barH - swH) * 0.5f;
 
-        // Left text stack (title + concise status hint)
-        float textX = barPos.x + 14.0f * scale;
-        float maxTextW = ImMax(1.0f, segX - textX - 14.0f * scale);
+        ImGui::SetCursorScreenPos(ImVec2(swX, swY));
+        bool swPressed = ImGui::InvisibleButton("##xray_humans_only_toggle", ImVec2(swW, swH));
+        bool swHovered = ImGui::IsItemHovered();
+        if (swPressed)
+        {
+            bHumansOnly = !bHumansOnly;
+            SetCVarBool("spec_xray_humans_only", bHumansOnly);
+            MasterMenu_PlayClickSFX();
+        }
 
         ImFont* boldFont = MasterTheme_GetFontBold();
         if (!boldFont) boldFont = ImGui::GetFont();
         ImFont* regFont = MasterTheme_GetFontRegular();
         if (!regFont) regFont = ImGui::GetFont();
+        ImFont* monoBold = MasterTheme_GetFontMonoBold();
+        if (!monoBold) monoBold = boldFont;
 
-        const char* titleTxt = Loc("ФИЛЬТР ЦЕЛЕЙ X-RAY", "X-RAY TARGET FILTER");
-        const char* descTxt = bHumansOnly
-            ? Loc("Боксы, скелет, лучи и Glow скрыты на ботах", "Boxes, skeleton, rays & Glow hidden on bots")
-            : Loc("X-Ray и Glow отображаются на людях и ботах", "X-Ray & Glow shown on humans and bots");
+        // Track fill & border
+        ImVec4 trackCol = bHumansOnly ? (swHovered ? p.AccentHover : p.Accent)
+                                      : (swHovered ? p.PanelHi : p.Well);
+        ImVec4 trackBorder = bHumansOnly ? (swHovered ? p.Ink : p.AccentDark)
+                                         : (swHovered ? p.Ink : p.BorderInk);
+        dl->AddRectFilled(ImVec2(swX, swY), ImVec2(swX + swW, swY + swH),
+                          ImGui::ColorConvertFloat4ToU32(trackCol), rounding);
+        dl->AddRect(ImVec2(swX, swY), ImVec2(swX + swW, swY + swH),
+                    ImGui::ColorConvertFloat4ToU32(trackBorder), rounding, 0, 1.5f);
 
-        float titleY = barPos.y + 6.0f * scale;
-        float descY  = barPos.y + 24.0f * scale;
+        // Sliding knob
+        float knobPad = 3.0f * scale;
+        float knobW = 34.0f * scale;
+        float knobH = swH - knobPad * 2.0f;
+        float knobX = bHumansOnly ? (swX + swW - knobPad - knobW) : (swX + knobPad);
+        float knobY = swY + knobPad;
+        ImVec4 knobCol = bHumansOnly ? p.HeaderBg : p.Panel;
+        if (!bHumansOnly && !MasterTheme_IsDark())
+            knobCol = ImVec4(0.98f, 0.98f, 0.97f, 1.0f);
+        dl->AddRectFilled(ImVec2(knobX, knobY), ImVec2(knobX + knobW, knobY + knobH),
+                          ImGui::ColorConvertFloat4ToU32(knobCol), rounding);
+        dl->AddRect(ImVec2(knobX, knobY), ImVec2(knobX + knobW, knobY + knobH),
+                    ImGui::ColorConvertFloat4ToU32(p.BorderInk), rounding, 0, 1.0f);
+
+        // Tactile grip ticks on knob center
+        float gripCx = knobX + knobW * 0.5f;
+        float gripY0 = knobY + 6.0f * scale;
+        float gripY1 = knobY + knobH - 6.0f * scale;
+        ImU32 gripCol = ImGui::ColorConvertFloat4ToU32(bHumansOnly ? p.Accent : p.Muted);
+        dl->AddLine(ImVec2(gripCx - 3.0f * scale, gripY0), ImVec2(gripCx - 3.0f * scale, gripY1), gripCol, 1.5f);
+        dl->AddLine(ImVec2(gripCx + 3.0f * scale, gripY0), ImVec2(gripCx + 3.0f * scale, gripY1), gripCol, 1.5f);
+
+        // Status text inside switch track (opposite knob)
+        const char* swTxt = bHumansOnly ? Loc("ВКЛ", "ON") : Loc("ВЫКЛ", "OFF");
+        float swTxtSize = ImMin(monoBold->FontSize, 13.0f * scale);
+        ImVec2 swTxtSz = monoBold->CalcTextSizeA(swTxtSize, FLT_MAX, 0.0f, swTxt);
+        float zoneX0 = bHumansOnly ? (swX + knobPad) : (knobX + knobW);
+        float zoneX1 = bHumansOnly ? knobX : (swX + swW - knobPad);
+        float swTxtX = zoneX0 + ((zoneX1 - zoneX0) - swTxtSz.x) * 0.5f;
+        float swTxtY = swY + (swH - swTxtSz.y) * 0.5f;
+        ImU32 swTxtCol = ImGui::ColorConvertFloat4ToU32(bHumansOnly ? p.AccentText : p.InkSoft);
+        dl->AddText(monoBold, swTxtSize, ImVec2(swTxtX, swTxtY), swTxtCol, swTxt);
+
+        // Left text stack (title + inline status pill + concise status hint)
+        float textX = barPos.x + 16.0f * scale;
+        float maxRowW = ImMax(1.0f, swX - textX - 16.0f * scale);
+
+        const char* titleTxt = Loc("ВХ ТОЛЬКО НА ИГРОКОВ (БЕЗ БОТОВ)", "WH: REAL PLAYERS ONLY (NO BOTS)");
+        const char* pillTxt  = bHumansOnly ? Loc("ТОЛЬКО ЛЮДИ", "HUMANS ONLY")
+                                           : Loc("ВСЕ ЦЕЛИ", "ALL TARGETS");
+        const char* descTxt  = bHumansOnly
+            ? Loc("Боты скрыты: боксы, скелет, лучи и Glow только на реальных игроках", "Bots hidden: boxes, skeleton, rays & Glow on real players only")
+            : Loc("ВХ и Glow сейчас отображаются и на людях, и на ботах", "WH & Glow currently shown on both humans and bots");
+
+        float titleY = barPos.y + 8.0f * scale;
+        float descY  = barPos.y + 30.0f * scale;
         float titleSize = boldFont->FontSize;
         float descSize  = ImMin(regFont->FontSize, 12.5f * scale);
 
+        // Compute inline pill width so title + pill never collide
+        float pillFontSz = ImMin(monoBold->FontSize, 11.0f * scale);
+        ImVec2 pillTxtSz = monoBold->CalcTextSizeA(pillFontSz, FLT_MAX, 0.0f, pillTxt);
+        float pillPadX = 7.0f * scale;
+        float pillW = pillTxtSz.x + pillPadX * 2.0f;
+        float pillH = 18.0f * scale;
+        float pillGap = 10.0f * scale;
+
+        ImVec2 fullTitleSz = boldFont->CalcTextSizeA(titleSize, FLT_MAX, 0.0f, titleTxt);
+        float maxTitleW = ImMax(1.0f, maxRowW - pillW - pillGap);
+        float drawTitleW = ImMin(fullTitleSz.x, maxTitleW);
+
         Tac_DrawTruncatedText(
             dl, boldFont, titleSize,
-            ImVec2(textX, titleY), maxTextW,
+            ImVec2(textX, titleY), maxTitleW,
             ImGui::ColorConvertFloat4ToU32(bHumansOnly ? p.Accent : p.Ink),
             titleTxt);
 
+        // Inline status badge pill
+        float pillX = textX + drawTitleW + pillGap;
+        float pillY = titleY + (titleSize - pillH) * 0.5f;
+        if (pillX + pillW <= textX + maxRowW + 1.0f)
+        {
+            ImVec4 pillBg = bHumansOnly ? p.Accent : p.Well;
+            ImVec4 pillFg = bHumansOnly ? p.AccentText : p.InkSoft;
+            ImVec4 pillBr = bHumansOnly ? p.AccentDark : p.BorderInk;
+            dl->AddRectFilled(ImVec2(pillX, pillY), ImVec2(pillX + pillW, pillY + pillH),
+                              ImGui::ColorConvertFloat4ToU32(pillBg), 2.0f * scale);
+            dl->AddRect(ImVec2(pillX, pillY), ImVec2(pillX + pillW, pillY + pillH),
+                        ImGui::ColorConvertFloat4ToU32(pillBr), 2.0f * scale, 0, 1.0f);
+            dl->AddText(monoBold, pillFontSz,
+                        ImVec2(pillX + pillPadX, pillY + (pillH - pillTxtSz.y) * 0.5f),
+                        ImGui::ColorConvertFloat4ToU32(pillFg), pillTxt);
+        }
+
         Tac_DrawTruncatedText(
             dl, regFont, descSize,
-            ImVec2(textX, descY), maxTextW,
+            ImVec2(textX, descY), maxRowW,
             ImGui::ColorConvertFloat4ToU32(p.InkSoft),
             descTxt);
-
-        // Place segmented switch inside the bar with zero child padding
-        ImGui::SetCursorScreenPos(ImVec2(segX, segY));
-        int filterIdx = bHumansOnly ? 1 : 0;
-        const char* filterItems[] = {
-            Loc("ВСЕ", "ALL"),
-            Loc("ТОЛЬКО ЛЮДИ", "HUMANS ONLY")
-        };
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
-        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 0.0f));
-        if (ImGui::BeginChild("##xray_target_filter_seg", ImVec2(segW, segH * scale), false,
-                              ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoBackground))
-        {
-            if (Tac_Segmented("##xray_humans_only_seg", &filterIdx, filterItems, 2, segH))
-            {
-                SetCVarBool("spec_xray_humans_only", (filterIdx == 1));
-            }
-        }
-        ImGui::EndChild();
-        ImGui::PopStyleVar(2);
 
         // Advance layout cursor cleanly below the banner + shadow
         ImGui::SetCursorScreenPos(ImVec2(barPos.x, barMax.y + 8.0f * scale));

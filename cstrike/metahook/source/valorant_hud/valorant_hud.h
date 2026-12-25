@@ -243,6 +243,7 @@ extern cvar_t *vh_killfeed_alpha;
 extern cvar_t *vh_killfeed_avatars;
 extern cvar_t *vh_killfeed_streaks;
 extern cvar_t *vh_killfeed_me_name;
+extern cvar_t *vh_killfeed_pvp_highlight;
 extern cvar_t *vh_killfeed_time;
 extern cvar_t *vh_killfeed_max;
 extern cvar_t *vh_combatreport;

@@ -1482,6 +1482,15 @@ static void Cmd_ValorantTestKillStreak(void)
 	gEngfuncs.Con_Printf("[ValorantHUD] Added test kill notice with Streak IV!\n");
 }
 
+static void Cmd_ValorantTestKillPvP(void)
+{
+	cl_entity_t *pLocal = gEngfuncs.GetLocalPlayer();
+	int localId = pLocal ? pLocal->index : 1;
+	int fakeVictimId = (localId == 2) ? 3 : 2;
+	ValorantHUD_AddKillNotice("Me", "Player_Two", "ak47", localId, fakeVictimId, 2, 1, true, true, 1, 0, 0);
+	gEngfuncs.Con_Printf("[ValorantHUD] Added test PvP (Human vs Human) kill notice!\n");
+}
+
 static void Cmd_ValorantTestReport(void)
 {
 	ValorantHUD_ShowCombatReport(1, 120, 4, 30, 0, 150, 3, 1, "ak47");
@@ -1492,6 +1501,7 @@ cvar_t *vh_killfeed_alpha = NULL;
 cvar_t *vh_killfeed_avatars = NULL;
 cvar_t *vh_killfeed_streaks = NULL;
 cvar_t *vh_killfeed_me_name = NULL;
+cvar_t *vh_killfeed_pvp_highlight = NULL;
 cvar_t *vh_killfeed_time = NULL;
 cvar_t *vh_killfeed_max = NULL;
 cvar_t *vh_combatreport_pos_y = NULL;
@@ -1520,6 +1530,7 @@ void ValorantHUD_Init(void)
 	vh_killfeed_avatars = RegisterCVar("vh_killfeed_avatars", "1", FCVAR_ARCHIVE);
 	vh_killfeed_streaks = RegisterCVar("vh_killfeed_streaks", "1", FCVAR_ARCHIVE);
 	vh_killfeed_me_name = RegisterCVar("vh_killfeed_me_name", "1", FCVAR_ARCHIVE);
+	vh_killfeed_pvp_highlight = RegisterCVar("vh_killfeed_pvp_highlight", "1", FCVAR_ARCHIVE);
 	vh_killfeed_time = RegisterCVar("vh_killfeed_time", "5.0", FCVAR_ARCHIVE);
 	vh_killfeed_max = RegisterCVar("vh_killfeed_max", "5", FCVAR_ARCHIVE);
 
@@ -1541,6 +1552,7 @@ void ValorantHUD_Init(void)
 	gEngfuncs.pfnAddCommand("vh_test_dmg", Cmd_ValorantTestDmg);
 	gEngfuncs.pfnAddCommand("vh_test_kill", Cmd_ValorantTestKill);
 	gEngfuncs.pfnAddCommand("vh_test_kill_streak", Cmd_ValorantTestKillStreak);
+	gEngfuncs.pfnAddCommand("vh_test_kill_pvp", Cmd_ValorantTestKillPvP);
 	gEngfuncs.pfnAddCommand("vh_test_report", Cmd_ValorantTestReport);
 	gEngfuncs.pfnAddCommand("vh_check_avatar", Cmd_ValorantCheckAvatar);
 	gEngfuncs.pfnAddCommand("vh_test_keys", Cmd_ValorantTestKeybinds);
@@ -1653,6 +1665,7 @@ void ValorantHUD_SaveConfig(void)
 	if (vh_killfeed_avatars) fprintf(f, "vh_killfeed_avatars %d\n", (int)vh_killfeed_avatars->value);
 	if (vh_killfeed_streaks) fprintf(f, "vh_killfeed_streaks %d\n", (int)vh_killfeed_streaks->value);
 	if (vh_killfeed_me_name) fprintf(f, "vh_killfeed_me_name %d\n", (int)vh_killfeed_me_name->value);
+	if (vh_killfeed_pvp_highlight) fprintf(f, "vh_killfeed_pvp_highlight %d\n", (int)vh_killfeed_pvp_highlight->value);
 	if (vh_killfeed_alpha) fprintf(f, "vh_killfeed_alpha %.0f\n", vh_killfeed_alpha->value);
 	if (vh_killfeed_time) fprintf(f, "vh_killfeed_time %.1f\n", vh_killfeed_time->value);
 	if (vh_killfeed_max) fprintf(f, "vh_killfeed_max %.0f\n", vh_killfeed_max->value);

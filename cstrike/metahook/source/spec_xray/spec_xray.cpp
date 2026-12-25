@@ -879,8 +879,8 @@ bool SpecXRay_IsPlayerBot(int playerIndex)
 		}
 	}
 
-	// Check 3: Real human players on Steam have a valid non-zero 64-bit Steam ID
-	if (info.m_nSteamID == 0)
+	// Check 3: Real human players on Steam have a valid 64-bit SteamID in individual range
+	if (info.m_nSteamID < 76561197960265728ULL)
 		return true;
 
 	// Check 4: YaPB avatars.cfg fake Steam IDs list
@@ -2820,6 +2820,12 @@ int SpecXRay_EvaluatePlayerRenderMode(int playerIndex, struct entity_state_s *pp
 	bool bNormalXRay = (spec_xray && spec_xray->value > 0.0f);
 	bool bSpecialTarget = SpecXRay_IsBountyTarget(playerIndex) || (SpecXRay_IsKillPulseActive() && SpecXRay_IsPlayerEnemy(playerIndex));
 	if (!bNormalXRay && !bSpecialTarget)
+	{
+		return SPEC_RENDER_SKIP_ALL;
+	}
+
+	// Skip bone setup completely for occluded bots when humans-only WH filter is active
+	if (!bSpecialTarget && spec_xray_humans_only && spec_xray_humans_only->value > 0.0f && SpecXRay_IsPlayerBot(playerIndex))
 	{
 		return SPEC_RENDER_SKIP_ALL;
 	}
