@@ -106,6 +106,46 @@ struct ValorantScoutsmanState
 	float lastUpdateTime;
 };
 
+#define SNOW_MAX_GIFTS 4
+
+struct ValorantSnowGift
+{
+	int type; // 0=bomb, 1=cocoa, 2=fireworks, 3=snowman
+	float origin[3];
+};
+
+struct ValorantSnowballState
+{
+	bool active;
+	bool ffa;
+	int scoreCT;
+	int scoreT;
+	int scoreLimit;
+	int myFrags;
+	bool hillEnabled;
+	char zoneName[32];
+	int hillOwner;       // 0=neutral, 1=T, 2=CT, 3=contested
+	int capturePct;      // -100 (T) .. 0 .. +100 (CT)
+	bool inZone;
+	int rotateSec;
+	float hillOrigin[3];
+	int activeEvent;     // 0=none, 1=blizzard, 2=gift rain, 3=bomb fever, 4=fireworks, 5=santa
+	int eventLeft;
+	bool infBombs;
+	bool isSanta;
+	int bombs;
+	int bombMax;
+	float bombCd;        // seconds until next auto-recharge (0 if ready)
+	int cocoa;
+	int fireworks;
+	int snowmen;
+	float snowmanCd;     // seconds until auto-recharge (0 if ready)
+	int chargePct;       // 0..100 LMB ice shot charge
+	int giftCount;
+	ValorantSnowGift gifts[SNOW_MAX_GIFTS];
+	float lastUpdateTime;
+};
+
 #define ENDSCREEN_MAX_SLOTS 5
 
 struct ValorantEndScreenSlot
@@ -170,11 +210,12 @@ struct ValorantHUDState
 	// Combat report upon death
 	ValorantCombatReport combatReport;
 
-	// Mode & DM Upgrade HUD states (VIPB, RETK, ESCA, SCOT)
+	// Mode & DM Upgrade HUD states (VIPB, RETK, ESCA, SCOT, SNOW)
 	ValorantVipBountyState vipBounty;
 	ValorantRetakeState retake;
 	ValorantEscalationState escalation;
 	ValorantScoutsmanState scoutsman;
+	ValorantSnowballState snowball;
 
 	// CS2 End-of-Match Top-5 lineup state (ENDM)
 	ValorantEndScreenState endScreen;

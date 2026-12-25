@@ -949,6 +949,7 @@ static void ValorantHUD_ClearModeStates(void)
 	memset(&g_HUDState.retake, 0, sizeof(g_HUDState.retake));
 	memset(&g_HUDState.escalation, 0, sizeof(g_HUDState.escalation));
 	memset(&g_HUDState.scoutsman, 0, sizeof(g_HUDState.scoutsman));
+	memset(&g_HUDState.snowball, 0, sizeof(g_HUDState.snowball));
 	memset(&g_HUDState.endScreen, 0, sizeof(g_HUDState.endScreen));
 }
 
@@ -1142,9 +1143,10 @@ void ValorantHUD_DirectorMessage(int iSize, void *pbuf)
 			bool isRetk = (data[i] == 'R' && data[i+1] == 'E' && data[i+2] == 'T' && data[i+3] == 'K');
 			bool isEsca = (data[i] == 'E' && data[i+1] == 'S' && data[i+2] == 'C' && data[i+3] == 'A');
 			bool isScot = (data[i] == 'S' && data[i+1] == 'C' && data[i+2] == 'O' && data[i+3] == 'T');
+			bool isSnow = (data[i] == 'S' && data[i+1] == 'N' && data[i+2] == 'O' && data[i+3] == 'W');
 			bool isEndm = (data[i] == 'E' && data[i+1] == 'N' && data[i+2] == 'D' && data[i+3] == 'M');
 
-			if (!isVrep && !isVipb && !isRetk && !isEsca && !isScot && !isEndm)
+			if (!isVrep && !isVipb && !isRetk && !isEsca && !isScot && !isSnow && !isEndm)
 				continue;
 
 			int remain = iSize - (i + 5);
@@ -1258,6 +1260,74 @@ void ValorantHUD_DirectorMessage(int iSize, void *pbuf)
 					g_HUDState.scoutsman.gravity = atoi(fields[5]);
 					g_HUDState.scoutsman.players = atoi(fields[6]);
 					g_HUDState.scoutsman.lastUpdateTime = curTime;
+				}
+			}
+			else if (isSnow)
+			{
+				// SNOW:0
+				// SNOW:1:<ffa>:<scCT>:<scT>:<limit>:<frags>:<hill>:<zone>:<owner>:<capPct>:<inZone>:<rotSec>:<hx,hy,hz>:<evt>:<evtLeft>:<infBomb>:<isSanta>:<bombs>:<bombMax>:<bombCd10>:<cocoa>:<fw>:<sm>:<smCd10>:<chgPct>:<gCnt>:<gifts>
+				const char* fields[30] = { 0 };
+				int n = SplitColonFields(payload, fields, 30);
+				if (n >= 1 && atoi(fields[0]) == 0)
+				{
+					memset(&g_HUDState.snowball, 0, sizeof(g_HUDState.snowball));
+				}
+				else if (n >= 26)
+				{
+					ValorantSnowballState& sb = g_HUDState.snowball;
+					sb.active      = true;
+					sb.ffa         = (atoi(fields[1]) != 0);
+					sb.scoreCT     = atoi(fields[2]);
+					sb.scoreT      = atoi(fields[3]);
+					sb.scoreLimit  = atoi(fields[4]);
+					if (sb.scoreLimit <= 0) sb.scoreLimit = 50;
+					sb.myFrags     = atoi(fields[5]);
+					sb.hillEnabled = (atoi(fields[6]) != 0);
+					strncpy(sb.zoneName, fields[7], sizeof(sb.zoneName) - 1);
+					sb.zoneName[sizeof(sb.zoneName) - 1] = '\0';
+					sb.hillOwner   = atoi(fields[8]);
+					sb.capturePct  = atoi(fields[9]);
+					if (sb.capturePct < -100) sb.capturePct = -100;
+					if (sb.capturePct > 100) sb.capturePct = 100;
+					sb.inZone      = (atoi(fields[10]) != 0);
+					sb.rotateSec   = atoi(fields[11]);
+					float hx = 0.0f, hy = 0.0f, hz = 0.0f;
+					sscanf(fields[12], "%f,%f,%f", &hx, &hy, &hz);
+					sb.hillOrigin[0] = hx; sb.hillOrigin[1] = hy; sb.hillOrigin[2] = hz;
+					sb.activeEvent = atoi(fields[13]);
+					sb.eventLeft   = atoi(fields[14]);
+					sb.infBombs    = (atoi(fields[15]) != 0);
+					sb.isSanta     = (atoi(fields[16]) != 0);
+					sb.bombs       = atoi(fields[17]);
+					sb.bombMax     = atoi(fields[18]);
+					sb.bombCd      = (float)atoi(fields[19]) * 0.1f;
+					sb.cocoa       = atoi(fields[20]);
+					sb.fireworks   = atoi(fields[21]);
+					sb.snowmen     = atoi(fields[22]);
+					sb.snowmanCd   = (float)atoi(fields[23]) * 0.1f;
+					sb.chargePct   = atoi(fields[24]);
+					sb.giftCount   = 0;
+					if (n >= 27 && fields[26][0] != '\0')
+					{
+						char gbuf[128];
+						strncpy(gbuf, fields[26], sizeof(gbuf) - 1);
+						gbuf[sizeof(gbuf) - 1] = '\0';
+						char* tok = strtok(gbuf, ";");
+						while (tok && sb.giftCount < SNOW_MAX_GIFTS)
+						{
+							int gt = 0; float gx = 0.0f, gy = 0.0f, gz = 0.0f;
+							if (sscanf(tok, "%d,%f,%f,%f", &gt, &gx, &gy, &gz) == 4)
+							{
+								sb.gifts[sb.giftCount].type = gt;
+								sb.gifts[sb.giftCount].origin[0] = gx;
+								sb.gifts[sb.giftCount].origin[1] = gy;
+								sb.gifts[sb.giftCount].origin[2] = gz;
+								sb.giftCount++;
+							}
+							tok = strtok(NULL, ";");
+						}
+					}
+					sb.lastUpdateTime = curTime;
 				}
 			}
 			else if (isEndm)

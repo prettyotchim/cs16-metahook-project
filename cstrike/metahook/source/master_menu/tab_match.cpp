@@ -43,18 +43,19 @@ void DrawTab_Match(float scale, int* pMapLaunchMode)
     {
         if (Tac_BeginModuleCard("MatchGameModeCard", Loc("Режим игры", "Game Mode")))
         {
-            int curMode = ImClamp(GetCVarInt("amx_gamemode", 0), 0, 3);
-            const char* modeNames[4] = {
+            int curMode = ImClamp(GetCVarInt("amx_gamemode", 0), 0, 4);
+            const char* modeNames[5] = {
                 "DM",
                 "Retake",
                 Loc("Эскалация", "Escalation"),
-                Loc("Снайперы", "Scoutsman")
+                Loc("Снайперы", "Scoutsman"),
+                Loc("Снежки", "Snow")
             };
 
-            if (Tac_Segmented("GameModeSeg", &curMode, modeNames, 4, 28.0f))
+            if (Tac_Segmented("GameModeSeg", &curMode, modeNames, 5, 28.0f))
             {
                 SetCVarInt("amx_gamemode", curMode);
-                if (pMapLaunchMode)
+                if (pMapLaunchMode && curMode <= 3)
                     *pMapLaunchMode = curMode;
 
                 MasterMenu_SendWeaponsSync();
@@ -257,6 +258,18 @@ void DrawTab_Match(float scale, int* pMapLaunchMode)
 
                 DrawModeDurationSlider(3, "sm_timelimit");
             }
+            else if (curMode == 4) // Winter Snowball Fight
+            {
+                ImGui::Spacing();
+                ImGui::Separator();
+                ImGui::Spacing();
+
+                ImGui::TextColored(p.InkSoft, "%s",
+                    Loc("Новогодний режим «Снежки на Дасте» активен.\nВсе настройки и запуск: Карты -> Зимние -> Снежки.",
+                        "Winter Snowball Fight mode is active.\nConfigure & launch in: Maps -> Winter -> Snowballs."));
+                ImGui::Spacing();
+                DrawModeDurationSlider(4, "snow_timelimit");
+            }
 
             ImGui::Spacing();
             ImGui::Separator();
@@ -426,7 +439,7 @@ void DrawTab_Match(float scale, int* pMapLaunchMode)
             }
 
             // 6) Auto Bunnyhop
-            bool bBhop = GetCVarBool("spec_bhop", false);
+            bool bBhop = GetCVarBool("spec_bhop", true);
             if (Tac_Toggle(Loc("Авто-распрыжка (Bunnyhop)", "Auto Bunnyhop (Bhop)"), &bBhop))
             {
                 SetCVarBool("spec_bhop", bBhop);

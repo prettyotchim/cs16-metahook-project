@@ -55,6 +55,9 @@ public plugin_precache()
 
 public cmd_Phase(id)
 {
+    if (cvar_exists("amx_gamemode") && get_cvar_num("amx_gamemode") == 4)
+        return PLUGIN_CONTINUE
+
     if (get_pcvar_num(g_pCvarAbilitiesEnable) <= 0)
         return PLUGIN_HANDLED
 

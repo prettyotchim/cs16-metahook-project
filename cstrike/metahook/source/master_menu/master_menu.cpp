@@ -203,7 +203,7 @@ static const CVarConfigDef s_CVarConfigTable[] = {
     { "Visuals", "custom_fov", "spec_custom_fov", "0" },
     { "Visuals", "fov_value", "spec_custom_fov_value", "90" },
     { "Visuals", "fov_lock_vm", "spec_custom_fov_lock_vm", "0" },
-    { "Visuals", "bhop", "spec_bhop", "0" },
+    { "Visuals", "bhop", "spec_bhop", "1" },
     { "Visuals", "box", "spec_xray_box", "1" },
     { "Visuals", "box_style", "spec_xray_box_style", "1" },
     { "Visuals", "corner_len", "spec_xray_corner_len", "28" },
@@ -487,10 +487,26 @@ static const CVarConfigDef s_CVarConfigTable[] = {
     { "CSDM", "sm_bot_count", "sm_bot_count", "6" },
     { "CSDM", "sm_bot_fairness", "sm_bot_fairness", "1" },
     { "CSDM", "sm_ffa", "sm_ffa", "1" },
+    { "CSDM", "snow_ffa", "snow_ffa", "0" },
+    { "CSDM", "snow_oneshot", "snow_oneshot", "0" },
+    { "CSDM", "snow_rmb_mode", "snow_rmb_mode", "0" },
+    { "CSDM", "snow_damage", "snow_damage", "35" },
+    { "CSDM", "snow_gravity", "snow_gravity", "800" },
+    { "CSDM", "snow_bot_count", "snow_bot_count", "6" },
+    { "CSDM", "snow_frost", "snow_frost", "1" },
+    { "CSDM", "snow_bounce", "snow_bounce", "1" },
+    { "CSDM", "snow_gifts", "snow_gifts", "1" },
+    { "CSDM", "snow_campfires", "snow_campfires", "1" },
+    { "CSDM", "snow_snowman_turret", "snow_snowman_turret", "1" },
+    { "CSDM", "snow_events", "snow_events", "1" },
+    { "CSDM", "snow_jingle", "snow_jingle", "1" },
+    { "CSDM", "snow_auto_winter", "snow_auto_winter", "1" },
+    { "CSDM", "snow_hill", "snow_hill", "1" },
     { "CSDM", "dm_timelimit", "dm_timelimit", "10" },
     { "CSDM", "retake_timelimit", "retake_timelimit", "10" },
     { "CSDM", "esca_timelimit", "esca_timelimit", "10" },
     { "CSDM", "sm_timelimit", "sm_timelimit", "10" },
+    { "CSDM", "snow_timelimit", "snow_timelimit", "10" },
     { "CSDM", "abilities_round_reset", "amx_abilities_round_reset", "1" },
 
     // [Security]
@@ -1313,6 +1329,32 @@ static void MasterMenu_SyncServerSettings(void)
     if (smFair > 3) smFair = 3;
     int smFFA = (GetCVF("sm_ffa", 1.0f) > 0.0f) ? 1 : 0;
     snprintf(cmd, sizeof(cmd), "scoutsman_set_config %d %d %d %d %d %d\n", smGrav, smAir, smAirAcc, smBots, smFair, smFFA);
+    gEngfuncs.pfnClientCmd(cmd);
+    int snFFA = (GetCVF("snow_ffa", 0.0f) > 0.0f) ? 1 : 0;
+    int snOne = (GetCVF("snow_oneshot", 0.0f) > 0.0f) ? 1 : 0;
+    int snRmb = (int)(GetCVF("snow_rmb_mode", 0.0f) + 0.5f);
+    if (snRmb < 0) snRmb = 0;
+    if (snRmb > 1) snRmb = 1;
+    int snDmg = (int)(GetCVF("snow_damage", 35.0f) + 0.5f);
+    if (snDmg < 15) snDmg = 15;
+    if (snDmg > 100) snDmg = 100;
+    int snGrav = 800;
+    if (snGrav < 300) snGrav = 300;
+    if (snGrav > 800) snGrav = 800;
+    int snBots = (int)(GetCVF("snow_bot_count", 6.0f) + 0.5f);
+    if (snBots < 0) snBots = 0;
+    if (snBots > 12) snBots = 12;
+    int snFrost = (GetCVF("snow_frost", 1.0f) > 0.0f) ? 1 : 0;
+    int snBounce = (GetCVF("snow_bounce", 1.0f) > 0.0f) ? 1 : 0;
+    int snGifts = (GetCVF("snow_gifts", 1.0f) > 0.0f) ? 1 : 0;
+    int snFire = (GetCVF("snow_campfires", 1.0f) > 0.0f) ? 1 : 0;
+    int snTurr = (GetCVF("snow_snowman_turret", 1.0f) > 0.0f) ? 1 : 0;
+    int snEvents = (GetCVF("snow_events", 1.0f) > 0.0f) ? 1 : 0;
+    int snJingle = (GetCVF("snow_jingle", 1.0f) > 0.0f) ? 1 : 0;
+    int snAutoWin = (GetCVF("snow_auto_winter", 1.0f) > 0.0f) ? 1 : 0;
+    int snHill = (GetCVF("snow_hill", 1.0f) > 0.0f) ? 1 : 0;
+    snprintf(cmd, sizeof(cmd), "snowball_set_config %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d\n",
+             snFFA, snOne, snRmb, snDmg, snGrav, snBots, snFrost, snBounce, snGifts, snFire, snTurr, snEvents, snJingle, snAutoWin, snHill);
     gEngfuncs.pfnClientCmd(cmd);
     snprintf(cmd, sizeof(cmd), "dm_set_killpulse %d %.2f\n", kp, kpDur);
     gEngfuncs.pfnClientCmd(cmd);

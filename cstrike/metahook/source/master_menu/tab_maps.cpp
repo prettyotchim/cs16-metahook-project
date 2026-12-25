@@ -33,6 +33,7 @@ static std::vector<MasterMapItem> s_EscalationMaps;
 static std::vector<MasterMapItem> s_ScoutsmanMaps;
 static std::vector<MasterMapItem> s_WinterMaps;
 static bool s_bWinterTab = false;
+static int  s_iWinterSubTab = 0; // 0 = Winter Maps, 1 = Snowball Fight mode
 static bool s_MapsScanned = false;
 static char s_szMapFilter[128] = "";
 static std::string s_szMapFeedback = "";
@@ -540,6 +541,346 @@ static void MasterMenu_RemoveMapFromRotation(const std::string& mapName)
     s_flMapFeedbackTime = ImGui::GetTime();
 }
 
+static bool IsMapInstalledLocal(const char* mapName)
+{
+    if (!mapName || !mapName[0])
+        return false;
+    for (const auto& inst : s_InstalledMaps)
+    {
+        if (stricmp(inst.name.c_str(), mapName) == 0)
+            return true;
+    }
+    return false;
+}
+
+static void SendSnowballConfigCmd(void)
+{
+    int snFFA     = GetCVarBool("snow_ffa", false) ? 1 : 0;
+    int snOne     = GetCVarBool("snow_oneshot", false) ? 1 : 0;
+    int snRmb     = ImClamp(GetCVarInt("snow_rmb_mode", 0), 0, 1);
+    int snDmg     = ImClamp(GetCVarInt("snow_damage", 35), 15, 100);
+    int snGrav    = 800;
+    int snBots    = ImClamp(GetCVarInt("snow_bot_count", 6), 0, 12);
+    int snFrost   = GetCVarBool("snow_frost", true) ? 1 : 0;
+    int snBounce  = GetCVarBool("snow_bounce", true) ? 1 : 0;
+    int snGifts   = GetCVarBool("snow_gifts", true) ? 1 : 0;
+    int snFire    = GetCVarBool("snow_campfires", true) ? 1 : 0;
+    int snTurr    = GetCVarBool("snow_snowman_turret", true) ? 1 : 0;
+    int snEvents  = GetCVarBool("snow_events", true) ? 1 : 0;
+    int snJingle  = GetCVarBool("snow_jingle", true) ? 1 : 0;
+    int snAutoWin = GetCVarBool("snow_auto_winter", true) ? 1 : 0;
+    int snHill    = GetCVarBool("snow_hill", true) ? 1 : 0;
+
+    char cmd[192];
+    snprintf(cmd, sizeof(cmd), "snowball_set_config %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d",
+             snFFA, snOne, snRmb, snDmg, snGrav, snBots, snFrost, snBounce, snGifts, snFire, snTurr, snEvents, snJingle, snAutoWin, snHill);
+    ExecCmd(cmd);
+    MasterMenu_MarkDirty(true);
+}
+
+static void LaunchSnowballMode(const char* mapName, int* pMapLaunchMode)
+{
+    bool isAlreadyWinter = (mapName && IsWinterMapName(mapName));
+    if (GetCVarBool("snow_auto_winter", true))
+    {
+        if (!isAlreadyWinter)
+            SetCVarBool("wm_winter_dust", true);
+        if (GetCVarInt("wm_weather_mode", 0) == 0)
+        {
+            SetCVarBool("wm_weather_dynamic", false);
+            SetCVarInt("wm_weather_mode", 3); // Snowfall
+            SetCVarFloat("wm_weather_intensity", isAlreadyWinter ? 0.75f : 1.05f);
+            SetCVarFloat("wm_weather_wind", 0.45f);
+            SetCVarFloat("wm_weather_size", 1.00f);
+            if (!isAlreadyWinter)
+            {
+                SetCVarBool("wm_weather_snow_cover", true);
+                SetCVarFloat("wm_weather_snow_amount", 0.72f);
+            }
+        }
+        else if (!isAlreadyWinter)
+        {
+            SetCVarBool("wm_weather_snow_cover", true);
+        }
+    }
+
+    SendSnowballConfigCmd();
+    SetCVarInt("amx_gamemode", 4);
+    if (pMapLaunchMode)
+        *pMapLaunchMode = 0;
+
+    ExecCmd("amx_set_gamemode 4");
+    if (mapName && mapName[0])
+    {
+        char mapCmd[128];
+        snprintf(mapCmd, sizeof(mapCmd), "amx_csdm_change_map \"%s\"", mapName);
+        ExecCmd(mapCmd);
+    }
+    MasterMenu_Close();
+}
+
+static void DrawWinterSnowballSubTab(float scale, int* pMapLaunchMode)
+{
+    const TacPalette& p = MasterTheme_GetPalette();
+    ImFont* boldFont = MasterTheme_GetFontBold();
+    if (!boldFont) boldFont = ImGui::GetFont();
+    ImFont* monoBold = MasterTheme_GetFontMonoBold();
+    if (!monoBold) monoBold = boldFont;
+
+    float availW = ImMax(1.0f, ImGui::GetContentRegionAvail().x);
+    float availH = ImMax(80.0f * scale, ImGui::GetContentRegionAvail().y);
+    float colGap = 14.0f * scale;
+    float col1W = floorf((availW - colGap) * 0.47f);
+    float col2W = ImMax(1.0f, availW - col1W - colGap);
+
+    bool bActive = (GetCVarInt("amx_gamemode", 0) == 4);
+
+    // -------------------------------------------------------------------------
+    // COLUMN 1: Launch, Quick Dust Maps, Holiday Actions, Controls
+    // -------------------------------------------------------------------------
+    ImGui::BeginChild("WinterSnowCol1", ImVec2(col1W, availH), false, ImGuiWindowFlags_NoScrollbar);
+    {
+        if (Tac_BeginModuleCard("SnowLaunchCard", Loc("Снежки на Дасте — Запуск", "Snowball Fight — Launch")))
+        {
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextColored(p.InkSoft, "%s", Loc("Статус:", "Status:"));
+            ImGui::SameLine(0.0f, 8.0f * scale);
+            ImGui::PushFont(monoBold);
+            ImGui::TextColored(bActive ? p.Success : p.Muted, "%s",
+                               bActive ? Loc("РЕЖИМ АКТИВЕН", "MODE ACTIVE")
+                                       : Loc("ВЫКЛЮЧЕН", "OFFLINE"));
+            ImGui::PopFont();
+
+            ImGui::Spacing();
+
+            float btnRowW = ImMax(1.0f, ImGui::GetContentRegionAvail().x);
+            if (!bActive)
+            {
+                if (Tac_Button(Loc("Запустить Dust2 2x2 Xmas (с гирляндами)", "Play Dust2 2x2 Xmas (Garlands)"), ImVec2(btnRowW, 34.0f * scale), TAC_BTN_PRIMARY))
+                {
+                    LaunchSnowballMode("de_dust2_2x2_xmas", pMapLaunchMode);
+                }
+            }
+            else
+            {
+                float halfW = floorf((btnRowW - 8.0f * scale) * 0.5f);
+                if (Tac_Button(Loc("Перезапуск 2x2 Xmas", "Restart 2x2 Xmas"), ImVec2(halfW, 32.0f * scale), TAC_BTN_PRIMARY))
+                {
+                    LaunchSnowballMode("de_dust2_2x2_xmas", pMapLaunchMode);
+                }
+                ImGui::SameLine(0.0f, 8.0f * scale);
+                if (Tac_Button(Loc("Остановить (в DM)", "Stop (to DM)"), ImVec2(btnRowW - halfW - 8.0f * scale, 32.0f * scale), TAC_BTN_DANGER))
+                {
+                    SetCVarInt("amx_gamemode", 0);
+                    ExecCmd("amx_set_gamemode 0");
+                }
+            }
+
+            ImGui::Spacing();
+            ImGui::Separator();
+            ImGui::Spacing();
+
+            ImGui::TextColored(p.InkSoft, "%s", Loc("Быстрый выбор карты:", "Quick Map Launch:"));
+            ImGui::Spacing();
+
+            struct SnowMapChoice { const char* bsp; const char* ru; const char* en; };
+            static const SnowMapChoice s_SnowMaps[6] = {
+                { "de_dust2_2x2_xmas",   "Dust2 2x2 Xmas", "Dust2 2x2 Xmas" },
+                { "de_dust2_snow",       "Dust2 Snow",     "Dust2 Snow"     },
+                { "de_dust2",            "Dust2",          "Dust2"          },
+                { "css_miragewinter_go", "Mirage Winter",  "Mirage Winter"  },
+                { "css_nuke_winter",     "Nuke Winter",    "Nuke Winter"    },
+                { "de_fort_winter",      "Fort Winter",    "Fort Winter"    }
+            };
+
+            float gridGap = 6.0f * scale;
+            float cellW = floorf((btnRowW - gridGap * 2.0f) / 3.0f);
+            float cellH = 28.0f * scale;
+            for (int i = 0; i < 6; ++i)
+            {
+                bool installed = IsMapInstalledLocal(s_SnowMaps[i].bsp);
+                if (!installed) ImGui::BeginDisabled();
+                if (Tac_Button(Loc(s_SnowMaps[i].ru, s_SnowMaps[i].en), ImVec2(cellW, cellH), TAC_BTN_SECONDARY) && installed)
+                {
+                    LaunchSnowballMode(s_SnowMaps[i].bsp, pMapLaunchMode);
+                }
+                if (!installed) ImGui::EndDisabled();
+                if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                {
+                    if (installed)
+                        ImGui::SetTooltip(Loc("Запустить снежки на \"%s\"", "Launch Snowball Fight on \"%s\""), s_SnowMaps[i].bsp);
+                    else
+                        ImGui::SetTooltip(Loc("Карта \"%s\" не установлена", "Map \"%s\" is not installed"), s_SnowMaps[i].bsp);
+                }
+                if (i % 3 != 2)
+                    ImGui::SameLine(0.0f, gridGap);
+                else if (i == 2)
+                    ImGui::Dummy(ImVec2(1.0f, 2.0f * scale));
+            }
+        }
+        Tac_EndModuleCard();
+
+        ImGui::Spacing();
+
+        if (Tac_BeginModuleCard("SnowActionsCard", Loc("Праздничные действия (в матче)", "Holiday Actions (In-Match)")))
+        {
+            float rowW = ImMax(1.0f, ImGui::GetContentRegionAvail().x);
+            float gap = 8.0f * scale;
+            float halfW = floorf((rowW - gap) * 0.5f);
+            if (!bActive) ImGui::BeginDisabled();
+
+            if (Tac_Button(Loc("Запустить салют", "Fireworks Show"), ImVec2(halfW, 28.0f * scale), TAC_BTN_PRIMARY))
+                ExecCmd("snowball_action fireworks");
+            ImGui::SameLine(0.0f, gap);
+            if (Tac_Button(Loc("Сбросить подарки", "Drop Gifts"), ImVec2(rowW - halfW - gap, 28.0f * scale), TAC_BTN_SECONDARY))
+                ExecCmd("snowball_action gifts");
+
+            ImGui::Dummy(ImVec2(1.0f, 2.0f * scale));
+
+            if (Tac_Button(Loc("Новогодний джингл", "Holiday Jingle"), ImVec2(halfW, 28.0f * scale), TAC_BTN_SECONDARY))
+                ExecCmd("snowball_action jingle");
+            ImGui::SameLine(0.0f, gap);
+            if (Tac_Button(Loc("Мини-событие!", "Random Event!"), ImVec2(rowW - halfW - gap, 28.0f * scale), TAC_BTN_SECONDARY))
+                ExecCmd("snowball_action event");
+
+            if (!bActive) ImGui::EndDisabled();
+
+            if (!bActive)
+            {
+                ImGui::Spacing();
+                ImGui::TextColored(p.Muted, "%s", Loc("Кнопки активны во время матча в снежки.", "Buttons activate during a Snowball match."));
+            }
+        }
+        Tac_EndModuleCard();
+
+        ImGui::Spacing();
+
+        if (Tac_BeginModuleCard("SnowControlsCard", Loc("Управление и фишки", "Controls & Arsenal")))
+        {
+            auto DrawHintRow = [&](const char* key, const char* desc)
+            {
+                ImGui::PushFont(monoBold);
+                ImGui::TextColored(p.Accent, "%s", key);
+                ImGui::PopFont();
+                ImGui::SameLine(86.0f * scale);
+                ImGui::TextColored(p.InkSoft, "%s", desc);
+            };
+            DrawHintRow(Loc("ЛКМ", "LMB"), Loc("Клик = дуга • Удержание = ледяной лазер", "Tap = lob • Hold = flat ice laser"));
+            DrawHintRow(Loc("ПКМ", "RMB"), Loc("Огненная снежная бомба (3 + реген 8с) / Залп x3", "Explosive snow-bomb (3 + 8s regen) / Volley x3"));
+            DrawHintRow("[R]", Loc("Выпить горячее какао (+50 HP, скорость)", "Drink hot cocoa (+50 HP, speed)"));
+            DrawHintRow("[G]", Loc("Поставить коробку салюта (раскидывает)", "Place fireworks box (radial push)"));
+            DrawHintRow("[Q]", Loc("Поставить снеговика-турель (120 HP)", "Place turret snowman (120 HP)"));
+            DrawHintRow(Loc("Цель", "Goal"), Loc("Захватите круг (100%, 3с) и держите до 50 очков", "Capture ring (100%, 3s) & hold to 50 pts"));
+        }
+        Tac_EndModuleCard();
+    }
+    ImGui::EndChild();
+
+    ImGui::SameLine(0.0f, colGap);
+
+    // -------------------------------------------------------------------------
+    // COLUMN 2: Gameplay Rules & Festive Modifiers
+    // -------------------------------------------------------------------------
+    ImGui::BeginChild("WinterSnowCol2", ImVec2(col2W, availH), false, ImGuiWindowFlags_NoScrollbar);
+    {
+        if (Tac_BeginModuleCard("SnowRulesCard", Loc("Настройки режима", "Snowball Rules")))
+        {
+            bool changed = false;
+
+            int ffa = GetCVarBool("snow_ffa", false) ? 1 : 0;
+            const char* teamModes[2] = { Loc("Команды (TDM)", "Teams (TDM)"), Loc("Каждый за себя", "Free-For-All") };
+            if (Tac_Segmented("SnowFFASeg", &ffa, teamModes, 2, 26.0f))
+            {
+                SetCVarBool("snow_ffa", ffa != 0);
+                changed = true;
+            }
+
+            ImGui::Spacing();
+
+            int oneshot = GetCVarBool("snow_oneshot", false) ? 1 : 0;
+            const char* hitModes[2] = { Loc("Весёлый (HP)", "Fun (HP)"), Loc("Ваншот (1 хит)", "One-Shot") };
+            if (Tac_Segmented("SnowOneShotSeg", &oneshot, hitModes, 2, 26.0f))
+            {
+                SetCVarBool("snow_oneshot", oneshot != 0);
+                changed = true;
+            }
+
+            ImGui::Spacing();
+
+            int rmbMode = ImClamp(GetCVarInt("snow_rmb_mode", 0), 0, 1);
+            const char* rmbModes[2] = { Loc("ПКМ: Бомба (AoE)", "RMB: Snow-Bomb"), Loc("ПКМ: Залп x3", "RMB: Volley x3") };
+            if (Tac_Segmented("SnowRmbSeg", &rmbMode, rmbModes, 2, 26.0f))
+            {
+                SetCVarInt("snow_rmb_mode", rmbMode);
+                changed = true;
+            }
+
+            ImGui::Spacing();
+            ImGui::Separator();
+            ImGui::Spacing();
+
+            int bots = ImClamp(GetCVarInt("snow_bot_count", 6), 0, 12);
+            if (Tac_SliderInt(Loc("Количество ботов", "Bot Count"), &bots, 0, 12, "%d"))
+            {
+                SetCVarInt("snow_bot_count", bots);
+                changed = true;
+            }
+
+            int tl = ImClamp(GetCVarInt("snow_timelimit", 10), 5, 10);
+            int prevTl = tl;
+            if (Tac_SliderInt(Loc("Длительность матча", "Match Duration"), &tl, 5, 10, Loc("%d мин", "%d min")))
+            {
+                if (tl != prevTl)
+                {
+                    SetCVarInt("snow_timelimit", tl);
+                    char cmd[64];
+                    snprintf(cmd, sizeof(cmd), "amx_set_mode_timelimit 4 %d", tl);
+                    ExecCmd(cmd);
+                    MasterMenu_MarkDirty(true);
+                }
+            }
+
+            int dmg = ImClamp(GetCVarInt("snow_damage", 35), 15, 100);
+            if (oneshot != 0) ImGui::BeginDisabled();
+            if (Tac_SliderInt(Loc("Урон снежка", "Snowball Damage"), &dmg, 15, 100, "%d HP"))
+            {
+                SetCVarInt("snow_damage", dmg);
+                changed = true;
+            }
+            if (oneshot != 0) ImGui::EndDisabled();
+
+            ImGui::Spacing();
+            ImGui::Separator();
+            ImGui::Spacing();
+
+            auto SnowToggle = [&](const char* label, const char* cvar, bool defVal)
+            {
+                bool v = GetCVarBool(cvar, defVal);
+                if (Tac_Toggle(label, &v))
+                {
+                    SetCVarBool(cvar, v);
+                    changed = true;
+                }
+            };
+
+            SnowToggle(Loc("Царь Ёлки (захват круга до 50 очков)", "King of the Tree (Capture Ring to 50)"), "snow_hill", true);
+            SnowToggle(Loc("Обморожение и заморозка (3 хита)", "Frost Chill & Freeze (3 hits)"), "snow_frost", true);
+            SnowToggle(Loc("Отскок снежков от стен (рикошет)", "Wall Ricochet Bounce"), "snow_bounce", true);
+            SnowToggle(Loc("Подарки со столбом света (бомба/какао/салют)", "Beamed Gifts (Bomb/Cocoa/Salute)"), "snow_gifts", true);
+            SnowToggle(Loc("Костры (согревают, лечат, дают какао)", "Warm Campfires (Heal & Cocoa)"), "snow_campfires", true);
+            SnowToggle(Loc("Снеговики-турели (кидают снежки)", "Turret Snowmen (Auto-throw)"), "snow_snowman_turret", true);
+            SnowToggle(Loc("Мини-события (буран, Санта, бомбы, салют)", "Mini-Events (Blizzard, Santa, Bombs)"), "snow_events", true);
+            SnowToggle(Loc("Новогодний джингл (старт / финал)", "Christmas Jingle (Start / End)"), "snow_jingle", true);
+            SnowToggle(Loc("Авто-зима на обычном Dust при запуске", "Auto-Winter on plain Dust"), "snow_auto_winter", true);
+
+            if (changed)
+                SendSnowballConfigCmd();
+        }
+        Tac_EndModuleCard();
+    }
+    ImGui::EndChild();
+}
+
 // -----------------------------------------------------------------------------
 // TAB 6: MAP BROWSER (Full-Height Direct Browser, No Subtabs)
 // -----------------------------------------------------------------------------
@@ -637,11 +978,22 @@ void DrawTab_Maps(float scale, int* pMapLaunchMode)
         else if (launchMode == 3)
             pActiveModeMaps = &s_ScoutsmanMaps;
 
-        ImGui::SameLine(0.0f, 10.0f * scale);
-        ImGui::AlignTextToFramePadding();
-        ImGui::PushFont(monoBold);
-        ImGui::TextColored(p.Accent, Loc("Карт: %d", "Maps: %d"), (int)pActiveModeMaps->size());
-        ImGui::PopFont();
+        if (s_bWinterTab && s_iWinterSubTab == 1)
+        {
+            ImGui::SameLine(0.0f, 10.0f * scale);
+            ImGui::AlignTextToFramePadding();
+            ImGui::PushFont(monoBold);
+            ImGui::TextColored(p.Accent, "%s", Loc("Режим: Снежки", "Mode: Snowballs"));
+            ImGui::PopFont();
+        }
+        else
+        {
+            ImGui::SameLine(0.0f, 10.0f * scale);
+            ImGui::AlignTextToFramePadding();
+            ImGui::PushFont(monoBold);
+            ImGui::TextColored(p.Accent, Loc("Карт: %d", "Maps: %d"), (int)pActiveModeMaps->size());
+            ImGui::PopFont();
+        }
 
         if (!s_szMapFeedback.empty() && (ImGui::GetTime() - s_flMapFeedbackTime < 3.5))
         {
@@ -652,12 +1004,36 @@ void DrawTab_Maps(float scale, int* pMapLaunchMode)
     }
     ImGui::EndGroup();
 
+    // Separate subtab strip inside Winter tab: [Winter Maps | Snowballs]
+    if (s_bWinterTab)
+    {
+        ImGui::Spacing();
+        float subSegW = ImClamp(availW * 0.36f, 260.0f * scale, 360.0f * scale);
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+        if (ImGui::BeginChild("WinterSubTabWrap", ImVec2(subSegW, 26.0f * scale), false, ImGuiWindowFlags_NoScrollbar))
+        {
+            const char* winterSubTabs[2] = { Loc("Зимние карты", "Winter Maps"), Loc("Снежки", "Snowballs") };
+            Tac_Segmented("WinterSubTabSeg", &s_iWinterSubTab, winterSubTabs, 2, 26.0f);
+        }
+        ImGui::EndChild();
+        ImGui::PopStyleVar();
+        ImGui::PopStyleColor();
+    }
+
     ImGui::Spacing();
     {
         ImDrawList* divDl = ImGui::GetWindowDrawList();
         ImVec2 divPos = ImGui::GetCursorScreenPos();
         divDl->AddRectFilled(divPos, ImVec2(divPos.x + availW, divPos.y + 1.0f), ImGui::GetColorU32(p.BorderInk));
         ImGui::Dummy(ImVec2(1.0f, 4.0f * scale));
+    }
+
+    if (s_bWinterTab && s_iWinterSubTab == 1 && s_szMapFilter[0] == '\0')
+    {
+        CancelMapDrag();
+        DrawWinterSnowballSubTab(scale, pMapLaunchMode);
+        return;
     }
 
     // -------------------------------------------------------------------------

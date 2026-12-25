@@ -72,6 +72,11 @@ static GLuint g_TexAmmoRight = 0;
 static GLuint g_TexScoreHeader = 0;
 static GLuint g_TexHeadshot = 0;
 static GLuint g_TexHeadshotVal = 0;
+static GLuint g_TexSnowBall = 0;
+static GLuint g_TexSnowBomb = 0;
+static GLuint g_TexSnowCocoa = 0;
+static GLuint g_TexSnowFireworks = 0;
+static GLuint g_TexSnowSnowman = 0;
 static bool g_bTexturesLoaded = false;
 static float g_flLastFontScale = -1.0f;
 static float g_flLastEndFontScale = -1.0f;
@@ -130,6 +135,11 @@ static void LoadHUDTextures(void)
 	g_TexScoreHeader = TryLoadTexture("valorant_score.png");
 	g_TexHeadshot = TryLoadTexture("valorant_headshot.png");
 	g_TexHeadshotVal = TryLoadTexture("valorant_headshot_val.png");
+	g_TexSnowBall = TryLoadTexture("snow_icon_ball.png");
+	g_TexSnowBomb = TryLoadTexture("snow_icon_bomb.png");
+	g_TexSnowCocoa = TryLoadTexture("snow_icon_cocoa.png");
+	g_TexSnowFireworks = TryLoadTexture("snow_icon_fireworks.png");
+	g_TexSnowSnowman = TryLoadTexture("snow_icon_snowman.png");
 
 	g_bTexturesLoaded = true;
 }
@@ -159,6 +169,11 @@ static void FreeHUDTextures(void)
 	if (g_TexScoreHeader) { glDeleteTextures(1, &g_TexScoreHeader); g_TexScoreHeader = 0; }
 	if (g_TexHeadshot) { glDeleteTextures(1, &g_TexHeadshot); g_TexHeadshot = 0; }
 	if (g_TexHeadshotVal) { glDeleteTextures(1, &g_TexHeadshotVal); g_TexHeadshotVal = 0; }
+	if (g_TexSnowBall) { glDeleteTextures(1, &g_TexSnowBall); g_TexSnowBall = 0; }
+	if (g_TexSnowBomb) { glDeleteTextures(1, &g_TexSnowBomb); g_TexSnowBomb = 0; }
+	if (g_TexSnowCocoa) { glDeleteTextures(1, &g_TexSnowCocoa); g_TexSnowCocoa = 0; }
+	if (g_TexSnowFireworks) { glDeleteTextures(1, &g_TexSnowFireworks); g_TexSnowFireworks = 0; }
+	if (g_TexSnowSnowman) { glDeleteTextures(1, &g_TexSnowSnowman); g_TexSnowSnowman = 0; }
 
 	for (int i = 0; i < g_iWeaponTexCount; i++)
 	{
@@ -1750,6 +1765,540 @@ static void DrawModeStatusPills(ImDrawList* drawList, float screenW, float scree
 	}
 }
 
+// 6.6. WINTER SNOWBALL MODE HUD (Zone Capture Bar, Inventory Dock, Charge Gauge & 3D Gift/Zone Markers)
+static bool IsSnowballHudActive(float curTime)
+{
+	if (!g_HUDState.snowball.active)
+		return false;
+	if (curTime - g_HUDState.snowball.lastUpdateTime > 3.5f)
+		return false;
+	return true;
+}
+
+static bool SnowWorldToScreen(const float world[3], float screenW, float screenH, float& outX, float& outY)
+{
+	if (!gEngfuncs.pTriAPI || !gEngfuncs.pTriAPI->WorldToScreen)
+		return false;
+	float ndc[3] = { 0.0f, 0.0f, 0.0f };
+	if (gEngfuncs.pTriAPI->WorldToScreen((float*)world, ndc) != 0)
+		return false;
+	outX = (ndc[0] + 1.0f) * 0.5f * screenW;
+	outY = (1.0f - ndc[1]) * 0.5f * screenH;
+	return (outX >= -40.0f && outX <= screenW + 40.0f && outY >= -40.0f && outY <= screenH + 40.0f);
+}
+
+static void DrawVgui2Box(ImDrawList* dl, float x0, float y0, float x1, float y1, ImU32 bgCol, bool sunken)
+{
+	x0 = floorf(x0); y0 = floorf(y0); x1 = floorf(x1); y1 = floorf(y1);
+	dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y1), bgCol, 0.0f);
+	ImU32 colTL = sunken ? IM_COL32(36, 42, 31, 255)   : IM_COL32(138, 147, 128, 255);
+	ImU32 colBR = sunken ? IM_COL32(138, 147, 128, 255): IM_COL32(36, 42, 31, 255);
+	// Top & left 1px bevel
+	dl->AddLine(ImVec2(x0, y0 + 0.5f), ImVec2(x1 - 1.0f, y0 + 0.5f), colTL, 1.0f);
+	dl->AddLine(ImVec2(x0 + 0.5f, y0), ImVec2(x0 + 0.5f, y1 - 1.0f), colTL, 1.0f);
+	// Bottom & right 1px bevel
+	dl->AddLine(ImVec2(x0, y1 - 0.5f), ImVec2(x1, y1 - 0.5f), colBR, 1.0f);
+	dl->AddLine(ImVec2(x1 - 0.5f, y0), ImVec2(x1 - 0.5f, y1), colBR, 1.0f);
+}
+
+static void DrawSnowballTopBar(ImDrawList* drawList, float screenW, float scale, float curTime)
+{
+	const ValorantSnowballState& sb = g_HUDState.snowball;
+	ImFont* fTitle = g_pFontCS2Header ? g_pFontCS2Header : (g_pFontMediumBold ? g_pFontMediumBold : g_pFontSmall);
+	ImFont* fHead  = g_pFontCS2Header ? g_pFontCS2Header : g_pFontSmall;
+	ImFont* fSub   = g_pFontCS2Sub ? g_pFontCS2Sub : fHead;
+	if (!fHead || !fSub || !fTitle)
+		return;
+
+	// Classic CS 1.6 VGUI2 Settings Palette (olive-green, sharp 0px corners, 1px bevels)
+	const ImU32 colOuterBg   = IM_COL32(76, 87, 70, 244);
+	const ImU32 colTitleBg   = IM_COL32(68, 78, 62, 248);
+	const ImU32 colWellBg    = IM_COL32(62, 69, 55, 248);
+	const ImU32 colTabBg     = IM_COL32(84, 94, 77, 250);
+	const ImU32 colDivider   = IM_COL32(42, 48, 37, 255);
+	const ImU32 colDividerHi = IM_COL32(118, 127, 109, 255);
+	const ImU32 colGoldTxt   = IM_COL32(196, 181, 80, 255);
+	const ImU32 colGoldFill  = IM_COL32(151, 136, 43, 255);
+	const ImU32 colText      = IM_COL32(218, 224, 210, 255);
+	const ImU32 colMuted     = IM_COL32(164, 165, 134, 255);
+	const ImU32 colCT        = IM_COL32(98, 162, 214, 255);
+	const ImU32 colCTHi      = IM_COL32(146, 200, 242, 255);
+	const ImU32 colT         = IM_COL32(198, 84, 68, 255);
+	const ImU32 colTHi       = IM_COL32(236, 128, 110, 255);
+
+	float cx = floorf(screenW * 0.5f);
+	float topY = floorf(10.0f * scale);
+	float cardW = floorf(496.0f * scale);
+	float titleH = floorf(22.0f * scale);
+	float wellPad = floorf(6.0f * scale);
+	float wellH = sb.ffa ? floorf(32.0f * scale) : (sb.hillEnabled ? floorf(62.0f * scale) : floorf(36.0f * scale));
+	float cardH = titleH + wellH + wellPad * 2.0f;
+	float cardX = floorf(cx - cardW * 0.5f);
+
+	// 1px outer black silhouette + raised VGUI2 olive window frame
+	drawList->AddRectFilled(ImVec2(cardX - 1.0f, topY - 1.0f), ImVec2(cardX + cardW + 2.0f, topY + cardH + 2.0f), IM_COL32(14, 17, 12, 190), 0.0f);
+	DrawVgui2Box(drawList, cardX, topY, cardX + cardW, topY + cardH, colOuterBg, false);
+
+	// Classic VGUI2 title bar strip
+	drawList->AddRectFilled(ImVec2(cardX + 1.0f, topY + 1.0f), ImVec2(cardX + cardW - 1.0f, topY + titleH), colTitleBg, 0.0f);
+	drawList->AddLine(ImVec2(cardX + 2.0f, topY + titleH), ImVec2(cardX + cardW - 2.0f, topY + titleH), colDivider, 1.0f);
+	drawList->AddLine(ImVec2(cardX + 2.0f, topY + titleH + 1.0f), ImVec2(cardX + cardW - 2.0f, topY + titleH + 1.0f), colDividerHi, 1.0f);
+
+	// Small retro Steam-style badge square on title bar left
+	float badgeSz = floorf(8.0f * scale);
+	float bx = floorf(cardX + 8.0f * scale);
+	float by = floorf(topY + (titleH - badgeSz) * 0.5f);
+	drawList->AddRectFilled(ImVec2(bx, by), ImVec2(bx + badgeSz, by + badgeSz), colText, 0.0f);
+	drawList->AddRectFilled(ImVec2(bx + 2.0f, by + 2.0f), ImVec2(bx + badgeSz - 2.0f, by + badgeSz - 2.0f), colTitleBg, 0.0f);
+
+	const char* winTitle = sb.ffa ? "Снежки FFA — Настройки матча" : (sb.hillEnabled ? "Царь Ёлки — Снежки" : "Снежки — Командный бой");
+	ImVec2 szWin = fSub->CalcTextSizeA(fSub->FontSize * 0.95f, FLT_MAX, 0.0f, winTitle);
+	drawList->AddText(fSub, fSub->FontSize * 0.95f, ImVec2(floorf(bx + badgeSz + 6.0f * scale), floorf(topY + (titleH - szWin.y) * 0.5f)), colText, winTitle);
+
+	char winRight[48];
+	snprintf(winRight, sizeof(winRight), "лимит: %d очк.", sb.scoreLimit);
+	ImVec2 szWR = fSub->CalcTextSizeA(fSub->FontSize * 0.88f, FLT_MAX, 0.0f, winRight);
+	drawList->AddText(fSub, fSub->FontSize * 0.88f, ImVec2(floorf(cardX + cardW - szWR.x - 8.0f * scale), floorf(topY + (titleH - szWR.y) * 0.5f)), colMuted, winRight);
+
+	// Inner sunken well (just like the CS 1.6 keybind list container)
+	float wx0 = floorf(cardX + wellPad);
+	float wy0 = floorf(topY + titleH + wellPad);
+	float wx1 = floorf(cardX + cardW - wellPad);
+	float wy1 = floorf(wy0 + wellH);
+	DrawVgui2Box(drawList, wx0, wy0, wx1, wy1, colWellBg, true);
+
+	if (sb.ffa)
+	{
+		char ffaBuf[96];
+		snprintf(ffaBuf, sizeof(ffaBuf), "ПОПАДАНИЯ: %d   |   ДО %d ОЧКОВ", sb.myFrags, sb.scoreLimit);
+		ImVec2 sz = fHead->CalcTextSizeA(fHead->FontSize * 1.05f, FLT_MAX, 0.0f, ffaBuf);
+		drawList->AddText(fHead, fHead->FontSize * 1.05f, ImVec2(floorf(cx - sz.x * 0.5f), floorf(wy0 + (wellH - sz.y) * 0.5f)), colGoldTxt, ffaBuf);
+	}
+	else
+	{
+		float rowY = floorf(wy0 + 6.0f * scale);
+		float rowH = floorf(23.0f * scale);
+		float limit = (float)(sb.scoreLimit > 0 ? sb.scoreLimit : 50);
+		float pctCT = (float)sb.scoreCT / limit; if (pctCT < 0.0f) pctCT = 0.0f; if (pctCT > 1.0f) pctCT = 1.0f;
+		float pctT  = (float)sb.scoreT  / limit; if (pctT  < 0.0f) pctT  = 0.0f; if (pctT  > 1.0f) pctT  = 1.0f;
+
+		// Center VGUI2 raised tab showing active zone + rotate countdown
+		float zW = floorf(142.0f * scale);
+		float zX = floorf(cx - zW * 0.5f);
+		ImU32 zoneTxtCol = colGoldTxt;
+		ImU32 zoneStrip  = colGoldFill;
+		if (sb.hillOwner == 2)      { zoneTxtCol = colCTHi; zoneStrip = colCT; }
+		else if (sb.hillOwner == 1) { zoneTxtCol = colTHi;  zoneStrip = colT; }
+		else if (sb.hillOwner == 3) { zoneTxtCol = IM_COL32(236, 206, 92, 255); zoneStrip = colGoldFill; }
+
+		DrawVgui2Box(drawList, zX, rowY, zX + zW, rowY + rowH, colTabBg, false);
+		drawList->AddRectFilled(ImVec2(zX + 1.0f, rowY + 1.0f), ImVec2(zX + zW - 1.0f, rowY + 3.0f), zoneStrip, 0.0f);
+
+		char zoneStr[64];
+		if (sb.hillEnabled)
+			snprintf(zoneStr, sizeof(zoneStr), "%s • %ds", sb.zoneName[0] ? sb.zoneName : "ТОЧКА", sb.rotateSec);
+		else
+			snprintf(zoneStr, sizeof(zoneStr), "ДО %d ОЧКОВ", sb.scoreLimit);
+		ImVec2 szZ = fSub->CalcTextSizeA(fSub->FontSize * 0.94f, FLT_MAX, 0.0f, zoneStr);
+		drawList->AddText(fSub, fSub->FontSize * 0.94f, ImVec2(floorf(cx - szZ.x * 0.5f + 1.0f), floorf(rowY + (rowH - szZ.y) * 0.5f + 1.0f)), IM_COL32(20, 24, 18, 220), zoneStr);
+		drawList->AddText(fSub, fSub->FontSize * 0.94f, ImVec2(floorf(cx - szZ.x * 0.5f), floorf(rowY + (rowH - szZ.y) * 0.5f)), zoneTxtCol, zoneStr);
+
+		// Left: CT score + sharp sunken bar
+		char ctNum[24];
+		snprintf(ctNum, sizeof(ctNum), "CT  %d", sb.scoreCT);
+		ImVec2 szCT = fTitle->CalcTextSizeA(fTitle->FontSize * 0.98f, FLT_MAX, 0.0f, ctNum);
+		drawList->AddText(fTitle, fTitle->FontSize * 0.98f, ImVec2(floorf(wx0 + 8.0f * scale), floorf(rowY + (rowH - szCT.y) * 0.5f)), colCTHi, ctNum);
+
+		float barL0 = floorf(wx0 + 68.0f * scale);
+		float barL1 = floorf(zX - 8.0f * scale);
+		float barY = floorf(rowY + 6.0f * scale);
+		float barH = floorf(11.0f * scale);
+		if (barL1 > barL0 + 10.0f)
+		{
+			DrawVgui2Box(drawList, barL0, barY, barL1, barY + barH, IM_COL32(42, 48, 37, 255), true);
+			float bW = (barL1 - barL0) - 2.0f;
+			if (pctCT > 0.005f)
+			{
+				float fx = floorf(barL1 - 1.0f - bW * pctCT);
+				drawList->AddRectFilled(ImVec2(fx, barY + 1.0f), ImVec2(barL1 - 1.0f, barY + barH - 1.0f), colCT, 0.0f);
+				drawList->AddLine(ImVec2(fx, barY + 1.5f), ImVec2(barL1 - 1.0f, barY + 1.5f), colCTHi, 1.0f);
+			}
+		}
+
+		// Right: T score + sharp sunken bar
+		char tNum[24];
+		snprintf(tNum, sizeof(tNum), "%d  T", sb.scoreT);
+		ImVec2 szT = fTitle->CalcTextSizeA(fTitle->FontSize * 0.98f, FLT_MAX, 0.0f, tNum);
+		drawList->AddText(fTitle, fTitle->FontSize * 0.98f, ImVec2(floorf(wx1 - 8.0f * scale - szT.x), floorf(rowY + (rowH - szT.y) * 0.5f)), colTHi, tNum);
+
+		float barR0 = floorf(zX + zW + 8.0f * scale);
+		float barR1 = floorf(wx1 - 68.0f * scale);
+		if (barR1 > barR0 + 10.0f)
+		{
+			DrawVgui2Box(drawList, barR0, barY, barR1, barY + barH, IM_COL32(42, 48, 37, 255), true);
+			float bW = (barR1 - barR0) - 2.0f;
+			if (pctT > 0.005f)
+			{
+				float fx = floorf(barR0 + 1.0f + bW * pctT);
+				drawList->AddRectFilled(ImVec2(barR0 + 1.0f, barY + 1.0f), ImVec2(fx, barY + barH - 1.0f), colT, 0.0f);
+				drawList->AddLine(ImVec2(barR0 + 1.0f, barY + 1.5f), ImVec2(fx, barY + 1.5f), colTHi, 1.0f);
+			}
+		}
+
+		// Row 2: Classic CS 1.6 VGUI2 Capture Percentage Bar (0%..100%)
+		if (sb.hillEnabled)
+		{
+			float capX = floorf(wx0 + 7.0f * scale);
+			float capW = floorf((wx1 - wx0) - 14.0f * scale);
+			float capY = floorf(rowY + rowH + 6.0f * scale);
+			float capH = floorf(21.0f * scale);
+
+			DrawVgui2Box(drawList, capX, capY, capX + capW, capY + capH, IM_COL32(44, 50, 39, 255), true);
+
+			int absPct = abs(sb.capturePct);
+			float fillFrac = (float)absPct / 100.0f;
+			ImU32 fillCol = colGoldFill;
+			ImU32 sheenCol = colGoldTxt;
+			ImU32 txtCol = colText;
+			char capText[112];
+
+			if (sb.hillOwner == 3)
+			{
+				float pulse = 0.72f + 0.28f * sinf(curTime * 8.0f);
+				fillCol = IM_COL32(151, 136, 43, (int)(245.0f * pulse));
+				sheenCol = IM_COL32(215, 200, 96, (int)(250.0f * pulse));
+				fillFrac = (fillFrac < 0.15f) ? 1.0f : fillFrac;
+				snprintf(capText, sizeof(capText), "СПОР! ВЫБЕЙТЕ ВРАГОВ ИЗ КРУГА (%d%%)", absPct);
+			}
+			else if (sb.hillOwner == 2)
+			{
+				fillCol = colCT;
+				sheenCol = colCTHi;
+				fillFrac = 1.0f;
+				if (sb.inZone)
+					snprintf(capText, sizeof(capText), "УДЕРЖАНИЕ CT: 100%%  •  +1 очко / 1.5с  •  +4 HP/с");
+				else
+					snprintf(capText, sizeof(capText), "CT УДЕРЖИВАЕТ ТОЧКУ — 100%% (до %d очков)", sb.scoreLimit);
+			}
+			else if (sb.hillOwner == 1)
+			{
+				fillCol = colT;
+				sheenCol = colTHi;
+				fillFrac = 1.0f;
+				if (sb.inZone)
+					snprintf(capText, sizeof(capText), "УДЕРЖАНИЕ T: 100%%  •  +1 очко / 1.5с  •  +4 HP/с");
+				else
+					snprintf(capText, sizeof(capText), "T УДЕРЖИВАЕТ ТОЧКУ — 100%% (до %d очков)", sb.scoreLimit);
+			}
+			else if (sb.capturePct > 0)
+			{
+				fillCol = colCT;
+				sheenCol = colCTHi;
+				snprintf(capText, sizeof(capText), "ЗАХВАТ CT: %d%%", absPct);
+			}
+			else if (sb.capturePct < 0)
+			{
+				fillCol = colT;
+				sheenCol = colTHi;
+				snprintf(capText, sizeof(capText), "ЗАХВАТ T: %d%%", absPct);
+			}
+			else
+			{
+				txtCol = colGoldTxt;
+				snprintf(capText, sizeof(capText), "СВОБОДНАЯ ЗОНА — ВСТАНЬТЕ В КРУГ (3с = захват)");
+			}
+
+			if (fillFrac > 0.01f)
+			{
+				float fw = floorf((capW - 2.0f) * fillFrac);
+				drawList->AddRectFilled(ImVec2(capX + 1.0f, capY + 1.0f), ImVec2(capX + 1.0f + fw, capY + capH - 1.0f), fillCol, 0.0f);
+				drawList->AddLine(ImVec2(capX + 1.0f, capY + 1.5f), ImVec2(capX + 1.0f + fw, capY + 1.5f), sheenCol, 1.0f);
+			}
+
+			ImVec2 szC = fSub->CalcTextSizeA(fSub->FontSize * 0.94f, FLT_MAX, 0.0f, capText);
+			drawList->AddText(fSub, fSub->FontSize * 0.94f, ImVec2(floorf(cx - szC.x * 0.5f + 1.0f), floorf(capY + (capH - szC.y) * 0.5f + 1.0f)), IM_COL32(18, 22, 16, 225), capText);
+			drawList->AddText(fSub, fSub->FontSize * 0.94f, ImVec2(floorf(cx - szC.x * 0.5f), floorf(capY + (capH - szC.y) * 0.5f)), txtCol, capText);
+		}
+	}
+
+	// Row 3: Active Mini-Event Strip in matching CS 1.6 VGUI2 style
+	if (sb.activeEvent != 0 && sb.eventLeft > 0)
+	{
+		const char* evtFmt = "";
+		ImU32 evtCol = colGoldTxt;
+		ImU32 evtStrip = colGoldFill;
+		switch (sb.activeEvent)
+		{
+			case 1: evtFmt = "БУРАН: сверхбыстрые снежки (%ds)"; evtCol = colCTHi; evtStrip = colCT; break;
+			case 2: evtFmt = "ДОЖДЬ ПОДАРКОВ: бегите к лучам света (%ds)"; evtCol = colGoldTxt; evtStrip = colGoldFill; break;
+			case 3: evtFmt = "БЕЗУМИЕ БОМБ: ПКМ БЕЗЛИМИТ! (%ds)"; evtCol = IM_COL32(240, 152, 108, 255); evtStrip = colT; break;
+			case 4: evtFmt = "БОЛЬШОЙ САЛЮТ: с Новым Годом! (%ds)"; evtCol = IM_COL32(236, 186, 212, 255); evtStrip = IM_COL32(176, 94, 140, 255); break;
+			case 5:
+				evtFmt = sb.isSanta ? "ВЫ — ГЛАВНЫЙ САНТА! 250 HP и ПКМ БЕЗЛИМИТ (%ds)" : "ГЛАВНЫЙ САНТА: +5 очков за победу (%ds)";
+				evtCol = colGoldTxt; evtStrip = colGoldFill;
+				break;
+		}
+		if (evtFmt[0])
+		{
+			char eBuf[96];
+			snprintf(eBuf, sizeof(eBuf), evtFmt, sb.eventLeft);
+			ImVec2 szE = fSub->CalcTextSizeA(fSub->FontSize * 0.94f, FLT_MAX, 0.0f, eBuf);
+			float eW = floorf(szE.x + 26.0f * scale);
+			float eH = floorf(22.0f * scale);
+			float eX = floorf(cx - eW * 0.5f);
+			float eY = floorf(topY + cardH + 5.0f * scale);
+			drawList->AddRectFilled(ImVec2(eX - 1.0f, eY - 1.0f), ImVec2(eX + eW + 1.0f, eY + eH + 1.0f), IM_COL32(14, 17, 12, 185), 0.0f);
+			DrawVgui2Box(drawList, eX, eY, eX + eW, eY + eH, colOuterBg, false);
+			drawList->AddRectFilled(ImVec2(eX + 2.0f, eY + 2.0f), ImVec2(eX + 5.0f, eY + eH - 2.0f), evtStrip, 0.0f);
+			drawList->AddText(fSub, fSub->FontSize * 0.94f, ImVec2(floorf(cx - szE.x * 0.5f + 2.0f), floorf(eY + (eH - szE.y) * 0.5f)), evtCol, eBuf);
+		}
+	}
+}
+
+static void DrawSnowballInventoryDock(ImDrawList* drawList, float screenW, float screenH, float scale, float curTime)
+{
+	(void)curTime;
+	const ValorantSnowballState& sb = g_HUDState.snowball;
+	ImFont* fKey = g_pFontTiny ? g_pFontTiny : g_pFontCS2Header;
+	ImFont* fLbl = g_pFontCS2Sub ? g_pFontCS2Sub : g_pFontTiny;
+	ImFont* fCnt = g_pFontCS2Digits ? g_pFontCS2Digits : g_pFontCS2Header;
+	if (!fKey || !fLbl || !fCnt)
+		return;
+
+	struct SnowSlot
+	{
+		const char* key;
+		const char* label;
+		GLuint tex;
+		ImU32 accent;
+		int count;
+		bool infinite;
+		float cdLeft;
+		float cdTotal;
+		bool highlight;
+	};
+
+	SnowSlot slots[5] = {
+		{ "ЛКМ", "Снежок",   g_TexSnowBall,      IM_COL32(115, 225, 255, 255), 1,           true,        0.0f,         1.0f,  (sb.chargePct > 0) },
+		{ "ПКМ", "Бомба",    g_TexSnowBomb,      IM_COL32(255, 102, 54,  255), sb.bombs,    sb.infBombs, sb.bombCd,    8.0f,  sb.infBombs },
+		{ "R",   "Какао",    g_TexSnowCocoa,     IM_COL32(255, 175, 82,  255), sb.cocoa,    false,       0.0f,         1.0f,  false },
+		{ "G",   "Салют",    g_TexSnowFireworks, IM_COL32(255, 102, 192, 255), sb.fireworks,false,       0.0f,         1.0f,  false },
+		{ "Q",   "Снеговик", g_TexSnowSnowman,   IM_COL32(110, 228, 255, 255), sb.snowmen,  false,       sb.snowmanCd, 25.0f, false }
+	};
+
+	float cardW = floorf(166.0f * scale);
+	float cardH = floorf(44.0f * scale);
+	float gap   = floorf(7.0f * scale);
+	float totalH = cardH * 5.0f + gap * 4.0f;
+	float startX = floorf(screenW - cardW - 18.0f * scale);
+	float startY = floorf((screenH - totalH) * 0.5f + 48.0f * scale);
+	float minTop = floorf(215.0f * scale);
+	float maxTop = floorf(screenH - totalH - 22.0f * scale);
+	if (startY < minTop) startY = minTop;
+	if (startY > maxTop) startY = maxTop;
+
+	for (int i = 0; i < 5; i++)
+	{
+		const SnowSlot& s = slots[i];
+		float x = startX;
+		float y = floorf(startY + i * (cardH + gap));
+		bool ready = (s.infinite || s.count > 0);
+		float r = 7.0f * scale;
+
+		// Shadow & card background
+		drawList->AddRectFilled(ImVec2(x, y + 2.0f * scale), ImVec2(x + cardW, y + cardH + 2.0f * scale), IM_COL32(0, 0, 0, 125), r);
+		drawList->AddRectFilled(ImVec2(x, y), ImVec2(x + cardW, y + cardH), ready ? IM_COL32(14, 22, 34, 232) : IM_COL32(16, 18, 24, 200), r);
+
+		ImU32 borderCol = ready
+			? (s.highlight ? s.accent : IM_COL32((s.accent >> 0) & 255, (s.accent >> 8) & 255, (s.accent >> 16) & 255, 160))
+			: IM_COL32(120, 130, 145, 70);
+		drawList->AddRect(ImVec2(x, y), ImVec2(x + cardW, y + cardH), borderCol, r, 0, s.highlight ? (2.0f * scale) : (1.1f * scale));
+
+		// Accent bar along left edge when ready
+		if (ready)
+			drawList->AddRectFilled(ImVec2(x + 2.0f * scale, y + 7.0f * scale), ImVec2(x + 5.0f * scale, y + cardH - 7.0f * scale), s.accent, 1.5f * scale);
+
+		// Icon on left
+		float iconSz = floorf(32.0f * scale);
+		float ix = floorf(x + 11.0f * scale);
+		float iy = floorf(y + (cardH - iconSz) * 0.5f);
+		if (s.tex)
+		{
+			ImU32 tint = ready ? IM_COL32(255, 255, 255, 255) : IM_COL32(150, 158, 170, 115);
+			drawList->AddImage((ImTextureID)(intptr_t)s.tex, ImVec2(ix, iy), ImVec2(ix + iconSz, iy + iconSz), ImVec2(0, 0), ImVec2(1, 1), tint);
+		}
+
+		// Middle: keybind pill on top, Russian label underneath
+		float midX = floorf(ix + iconSz + 8.0f * scale);
+		ImVec2 szK = fKey->CalcTextSizeA(fKey->FontSize * 0.82f, FLT_MAX, 0.0f, s.key);
+		float kpW = szK.x + 8.0f * scale;
+		float kpH = szK.y + 2.0f * scale;
+		float kpY = floorf(y + 6.0f * scale);
+		drawList->AddRectFilled(ImVec2(midX, kpY), ImVec2(midX + kpW, kpY + kpH), IM_COL32(6, 10, 18, 225), 3.0f * scale);
+		drawList->AddText(fKey, fKey->FontSize * 0.82f, ImVec2(midX + 4.0f * scale, kpY + 1.0f * scale), ready ? s.accent : IM_COL32(145, 155, 170, 210), s.key);
+
+		ImVec2 szL = fLbl->CalcTextSizeA(fLbl->FontSize * 0.90f, FLT_MAX, 0.0f, s.label);
+		drawList->AddText(fLbl, fLbl->FontSize * 0.90f, ImVec2(midX, floorf(y + cardH - szL.y - 8.0f * scale)), ready ? IM_COL32(235, 242, 252, 245) : IM_COL32(150, 160, 175, 195), s.label);
+
+		// Right: count or ∞ badge (or cooldown seconds if 0 left)
+		if (!s.infinite && s.count <= 0 && s.cdLeft > 0.05f)
+		{
+			char cdStr[16];
+			if (s.cdLeft >= 10.0f)
+				snprintf(cdStr, sizeof(cdStr), "%.0fс", s.cdLeft);
+			else
+				snprintf(cdStr, sizeof(cdStr), "%.1fс", s.cdLeft);
+			ImVec2 szCd = fKey->CalcTextSizeA(fKey->FontSize, FLT_MAX, 0.0f, cdStr);
+			drawList->AddText(fKey, fKey->FontSize, ImVec2(floorf(x + cardW - szCd.x - 9.0f * scale + 1.0f), floorf(y + (cardH - szCd.y) * 0.5f + 1.0f)), IM_COL32(0, 0, 0, 235), cdStr);
+			drawList->AddText(fKey, fKey->FontSize, ImVec2(floorf(x + cardW - szCd.x - 9.0f * scale), floorf(y + (cardH - szCd.y) * 0.5f)), IM_COL32(255, 235, 195, 255), cdStr);
+		}
+		else
+		{
+			char cntStr[16];
+			if (s.infinite)
+				snprintf(cntStr, sizeof(cntStr), "∞");
+			else
+				snprintf(cntStr, sizeof(cntStr), "%d", s.count);
+			ImVec2 szC = fCnt->CalcTextSizeA(fCnt->FontSize * 1.0f, FLT_MAX, 0.0f, cntStr);
+			drawList->AddText(fCnt, fCnt->FontSize * 1.0f, ImVec2(floorf(x + cardW - szC.x - 10.0f * scale + 1.0f), floorf(y + (cardH - szC.y) * 0.5f - 1.0f * scale + 1.0f)), IM_COL32(0, 0, 0, 230), cntStr);
+			drawList->AddText(fCnt, fCnt->FontSize * 1.0f, ImVec2(floorf(x + cardW - szC.x - 10.0f * scale), floorf(y + (cardH - szC.y) * 0.5f - 1.0f * scale)), ready ? IM_COL32(250, 252, 255, 255) : IM_COL32(165, 172, 185, 190), cntStr);
+		}
+
+		// Thin recharge progress bar along bottom edge when regenerating
+		if (!s.infinite && s.cdLeft > 0.05f && s.cdTotal > 0.1f)
+		{
+			float prog = 1.0f - (s.cdLeft / s.cdTotal);
+			if (prog < 0.0f) prog = 0.0f;
+			if (prog > 1.0f) prog = 1.0f;
+			drawList->AddRectFilled(ImVec2(x + 8.0f * scale, y + cardH - 4.0f * scale), ImVec2(x + cardW - 8.0f * scale, y + cardH - 2.0f * scale), IM_COL32(30, 38, 52, 225), 1.0f);
+			drawList->AddRectFilled(ImVec2(x + 8.0f * scale, y + cardH - 4.0f * scale), ImVec2(x + 8.0f * scale + (cardW - 16.0f * scale) * prog, y + cardH - 2.0f * scale), s.accent, 1.0f);
+		}
+	}
+}
+
+static void DrawSnowballChargeBar(ImDrawList* drawList, float screenW, float screenH, float scale)
+{
+	const ValorantSnowballState& sb = g_HUDState.snowball;
+	if (sb.chargePct <= 0)
+		return;
+	float frac = (float)sb.chargePct / 100.0f;
+	if (frac > 1.0f) frac = 1.0f;
+	bool ready = (sb.chargePct >= 90);
+
+	float w = 160.0f * scale;
+	float h = 8.0f * scale;
+	float x = (screenW - w) * 0.5f;
+	float y = screenH * 0.5f + 36.0f * scale;
+
+	drawList->AddRectFilled(ImVec2(x - 1.5f, y - 1.5f), ImVec2(x + w + 1.5f, y + h + 1.5f), IM_COL32(8, 12, 20, 220), 5.0f * scale);
+	ImU32 fillCol = ready ? IM_COL32(85, 242, 255, 255) : IM_COL32(255, 225, 115, 245);
+	drawList->AddRectFilled(ImVec2(x, y), ImVec2(x + w * frac, y + h), fillCol, 4.0f * scale);
+
+	ImFont* f = g_pFontTiny ? g_pFontTiny : g_pFontCS2Header;
+	if (f)
+	{
+		const char* txt = ready ? "ЛЕДЯНОЙ ВЫСТРЕЛ ГОТОВ!" : "ЗАРЯДКА...";
+		ImVec2 sz = f->CalcTextSizeA(f->FontSize * 0.90f, FLT_MAX, 0.0f, txt);
+		drawList->AddText(f, f->FontSize * 0.90f, ImVec2((screenW - sz.x) * 0.5f + 1.0f, y + h + 3.0f * scale + 1.0f), IM_COL32(0, 0, 0, 220), txt);
+		drawList->AddText(f, f->FontSize * 0.90f, ImVec2((screenW - sz.x) * 0.5f, y + h + 3.0f * scale), fillCol, txt);
+	}
+}
+
+static void DrawSnowballWorldMarkers(ImDrawList* drawList, float screenW, float screenH, float scale)
+{
+	const ValorantSnowballState& sb = g_HUDState.snowball;
+	ImFont* f = g_pFontCS2Header ? g_pFontCS2Header : g_pFontTiny;
+	ImFont* fSub = g_pFontTiny ? g_pFontTiny : f;
+	if (!f || !fSub)
+		return;
+
+	cl_entity_t* local = gEngfuncs.GetLocalPlayer();
+	float eye[3] = { 0.0f, 0.0f, 0.0f };
+	if (local)
+	{
+		eye[0] = local->origin[0];
+		eye[1] = local->origin[1];
+		eye[2] = local->origin[2];
+	}
+
+	// 1. Floating Zone Beacon Marker (when not already standing inside it)
+	if (sb.hillEnabled && !sb.inZone && (sb.hillOrigin[0] != 0.0f || sb.hillOrigin[1] != 0.0f))
+	{
+		float wp[3] = { sb.hillOrigin[0], sb.hillOrigin[1], sb.hillOrigin[2] + 92.0f };
+		float sx = 0.0f, sy = 0.0f;
+		if (SnowWorldToScreen(wp, screenW, screenH, sx, sy))
+		{
+			float dx = sb.hillOrigin[0] - eye[0];
+			float dy = sb.hillOrigin[1] - eye[1];
+			float dz = sb.hillOrigin[2] - eye[2];
+			int meters = (int)(sqrtf(dx * dx + dy * dy + dz * dz) * 0.0254f + 0.5f);
+
+			ImU32 col = IM_COL32(255, 215, 70, 245);
+			if (sb.hillOwner == 2)      col = IM_COL32(80, 200, 255, 245);
+			else if (sb.hillOwner == 1) col = IM_COL32(255, 92, 72, 245);
+			else if (sb.hillOwner == 3) col = IM_COL32(255, 115, 255, 245);
+
+			// Crisp diamond beacon
+			float d = 9.0f * scale;
+			ImVec2 pts[4] = { ImVec2(sx, sy - d), ImVec2(sx + d, sy), ImVec2(sx, sy + d), ImVec2(sx - d, sy) };
+			drawList->AddConvexPolyFilled(pts, 4, col);
+			drawList->AddPolyline(pts, 4, IM_COL32(10, 14, 22, 230), true, 1.5f * scale);
+
+			char buf[64];
+			snprintf(buf, sizeof(buf), "%s • %dм", sb.zoneName[0] ? sb.zoneName : "ТОЧКА", meters);
+			ImVec2 sz = f->CalcTextSizeA(f->FontSize * 0.90f, FLT_MAX, 0.0f, buf);
+			float pw = sz.x + 12.0f * scale;
+			float ph = sz.y + 4.0f * scale;
+			drawList->AddRectFilled(ImVec2(sx - pw * 0.5f, sy - d - ph - 3.0f * scale), ImVec2(sx + pw * 0.5f, sy - d - 3.0f * scale), IM_COL32(10, 16, 26, 220), 4.0f * scale);
+			drawList->AddRect(ImVec2(sx - pw * 0.5f, sy - d - ph - 3.0f * scale), ImVec2(sx + pw * 0.5f, sy - d - 3.0f * scale), col, 4.0f * scale, 0, 1.0f * scale);
+			drawList->AddText(f, f->FontSize * 0.90f, ImVec2(sx - sz.x * 0.5f, sy - d - ph - 1.0f * scale), col, buf);
+		}
+	}
+
+	// 2. Floating Gift Labels with Icons right over ground gifts!
+	for (int i = 0; i < sb.giftCount && i < SNOW_MAX_GIFTS; i++)
+	{
+		const ValorantSnowGift& g = sb.gifts[i];
+		float wp[3] = { g.origin[0], g.origin[1], g.origin[2] + 34.0f };
+		float sx = 0.0f, sy = 0.0f;
+		if (!SnowWorldToScreen(wp, screenW, screenH, sx, sy))
+			continue;
+
+		float dx = g.origin[0] - eye[0];
+		float dy = g.origin[1] - eye[1];
+		float dz = g.origin[2] - eye[2];
+		int meters = (int)(sqrtf(dx * dx + dy * dy + dz * dz) * 0.0254f + 0.5f);
+
+		const char* label = "ПОДАРОК";
+		GLuint tex = 0;
+		ImU32 col = IM_COL32(255, 220, 90, 245);
+		switch (g.type)
+		{
+			case 0: label = "БОМБА +2";  tex = g_TexSnowBomb;      col = IM_COL32(255, 108, 58, 250);  break;
+			case 1: label = "КАКАО +50"; tex = g_TexSnowCocoa;     col = IM_COL32(255, 178, 84, 250);  break;
+			case 2: label = "САЛЮТ";     tex = g_TexSnowFireworks; col = IM_COL32(255, 108, 198, 250); break;
+			case 3: label = "СНЕГОВИК";  tex = g_TexSnowSnowman;   col = IM_COL32(110, 228, 255, 250); break;
+		}
+
+		char full[48];
+		snprintf(full, sizeof(full), "%s (%dм)", label, meters);
+		ImVec2 sz = fSub->CalcTextSizeA(fSub->FontSize * 0.88f, FLT_MAX, 0.0f, full);
+		float iconSz = tex ? (18.0f * scale) : 0.0f;
+		float padX = 6.0f * scale;
+		float gapI = tex ? (4.0f * scale) : 0.0f;
+		float pw = padX * 2.0f + iconSz + gapI + sz.x;
+		float ph = 22.0f * scale;
+		float px = sx - pw * 0.5f;
+		float py = sy - ph;
+
+		drawList->AddRectFilled(ImVec2(px, py), ImVec2(px + pw, py + ph), IM_COL32(10, 16, 26, 222), 5.0f * scale);
+		drawList->AddRect(ImVec2(px, py), ImVec2(px + pw, py + ph), col, 5.0f * scale, 0, 1.1f * scale);
+		if (tex)
+			drawList->AddImage((ImTextureID)(intptr_t)tex, ImVec2(px + padX, py + (ph - iconSz) * 0.5f), ImVec2(px + padX + iconSz, py + (ph + iconSz) * 0.5f));
+		drawList->AddText(fSub, fSub->FontSize * 0.88f, ImVec2(px + padX + iconSz + gapI, py + (ph - sz.y) * 0.5f), col, full);
+	}
+}
+
 // 7. Dynamic Keybinds Prompt on Server Join (MetaHook ImGui Card)
 struct KeybindPromptState
 {
@@ -2347,6 +2896,8 @@ static const char* GetScoreboardModeTitle(void)
 		return "Retake";
 	if (g_HUDState.escalation.active)
 		return "Escalation";
+	if (g_HUDState.snowball.active)
+		return "Snowballs";
 	if (g_HUDState.scoutsman.active)
 		return g_HUDState.scoutsman.ffa ? "Scoutsman — FFA" : "Scoutsman";
 	if (g_HUDState.vipBounty.active)
@@ -4030,8 +4581,16 @@ void ValorantRender_Draw(float time)
 		float screenH = (float)scrinfo.iHeight;
 		float curTime = gEngfuncs.GetClientTime();
 
-		// 1. Top Match Bar (Deathmatch Top Bar or Classic Round Score)
-		if (vh_dm_topbar && vh_dm_topbar->value > 0.0f)
+		bool snowActive = IsSnowballHudActive(curTime);
+
+		// 1. Top Match Bar (Snowball Objective Bar, Deathmatch Top Bar, or Classic Round Score)
+		if (snowActive)
+		{
+			DrawSnowballTopBar(drawList, screenW, scale, curTime);
+			DrawSnowballWorldMarkers(drawList, screenW, screenH, scale);
+			DrawSnowballChargeBar(drawList, screenW, screenH, scale);
+		}
+		else if (vh_dm_topbar && vh_dm_topbar->value > 0.0f)
 		{
 			DrawDeathmatchTopBar(drawList, screenW, scale, curTime);
 		}
@@ -4046,8 +4605,15 @@ void ValorantRender_Draw(float time)
 		// 3. Bottom-Left Health & Shield
 		DrawBottomLeftHealth(drawList, screenH, scale, curTime);
 
-		// 4. Bottom-Right Weapon & Ammo & Cash
-		DrawBottomRightAmmo(drawList, screenW, screenH, scale, curTime);
+		// 4. Bottom-Right Weapon & Ammo & Cash (or vertical right-side Snowball Inventory Dock!)
+		if (snowActive)
+		{
+			DrawSnowballInventoryDock(drawList, screenW, screenH, scale, curTime);
+		}
+		else
+		{
+			DrawBottomRightAmmo(drawList, screenW, screenH, scale, curTime);
+		}
 
 		// 5. Kill Feed
 		DrawKillFeed(drawList, screenW, scale, curTime);

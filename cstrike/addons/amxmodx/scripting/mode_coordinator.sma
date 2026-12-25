@@ -12,7 +12,8 @@ enum {
 	MODE_DM = 0,
 	MODE_RETAKE = 1,
 	MODE_ESCALATION = 2,
-	MODE_SCOUTSMAN = 3
+	MODE_SCOUTSMAN = 3,
+	MODE_SNOWBALL = 4
 };
 
 #define MAX_MODE_MAPS 32
@@ -29,6 +30,7 @@ new g_pCvarDmTimelimit;
 new g_pCvarRetakeTimelimit;
 new g_pCvarEscaTimelimit;
 new g_pCvarSmTimelimit;
+new g_pCvarSnowTimelimit;
 new g_iAppliedMode = -1;
 new bool:g_bInitialized = false;
 
@@ -59,6 +61,7 @@ public plugin_init()
 	g_pCvarRetakeTimelimit = register_cvar("retake_timelimit", "10");
 	g_pCvarEscaTimelimit = register_cvar("esca_timelimit", "10");
 	g_pCvarSmTimelimit = register_cvar("sm_timelimit", "10");
+	g_pCvarSnowTimelimit = register_cvar("snow_timelimit", "10");
 
 	LoadModeTimelimits();
 
@@ -131,7 +134,7 @@ public Event_Intermission()
 	if (cvar_exists("csdm_endscreen_active") && get_cvar_num("csdm_endscreen_active") > 0)
 		return;
 
-	new mode = clamp(get_pcvar_num(g_pCvarGameMode), MODE_DM, MODE_SCOUTSMAN);
+	new mode = clamp(get_pcvar_num(g_pCvarGameMode), MODE_DM, MODE_SNOWBALL);
 	if (mode != MODE_RETAKE && mode != MODE_ESCALATION && mode != MODE_SCOUTSMAN)
 		return;
 
@@ -150,7 +153,7 @@ public Event_Intermission()
 
 public Message_RoundTime(msg_id, msg_dest, msg_entity)
 {
-	new mode = clamp(get_pcvar_num(g_pCvarGameMode), MODE_DM, MODE_SCOUTSMAN);
+	new mode = clamp(get_pcvar_num(g_pCvarGameMode), MODE_DM, MODE_SNOWBALL);
 	if (mode != MODE_RETAKE && mode != MODE_ESCALATION && mode != MODE_SCOUTSMAN)
 		return PLUGIN_CONTINUE;
 
@@ -183,7 +186,7 @@ public Cmd_SrvSetRoundReset()
 
 public plugin_cfg()
 {
-	new mode = clamp(get_pcvar_num(g_pCvarGameMode), MODE_DM, MODE_SCOUTSMAN);
+	new mode = clamp(get_pcvar_num(g_pCvarGameMode), MODE_DM, MODE_SNOWBALL);
 	set_pcvar_num(g_pCvarGameMode, mode);
 	ApplyModeSettings(mode, false);
 
@@ -194,7 +197,7 @@ public plugin_cfg()
 public Task_PostMapSync()
 {
 	g_bInitialized = true;
-	new mode = clamp(get_pcvar_num(g_pCvarGameMode), MODE_DM, MODE_SCOUTSMAN);
+	new mode = clamp(get_pcvar_num(g_pCvarGameMode), MODE_DM, MODE_SNOWBALL);
 	ApplyModeSettings(mode, false);
 }
 
@@ -203,7 +206,7 @@ public Task_WatchGameMode()
 	if (!g_bInitialized)
 		return;
 
-	new mode = clamp(get_pcvar_num(g_pCvarGameMode), MODE_DM, MODE_SCOUTSMAN);
+	new mode = clamp(get_pcvar_num(g_pCvarGameMode), MODE_DM, MODE_SNOWBALL);
 	if (mode != get_pcvar_num(g_pCvarGameMode))
 		set_pcvar_num(g_pCvarGameMode, mode);
 
@@ -221,6 +224,7 @@ stock GetModeTimelimitCvar(mode)
 		case MODE_RETAKE: return g_pCvarRetakeTimelimit;
 		case MODE_ESCALATION: return g_pCvarEscaTimelimit;
 		case MODE_SCOUTSMAN: return g_pCvarSmTimelimit;
+		case MODE_SNOWBALL: return g_pCvarSnowTimelimit;
 	}
 	return g_pCvarDmTimelimit;
 }
@@ -263,6 +267,7 @@ stock LoadModeTimelimits()
 		else if (equali(key, "retake_timelimit")) set_pcvar_num(g_pCvarRetakeTimelimit, mins);
 		else if (equali(key, "esca_timelimit")) set_pcvar_num(g_pCvarEscaTimelimit, mins);
 		else if (equali(key, "sm_timelimit")) set_pcvar_num(g_pCvarSmTimelimit, mins);
+		else if (equali(key, "snow_timelimit")) set_pcvar_num(g_pCvarSnowTimelimit, mins);
 	}
 	fclose(fp);
 }
@@ -281,6 +286,7 @@ stock SaveModeTimelimits()
 	fprintf(fp, "retake_timelimit %d^n", GetModeTimelimit(MODE_RETAKE));
 	fprintf(fp, "esca_timelimit %d^n", GetModeTimelimit(MODE_ESCALATION));
 	fprintf(fp, "sm_timelimit %d^n", GetModeTimelimit(MODE_SCOUTSMAN));
+	fprintf(fp, "snow_timelimit %d^n", GetModeTimelimit(MODE_SNOWBALL));
 	fclose(fp);
 }
 
@@ -309,7 +315,7 @@ public Cmd_SetModeTimelimit(id)
 		return PLUGIN_HANDLED;
 	}
 
-	new mode = clamp(str_to_num(argMode), MODE_DM, MODE_SCOUTSMAN);
+	new mode = clamp(str_to_num(argMode), MODE_DM, MODE_SNOWBALL);
 	new mins = clamp(str_to_num(argMins), 5, 10);
 	new pcvar = GetModeTimelimitCvar(mode);
 	new oldMins = GetModeTimelimit(mode);
@@ -317,7 +323,7 @@ public Cmd_SetModeTimelimit(id)
 	set_pcvar_num(pcvar, mins);
 	SaveModeTimelimits();
 
-	new curMode = clamp(get_pcvar_num(g_pCvarGameMode), MODE_DM, MODE_SCOUTSMAN);
+	new curMode = clamp(get_pcvar_num(g_pCvarGameMode), MODE_DM, MODE_SNOWBALL);
 	if (mode == curMode && !(cvar_exists("csdm_endscreen_active") && get_cvar_num("csdm_endscreen_active") > 0))
 	{
 		new Float:flElapsed = get_gametime() - g_flMapStartTime;
@@ -356,7 +362,7 @@ public Cmd_SetModeTimelimit(id)
 
 	if (mins != oldMins)
 	{
-		new const modeNames[][] = { "DM", "Retake", "Escalation", "Scoutsman" };
+		new const modeNames[][] = { "DM", "Retake", "Escalation", "Scoutsman", "Snowball" };
 		if (id > 0 && is_user_connected(id))
 		{
 			new szName[32];
@@ -379,7 +385,7 @@ public Task_ModeMapRotation()
 	if (cvar_exists("csdm_endscreen_active") && get_cvar_num("csdm_endscreen_active") > 0)
 		return;
 
-	new mode = clamp(get_pcvar_num(g_pCvarGameMode), MODE_DM, MODE_SCOUTSMAN);
+	new mode = clamp(get_pcvar_num(g_pCvarGameMode), MODE_DM, MODE_SNOWBALL);
 	if (mode != MODE_RETAKE && mode != MODE_ESCALATION && mode != MODE_SCOUTSMAN)
 		return;
 
@@ -487,11 +493,11 @@ public Cmd_SetGameMode(id)
 	trim(arg);
 	if (!arg[0])
 	{
-		console_print(id, "[Mode] Current amx_gamemode = %d (0=DM, 1=Retake, 2=Escalation, 3=Scoutsman)", get_pcvar_num(g_pCvarGameMode));
+		console_print(id, "[Mode] Current amx_gamemode = %d (0=DM, 1=Retake, 2=Escalation, 3=Scoutsman, 4=Snowball)", get_pcvar_num(g_pCvarGameMode));
 		return PLUGIN_HANDLED;
 	}
 
-	new newMode = clamp(str_to_num(arg), MODE_DM, MODE_SCOUTSMAN);
+	new newMode = clamp(str_to_num(arg), MODE_DM, MODE_SNOWBALL);
 	ApplyModeSettings(newMode, true);
 	return PLUGIN_HANDLED;
 }
@@ -503,11 +509,11 @@ public Cmd_SrvSetGameMode()
 	trim(arg);
 	if (!arg[0])
 	{
-		server_print("[Mode] Current amx_gamemode = %d (0=DM, 1=Retake, 2=Escalation, 3=Scoutsman)", get_pcvar_num(g_pCvarGameMode));
+		server_print("[Mode] Current amx_gamemode = %d (0=DM, 1=Retake, 2=Escalation, 3=Scoutsman, 4=Snowball)", get_pcvar_num(g_pCvarGameMode));
 		return PLUGIN_HANDLED;
 	}
 
-	new newMode = clamp(str_to_num(arg), MODE_DM, MODE_SCOUTSMAN);
+	new newMode = clamp(str_to_num(arg), MODE_DM, MODE_SNOWBALL);
 	ApplyModeSettings(newMode, true);
 	return PLUGIN_HANDLED;
 }
@@ -526,6 +532,7 @@ stock ApplyModeSettings(newMode, bool:bIsSwitch)
 		case MODE_RETAKE: abilitiesOn = (cvar_exists("retake_abilities") && get_cvar_num("retake_abilities") > 0) ? 1 : 0;
 		case MODE_ESCALATION: abilitiesOn = 0;
 		case MODE_SCOUTSMAN: abilitiesOn = 0;
+		case MODE_SNOWBALL: abilitiesOn = 0;
 	}
 	set_pcvar_num(g_pCvarAbilitiesEnable, abilitiesOn);
 
@@ -664,11 +671,36 @@ stock ApplyModeSettings(newMode, bool:bIsSwitch)
 
 			SyncModeNextMap(MODE_SCOUTSMAN);
 		}
+		case MODE_SNOWBALL:
+		{
+			new bSnowFFA = cvar_exists("snow_ffa") ? ((get_cvar_num("snow_ffa") > 0) ? 1 : 0) : 0;
+			set_cvar_num("mp_freeforall", bSnowFFA);
+			if (cvar_exists("mp_friendlyfire"))
+				set_cvar_num("mp_friendlyfire", 0);
+			set_cvar_num("mp_round_infinite", 1);
+			set_cvar_num("mp_freezetime", 0);
+			set_cvar_num("mp_autoteambalance", 0);
+			set_cvar_num("mp_limitteams", 0);
+			server_cmd("mp_autoteambalance 0");
+			server_cmd("mp_limitteams 0");
+			set_cvar_num("mp_timelimit", GetModeTimelimit(MODE_SNOWBALL));
+			server_cmd("yb_csdm_mode %d", bSnowFFA ? 2 : 1);
+			server_cmd("yb_tkpunish 0");
+			server_cmd("yb_botbuy 0");
+			server_cmd("yb_stab_close_enemies 0");
+			server_cmd("yb_ignore_objectives 1");
+			server_cmd("yb_quota_mode normal");
+			server_cmd("yb_autovacate 0");
+			server_cmd("yb_join_team any");
+			server_cmd("yb_camping_allowed 0");
+			server_cmd("yb_walking_allowed 0");
+			server_cmd("yb_preferred_personality ^"rusher^"");
+		}
 	}
 
 	if (bIsSwitch)
 	{
-		new const modeNames[][] = { "Deathmatch", "Solo Fast Retake", "Escalation", "Flying Scoutsman" };
+		new const modeNames[][] = { "Deathmatch", "Solo Fast Retake", "Escalation", "Flying Scoutsman", "Winter Snowball Fight" };
 		server_print("[ModeCoordinator] Switched to %s (amx_gamemode=%d, abilities=%d)", modeNames[newMode], newMode, abilitiesOn);
 		client_print(0, print_chat, "[MODE] Active mode: %s", modeNames[newMode]);
 	}

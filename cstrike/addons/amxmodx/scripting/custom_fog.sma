@@ -523,7 +523,7 @@ stock SetPlayerDefaults(id) {
     g_iFOVValue[id]  = 110;
 
     // Bhop
-    g_iBhopEnable[id] = 0;
+    g_iBhopEnable[id] = 1;
 
     // Wallhack
     g_iWHEnable[id]          = 0;
@@ -2161,10 +2161,16 @@ public Message_SetFOV(msg_id, msg_dest, id) {
         new custom_fov = clamp(g_iFOVValue[id], 10, 150);
         set_msg_arg_int(1, ARG_BYTE, custom_fov);
         client_cmd(id, "default_fov %d", custom_fov);
-    } else {
-        client_cmd(id, "default_fov 90");
     }
     return PLUGIN_CONTINUE;
+}
+
+public GetPlayerEffectiveFOV(id) {
+    if (id < 1 || id > 32 || !is_user_connected(id))
+        return 90;
+    if (g_iFOVEnable[id])
+        return clamp(g_iFOVValue[id], 10, 150);
+    return 90;
 }
 
 public cmd_fov_menu(id) { show_fov_menu(id); return PLUGIN_HANDLED; }
