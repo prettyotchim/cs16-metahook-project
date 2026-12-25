@@ -52,8 +52,13 @@ ImFont* g_pFontEndName = NULL;
 ImFont* g_pFontEndAward = NULL;
 ImFont* g_pFontEndSub = NULL;
 
-static GLuint g_TexBlurScreen = 0;
-static const int BLUR_TEX_SIZE = 512;
+// Dedicated CS 1.6 Classic Olive VGUI2 Scoreboard Fonts (Tahoma, true screenH scaling)
+static ImFont* g_pFontSBTitle   = NULL;
+static ImFont* g_pFontSBTab     = NULL;
+static ImFont* g_pFontSBHeader  = NULL;
+static ImFont* g_pFontSBRow     = NULL;
+static ImFont* g_pFontSBRowBold = NULL;
+static ImFont* g_pFontSBSmall   = NULL;
 
 
 static GLuint g_TexSakura = 0;
@@ -154,7 +159,6 @@ static void FreeHUDTextures(void)
 	if (g_TexScoreHeader) { glDeleteTextures(1, &g_TexScoreHeader); g_TexScoreHeader = 0; }
 	if (g_TexHeadshot) { glDeleteTextures(1, &g_TexHeadshot); g_TexHeadshot = 0; }
 	if (g_TexHeadshotVal) { glDeleteTextures(1, &g_TexHeadshotVal); g_TexHeadshotVal = 0; }
-	if (g_TexBlurScreen) { glDeleteTextures(1, &g_TexBlurScreen); g_TexBlurScreen = 0; }
 
 	for (int i = 0; i < g_iWeaponTexCount; i++)
 	{
@@ -280,6 +284,34 @@ static void LoadHUDHighResFonts(float scale, float endScale)
 
 	g_pFontEndSub = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\segoeui.ttf", 12.4f * es, &endCfg, io.Fonts->GetGlyphRangesCyrillic());
 	if (!g_pFontEndSub) g_pFontEndSub = g_pFontCS2Sub;
+
+	// Classic CS 1.6 VGUI2 Scoreboard Fonts (Tahoma / Tahoma Bold - crisp Cyrillic & tabular numbers)
+	float sbs = endScale;
+	if (sbs < 0.65f) sbs = 0.65f;
+	if (sbs > 2.6f) sbs = 2.6f;
+
+	ImFontConfig sbCfg;
+	sbCfg.OversampleH = 2;
+	sbCfg.OversampleV = 1;
+	sbCfg.PixelSnapH = true;
+
+	g_pFontSBTitle = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\tahomabd.ttf", 18.0f * sbs, &sbCfg, io.Fonts->GetGlyphRangesCyrillic());
+	if (!g_pFontSBTitle) g_pFontSBTitle = g_pFontCS2Title;
+
+	g_pFontSBTab = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\tahomabd.ttf", 15.0f * sbs, &sbCfg, io.Fonts->GetGlyphRangesCyrillic());
+	if (!g_pFontSBTab) g_pFontSBTab = g_pFontCS2Header;
+
+	g_pFontSBHeader = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\tahomabd.ttf", 13.5f * sbs, &sbCfg, io.Fonts->GetGlyphRangesCyrillic());
+	if (!g_pFontSBHeader) g_pFontSBHeader = g_pFontCS2Header;
+
+	g_pFontSBRow = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\tahoma.ttf", 16.5f * sbs, &sbCfg, io.Fonts->GetGlyphRangesCyrillic());
+	if (!g_pFontSBRow) g_pFontSBRow = g_pFontCS2Row;
+
+	g_pFontSBRowBold = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\tahomabd.ttf", 16.5f * sbs, &sbCfg, io.Fonts->GetGlyphRangesCyrillic());
+	if (!g_pFontSBRowBold) g_pFontSBRowBold = g_pFontCS2Digits;
+
+	g_pFontSBSmall = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\tahoma.ttf", 13.5f * sbs, &sbCfg, io.Fonts->GetGlyphRangesCyrillic());
+	if (!g_pFontSBSmall) g_pFontSBSmall = g_pFontCS2Sub;
 
 	ImGui_ImplOpenGL2_DestroyDeviceObjects();
 	ImGui_ImplOpenGL2_CreateDeviceObjects();
@@ -2068,77 +2100,294 @@ struct CS2MatchPlayer
 	int knifePct;
 };
 
-static void UpdateScreenBlurTexture(float screenW, float screenH)
-{
-	if (!g_TexBlurScreen)
-	{
-		glGenTextures(1, &g_TexBlurScreen);
-		glBindTexture(GL_TEXTURE_2D, g_TexBlurScreen);
-		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, BLUR_TEX_SIZE, BLUR_TEX_SIZE, 0, GL_RGB, GL_UNSIGNED_BYTE, NULL);
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, 0x812F); // GL_CLAMP_TO_EDGE
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, 0x812F);
-		glBindTexture(GL_TEXTURE_2D, 0);
-	}
+// =========================================================================
+// Classic CS 1.6 VGUI2 Olive Green Scoreboard ("болотный" стиль)
+// =========================================================================
 
-	if (g_TexBlurScreen && screenW > 0 && screenH > 0)
+static void TruncateTextUTF8(ImFont* font, float fontSize, char* buf, size_t bufSize, float maxWidth);
+
+static float GetScoreboardScale(float screenH)
+{
+	float s = screenH / 1080.0f;
+	if (s < 0.65f) s = 0.65f;
+	if (s > 2.6f) s = 2.6f;
+	return s;
+}
+
+namespace CS16Col
+{
+	static const ImU32 BgPanel        = IM_COL32( 76,  88,  68, 248); // #4C5844 main olive body
+	static const ImU32 BgTitle        = IM_COL32( 66,  77,  58, 252); // #424D3A title strip
+	static const ImU32 BgTabInactive  = IM_COL32( 62,  72,  55, 246); // #3E4837 inactive tab
+	static const ImU32 BgTabHover     = IM_COL32( 74,  86,  66, 250); // #4A5642 hovered tab
+	static const ImU32 BgList         = IM_COL32( 60,  68,  53, 252); // #3C4435 sunken table well
+	static const ImU32 BgColHeader    = IM_COL32( 51,  59,  45, 255); // #333B2D column header strip
+	static const ImU32 BgRowEven      = IM_COL32( 62,  70,  55, 255); // #3E4637 row A
+	static const ImU32 BgRowOdd       = IM_COL32( 52,  60,  46, 255); // #343C2E row B
+	static const ImU32 BgRowTop1      = IM_COL32( 80,  77,  46, 255); // #504D2E subtle warm #1
+	static const ImU32 BgRowTop2      = IM_COL32( 68,  76,  63, 255); // #444C3F subtle silver #2
+	static const ImU32 BgRowTop3      = IM_COL32( 74,  67,  49, 255); // #4A4331 subtle bronze #3
+	static const ImU32 BgRowLocal     = IM_COL32(126, 115,  42, 242); // #7E732A olive-gold selection
+	static const ImU32 BgBtn          = IM_COL32( 76,  88,  68, 255); // #4C5844 button face
+	static const ImU32 BgBtnHover     = IM_COL32( 92, 106,  82, 255); // #5C6A52 button hover
+	static const ImU32 BgCloseHover   = IM_COL32(154,  64,  54, 255); // #9A4036 close X hover
+	static const ImU32 BgKeycap       = IM_COL32( 54,  62,  48, 255); // #363E30 recessed key badge
+
+	static const ImU32 BorderBright   = IM_COL32(140, 150, 130, 255); // #8C9682 raised top/left
+	static const ImU32 BorderDark     = IM_COL32( 36,  42,  31, 255); // #242A1F raised bottom/right
+	static const ImU32 BorderOuter    = IM_COL32( 20,  24,  18, 220); // #141812 crisp outer frame
+	static const ImU32 BorderGold     = IM_COL32(226, 205,  94, 255); // #E2CD5E active/local focus
+	static const ImU32 BorderGoldSoft = IM_COL32(198, 180,  82, 190); // subtle gold inner focus
+	static const ImU32 LineRow        = IM_COL32( 38,  45,  33, 235); // horizontal row separator
+	static const ImU32 LineCol        = IM_COL32(102, 113,  92,  85); // subtle vertical column divider
+	static const ImU32 LineEtchDark   = IM_COL32( 38,  44,  33, 240); // CS 1.6 etched divider top
+	static const ImU32 LineEtchLight  = IM_COL32(130, 140, 120, 165); // CS 1.6 etched divider bottom
+
+	static const ImU32 TextMain       = IM_COL32(238, 241, 232, 255); // #EEF1E8 crisp primary
+	static const ImU32 TextDead       = IM_COL32(158, 167, 150, 235); // #9EA796 dead player (still readable)
+	static const ImU32 TextMuted      = IM_COL32(186, 196, 176, 255); // #BAC4B0 headers & subtitle
+	static const ImU32 TextDim        = IM_COL32(150, 160, 140, 245); // #96A08C bot / secondary notes
+	static const ImU32 TextGold       = IM_COL32(226, 205,  94, 255); // #E2CD5E signature CS 1.6 gold
+	static const ImU32 TextLocal      = IM_COL32(255, 248, 196, 255); // #FFF8C4 bright cream on gold row
+	static const ImU32 TextKDGood     = IM_COL32(156, 228, 128, 255); // #9CE480 harmonious sage-lime
+	static const ImU32 TextKDLow      = IM_COL32(204, 202, 184, 240); // #CCCAB8 calm neutral
+	static const ImU32 TextHS         = IM_COL32(228, 210, 108, 255); // #E4D26C pale CS 1.6 gold
+	static const ImU32 TextKnife      = IM_COL32(224, 168,  98, 255); // #E0A862 warm brass
+	static const ImU32 TextRank1      = IM_COL32(244, 214,  98, 255); // gold
+	static const ImU32 TextRank2      = IM_COL32(218, 226, 212, 255); // silver
+	static const ImU32 TextRank3      = IM_COL32(218, 160, 100, 255); // bronze
+}
+
+static void DrawScoreboardBackdrop(ImDrawList* drawList, float screenW, float screenH, float s)
+{
+	// Clean full-screen olive-charcoal dim (replaces the broken 512x512 glCopyTexSubImage2D blur crop)
+	drawList->AddRectFilled(ImVec2(0.0f, 0.0f), ImVec2(screenW, screenH), IM_COL32(11, 14, 10, 132));
+
+	float vigH = floorf(160.0f * s);
+	if (vigH > screenH * 0.25f) vigH = screenH * 0.25f;
+	drawList->AddRectFilledMultiColor(
+		ImVec2(0.0f, 0.0f), ImVec2(screenW, vigH),
+		IM_COL32(5, 7, 5, 110), IM_COL32(5, 7, 5, 110),
+		IM_COL32(5, 7, 5, 0),   IM_COL32(5, 7, 5, 0));
+	drawList->AddRectFilledMultiColor(
+		ImVec2(0.0f, screenH - vigH), ImVec2(screenW, screenH),
+		IM_COL32(5, 7, 5, 0),   IM_COL32(5, 7, 5, 0),
+		IM_COL32(5, 7, 5, 110), IM_COL32(5, 7, 5, 110));
+}
+
+static void DrawCS16BevelBox(ImDrawList* dl, float x0, float y0, float x1, float y1, ImU32 fillCol, bool sunken, float s)
+{
+	x0 = floorf(x0); y0 = floorf(y0);
+	x1 = floorf(x1); y1 = floorf(y1);
+	float t = (s >= 1.45f) ? 2.0f : 1.0f;
+
+	if ((fillCol >> 24) > 0)
+		dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y1), fillCol);
+
+	ImU32 topLeft  = sunken ? CS16Col::BorderDark   : CS16Col::BorderBright;
+	ImU32 botRight = sunken ? CS16Col::BorderBright : CS16Col::BorderDark;
+
+	// Top & Left edges
+	dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y0 + t), topLeft);
+	dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x0 + t, y1), topLeft);
+	// Bottom & Right edges
+	dl->AddRectFilled(ImVec2(x0, y1 - t), ImVec2(x1, y1), botRight);
+	dl->AddRectFilled(ImVec2(x1 - t, y0), ImVec2(x1, y1), botRight);
+}
+
+static void DrawCS16EtchedHLine(ImDrawList* dl, float x0, float x1, float y, float s)
+{
+	x0 = floorf(x0); x1 = floorf(x1); y = floorf(y);
+	float t = (s >= 1.55f) ? 2.0f : 1.0f;
+	dl->AddRectFilled(ImVec2(x0, y),     ImVec2(x1, y + t),       CS16Col::LineEtchDark);
+	dl->AddRectFilled(ImVec2(x0, y + t), ImVec2(x1, y + t * 2.0f), CS16Col::LineEtchLight);
+}
+
+static void DrawCS16WindowIcon(ImDrawList* dl, float x, float y, float size)
+{
+	x = floorf(x); y = floorf(y); size = floorf(size);
+	float barH = floorf(size * 0.22f);
+	if (barH < 2.0f) barH = 2.0f;
+	float gap = floorf((size - barH * 3.0f) * 0.5f);
+	if (gap < 1.0f) gap = 1.0f;
+
+	// Compact classic CS 1.6 emblem: crisp white/gold scoreboard bars
+	dl->AddRectFilled(ImVec2(x, y), ImVec2(x + size, y + barH), CS16Col::TextGold);
+	dl->AddRectFilled(ImVec2(x, y + barH + gap), ImVec2(x + floorf(size * 0.85f), y + barH * 2.0f + gap), CS16Col::TextMain);
+	dl->AddRectFilled(ImVec2(x, y + (barH + gap) * 2.0f), ImVec2(x + floorf(size * 0.65f), y + barH * 3.0f + gap * 2.0f), CS16Col::TextMuted);
+}
+
+static void DrawCS16Tab(ImDrawList* dl, ImFont* font, float fontSz, float x0, float yTop, float w, float yBottom,
+	const char* label, bool active, bool hovered, float s)
+{
+	float t = (s >= 1.45f) ? 2.0f : 1.0f;
+	float x1 = floorf(x0 + w);
+	x0 = floorf(x0);
+	yBottom = floorf(yBottom);
+	float y0 = floorf(active ? yTop : (yTop + 3.0f * s));
+
+	ImU32 bg = active ? CS16Col::BgPanel : (hovered ? CS16Col::BgTabHover : CS16Col::BgTabInactive);
+	dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, active ? (yBottom + t) : yBottom), bg);
+
+	// Top & Left bright bevel
+	dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y0 + t), CS16Col::BorderBright);
+	dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x0 + t, active ? (yBottom + t) : yBottom), CS16Col::BorderBright);
+	// Right dark bevel
+	dl->AddRectFilled(ImVec2(x1 - t, y0), ImVec2(x1, active ? (yBottom + t) : yBottom), CS16Col::BorderDark);
+
+	// Inactive tab keeps bright bottom lip (panel top border); active tab merges seamlessly into panel!
+	if (!active)
+		dl->AddRectFilled(ImVec2(x0, yBottom), ImVec2(x1, yBottom + t), CS16Col::BorderBright);
+
+	if (font && label)
 	{
-		glBindTexture(GL_TEXTURE_2D, g_TexBlurScreen);
-		int copyW = (int)screenW;
-		int copyH = (int)screenH;
-		if (copyW > BLUR_TEX_SIZE) copyW = BLUR_TEX_SIZE;
-		if (copyH > BLUR_TEX_SIZE) copyH = BLUR_TEX_SIZE;
-		glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, copyW, copyH);
-		glBindTexture(GL_TEXTURE_2D, 0);
+		ImVec2 sz = font->CalcTextSizeA(fontSz, FLT_MAX, 0.0f, label);
+		float tx = floorf(x0 + (w - sz.x) * 0.5f);
+		float ty = floorf(y0 + (yBottom - y0 - sz.y) * 0.5f);
+		ImU32 tc = active ? CS16Col::TextGold : (hovered ? CS16Col::TextMain : IM_COL32(222, 226, 214, 245));
+		dl->AddText(font, fontSz, ImVec2(tx + 1.0f, ty + 1.0f), IM_COL32(22, 26, 18, 175), label);
+		dl->AddText(font, fontSz, ImVec2(tx, ty), tc, label);
 	}
 }
 
-static void DrawFrostedGlassBackdrop(ImDrawList* drawList, float screenW, float screenH, float scale)
+static void DrawCS16Button(ImDrawList* dl, ImFont* font, float fontSz, ImVec2 bMin, ImVec2 bMax,
+	const char* label, bool hovered, bool focused, float s)
 {
-	UpdateScreenBlurTexture(screenW, screenH);
+	float t = (s >= 1.45f) ? 2.0f : 1.0f;
+	DrawCS16BevelBox(dl, bMin.x, bMin.y, bMax.x, bMax.y, hovered ? CS16Col::BgBtnHover : CS16Col::BgBtn, false, s);
 
-	// 1. Multi-pass blurred screen texture (produces a smooth hardware-accelerated frosted blur)
-	if (g_TexBlurScreen)
+	if (hovered || focused)
 	{
-		float bOff = 3.5f * scale;
-		ImVec2 offsets[4] = {
-			ImVec2(-bOff, -bOff),
-			ImVec2( bOff, -bOff),
-			ImVec2(-bOff,  bOff),
-			ImVec2( bOff,  bOff)
-		};
-		for (int i = 0; i < 4; i++)
+		float inset = t + 2.0f;
+		dl->AddRect(ImVec2(floorf(bMin.x + inset), floorf(bMin.y + inset)),
+			ImVec2(floorf(bMax.x - inset), floorf(bMax.y - inset)),
+			hovered ? CS16Col::BorderGold : CS16Col::BorderGoldSoft, 0.0f, 0, 1.0f);
+	}
+
+	if (font && label)
+	{
+		ImVec2 sz = font->CalcTextSizeA(fontSz, FLT_MAX, 0.0f, label);
+		float tx = floorf(bMin.x + ((bMax.x - bMin.x) - sz.x) * 0.5f);
+		float ty = floorf(bMin.y + ((bMax.y - bMin.y) - sz.y) * 0.5f);
+		dl->AddText(font, fontSz, ImVec2(tx + 1.0f, ty + 1.0f), IM_COL32(20, 24, 16, 165), label);
+		dl->AddText(font, fontSz, ImVec2(tx, ty), hovered ? CS16Col::TextLocal : CS16Col::TextMain, label);
+	}
+}
+
+static void DrawCS16CloseButton(ImDrawList* dl, ImVec2 cMin, ImVec2 cMax, bool hovered, float s)
+{
+	DrawCS16BevelBox(dl, cMin.x, cMin.y, cMax.x, cMax.y, hovered ? CS16Col::BgCloseHover : CS16Col::BgBtn, false, s);
+
+	float pad = floorf((cMax.x - cMin.x) * 0.28f);
+	float lw = (s >= 1.45f) ? 2.4f : 1.7f;
+	ImU32 xCol = hovered ? IM_COL32(255, 250, 245, 255) : CS16Col::TextMain;
+	dl->AddLine(ImVec2(cMin.x + pad, cMin.y + pad), ImVec2(cMax.x - pad, cMax.y - pad), xCol, lw);
+	dl->AddLine(ImVec2(cMax.x - pad, cMin.y + pad), ImVec2(cMin.x + pad, cMax.y - pad), xCol, lw);
+}
+
+static void DrawTextRight(ImDrawList* dl, ImFont* font, float fontSz, float rightX, float y, ImU32 col, const char* text)
+{
+	if (!font || !text) return;
+	ImVec2 sz = font->CalcTextSizeA(fontSz, FLT_MAX, 0.0f, text);
+	dl->AddText(font, fontSz, ImVec2(floorf(rightX - sz.x), floorf(y)), col, text);
+}
+
+static void DrawTextCentered(ImDrawList* dl, ImFont* font, float fontSz, float centerX, float y, ImU32 col, const char* text)
+{
+	if (!font || !text) return;
+	ImVec2 sz = font->CalcTextSizeA(fontSz, FLT_MAX, 0.0f, text);
+	dl->AddText(font, fontSz, ImVec2(floorf(centerX - sz.x * 0.5f), floorf(y)), col, text);
+}
+
+static void DrawCS16PingBars(ImDrawList* dl, float x, float centerY, int ping, float s)
+{
+	ImU32 barCol = (ping < 50) ? IM_COL32(142, 224, 118, 255) :
+	               (ping < 100) ? IM_COL32(230, 198, 92, 255) :
+	                              IM_COL32(232, 108, 96, 255);
+	ImU32 offCol = IM_COL32(78, 86, 70, 220);
+
+	int litBars = (ping < 50) ? 3 : ((ping < 100) ? 2 : 1);
+	float bw = floorf(3.0f * s);
+	if (bw < 2.0f) bw = 2.0f;
+	float gap = floorf(2.0f * s);
+	if (gap < 1.0f) gap = 1.0f;
+	float baseY = floorf(centerY + 6.0f * s);
+
+	for (int b = 0; b < 3; b++)
+	{
+		float bh = floorf((4.5f + (float)b * 4.0f) * s);
+		float bx = floorf(x + (float)b * (bw + gap));
+		dl->AddRectFilled(ImVec2(bx, baseY - bh), ImVec2(bx + bw, baseY), (b < litBars) ? barCol : offCol);
+	}
+}
+
+static void GetCurrentMapShortName(char* out, size_t outSize)
+{
+	if (!out || outSize == 0) return;
+	out[0] = '\0';
+	if (!gEngfuncs.pfnGetLevelName) return;
+	const char* raw = gEngfuncs.pfnGetLevelName();
+	if (!raw || !raw[0]) return;
+
+	const char* base = strrchr(raw, '/');
+	if (!base) base = strrchr(raw, '\\');
+	base = base ? (base + 1) : raw;
+
+	strncpy(out, base, outSize - 1);
+	out[outSize - 1] = '\0';
+
+	char* dot = strrchr(out, '.');
+	if (dot && !stricmp(dot, ".bsp"))
+		*dot = '\0';
+}
+
+static const char* GetScoreboardModeTitle(void)
+{
+	if (g_HUDState.retake.active)
+		return "Retake";
+	if (g_HUDState.escalation.active)
+		return "Escalation";
+	if (g_HUDState.scoutsman.active)
+		return g_HUDState.scoutsman.ffa ? "Scoutsman — FFA" : "Scoutsman";
+	if (g_HUDState.vipBounty.active)
+		return "VIP Bounty";
+	if (vh_dm_topbar && vh_dm_topbar->value > 0.0f)
+		return "Deathmatch — FFA";
+	return "Матч";
+}
+
+static ImVec2 GetScaledMousePos(float screenW, float screenH)
+{
+	HWND hWnd = ValorantGUI_GetGameWindow();
+	if (hWnd)
+	{
+		POINT pt;
+		RECT rc;
+		if (GetCursorPos(&pt) && ScreenToClient(hWnd, &pt) && GetClientRect(hWnd, &rc) && rc.right > 0 && rc.bottom > 0)
 		{
-			drawList->AddImage(
-				(ImTextureID)(intptr_t)g_TexBlurScreen,
-				ImVec2(offsets[i].x, offsets[i].y),
-				ImVec2(screenW + offsets[i].x, screenH + offsets[i].y),
-				ImVec2(0, 1), ImVec2(1, 0),
-				IM_COL32(150, 165, 190, 75)
-			);
+			float mx = (float)pt.x * (screenW / (float)rc.right);
+			float my = (float)pt.y * (screenH / (float)rc.bottom);
+			ImGui::GetIO().AddMousePosEvent(mx, my);
+			return ImVec2(mx, my);
 		}
 	}
-
-	// 2. Deep frosted dark tint wash (CS2 style)
-	drawList->AddRectFilled(ImVec2(0, 0), ImVec2(screenW, screenH), IM_COL32(10, 14, 22, 190));
-
-	// 3. Subtle edge vignette
-	drawList->AddRectFilledMultiColor(ImVec2(0, 0), ImVec2(screenW, 140.0f * scale),
-		IM_COL32(0, 0, 0, 140), IM_COL32(0, 0, 0, 140),
-		IM_COL32(0, 0, 0, 0), IM_COL32(0, 0, 0, 0));
-	drawList->AddRectFilledMultiColor(ImVec2(0, screenH - 140.0f * scale), ImVec2(screenW, screenH),
-		IM_COL32(0, 0, 0, 0), IM_COL32(0, 0, 0, 0),
-		IM_COL32(0, 0, 0, 140), IM_COL32(0, 0, 0, 140));
+	return ImGui::GetIO().MousePos;
 }
 
-void DrawCS2MatchScoreboard(ImDrawList* drawList, float screenW, float screenH, float scale, float curTime)
+static bool IsPointInRect(ImVec2 pt, ImVec2 rMin, ImVec2 rMax)
 {
-	ValorantStats_UpdatePings();
-	cl_entity_t *pLocal = gEngfuncs.GetLocalPlayer();
-	int localIndex = pLocal ? pLocal->index : 0;
+	return (pt.x >= rMin.x && pt.x <= rMax.x && pt.y >= rMin.y && pt.y <= rMax.y);
+}
 
-	std::vector<CS2MatchPlayer> players;
+static void GatherMatchPlayers(std::vector<CS2MatchPlayer>& outPlayers, int& outLocalIdx, bool& outHasAnyAvatar)
+{
+	outPlayers.clear();
+	outHasAnyAvatar = false;
+	ValorantStats_UpdatePings();
+
+	cl_entity_t* pLocal = gEngfuncs.GetLocalPlayer();
+	outLocalIdx = pLocal ? pLocal->index : 0;
+
 	for (int i = 1; i < MAX_PLAYERS; i++)
 	{
 		hud_player_info_t info;
@@ -2153,7 +2402,7 @@ void DrawCS2MatchScoreboard(ImDrawList* drawList, float screenW, float screenH, 
 		strncpy(p.name, info.name, sizeof(p.name) - 1);
 		p.steamId = info.m_nSteamID;
 		p.ping = info.ping;
-		p.isLocal = (i == localIndex) || (info.thisplayer != 0);
+		p.isLocal = (i == outLocalIdx) || (info.thisplayer != 0);
 		p.isAlive = g_HUDState.players[i].alive;
 		p.isBot = ValorantHUD_IsPlayerBot(i);
 
@@ -2163,185 +2412,257 @@ void DrawCS2MatchScoreboard(ImDrawList* drawList, float screenW, float screenH, 
 		p.headshots = ms.headshots;
 		p.knifeKills = ms.knifeKills;
 
-		p.kd = (p.deaths == 0) ? (float)p.kills : ((float)p.kills / (float)p.deaths);
-		p.hsPct = (p.kills == 0) ? 0 : (p.headshots * 100 / p.kills);
+		int safeK = (p.kills > 0) ? p.kills : 0;
+		p.kd = (p.deaths <= 0) ? (float)safeK : ((float)safeK / (float)p.deaths);
+		p.hsPct = (safeK <= 0) ? 0 : (p.headshots * 100 / safeK);
 		if (p.hsPct > 100) p.hsPct = 100;
-		p.knifePct = (p.kills == 0) ? 0 : (p.knifeKills * 100 / p.kills);
+		p.knifePct = (safeK <= 0) ? 0 : (p.knifeKills * 100 / safeK);
 		if (p.knifePct > 100) p.knifePct = 100;
 
-		players.push_back(p);
+		if (!p.isBot)
+		{
+			bool isBotDetected = false;
+			GLuint avTex = ValorantHUD_GetPlayerAvatar(p.index, &isBotDetected);
+			if (avTex != 0 && !isBotDetected)
+				outHasAnyAvatar = true;
+		}
+
+		outPlayers.push_back(p);
 	}
 
-	// Sort by Kills descending, then K/D descending
-	std::sort(players.begin(), players.end(), [](const CS2MatchPlayer& a, const CS2MatchPlayer& b) {
-		if (a.kills != b.kills)
-			return a.kills > b.kills;
-		return a.kd > b.kd;
+	std::sort(outPlayers.begin(), outPlayers.end(), [](const CS2MatchPlayer& a, const CS2MatchPlayer& b) {
+		if (a.kills != b.kills) return a.kills > b.kills;
+		if (fabsf(a.kd - b.kd) > 0.0001f) return a.kd > b.kd;
+		if (a.deaths != b.deaths) return a.deaths < b.deaths;
+		if (a.isLocal != b.isLocal) return a.isLocal > b.isLocal;
+		return a.index < b.index;
 	});
+}
 
-	// 1. Frosted Glass Backdrop
-	DrawFrostedGlassBackdrop(drawList, screenW, screenH, scale);
+static void DrawCS16MatchTable(ImDrawList* dl, const std::vector<CS2MatchPlayer>& players, bool hasAnyAvatar,
+	float listX, float listY, float listW, float listH, float colHeaderH, float rowH, float s)
+{
+	ImFont* fHeader  = g_pFontSBHeader  ? g_pFontSBHeader  : (g_pFontCS2Header ? g_pFontCS2Header : g_pFontTiny);
+	ImFont* fRow     = g_pFontSBRow     ? g_pFontSBRow     : (g_pFontCS2Row    ? g_pFontCS2Row    : g_pFontSmall);
+	ImFont* fRowBold = g_pFontSBRowBold ? g_pFontSBRowBold : (g_pFontCS2Digits ? g_pFontCS2Digits : g_pFontMediumBold);
+	ImFont* fSmall   = g_pFontSBSmall   ? g_pFontSBSmall   : (g_pFontCS2Sub    ? g_pFontCS2Sub    : g_pFontSmall);
 
-	// 2. Scoreboard card sizing & positioning
-	float tableW = 980.0f * scale;
-	if (tableW > screenW - 40.0f * scale) tableW = screenW - 40.0f * scale;
-	float tableX = (screenW - tableW) * 0.5f;
+	float t = (s >= 1.45f) ? 2.0f : 1.0f;
 
-	float headerH = 50.0f * scale;
-	float colHeaderH = 30.0f * scale;
-	float footerH = 32.0f * scale;
+	// Sunken olive list well
+	DrawCS16BevelBox(dl, listX, listY, listX + listW, listY + listH, CS16Col::BgList, true, s);
 
-	int pCount = (int)players.size();
-	float rowH = 34.0f * scale;
-	float rowGap = 4.0f * scale;
-	if (pCount > 14)
-	{
-		float maxRowsH = screenH * 0.72f - headerH - colHeaderH - footerH;
-		rowH = maxRowsH / (float)pCount - 2.0f * scale;
-		if (rowH > 34.0f * scale) rowH = 34.0f * scale;
-		if (rowH < 22.0f * scale) rowH = 22.0f * scale;
-		rowGap = 2.0f * scale;
-	}
+	// Inner coordinates inside the bevel
+	float innerX = listX + t;
+	float innerY = listY + t;
+	float innerW = listW - t * 2.0f;
+	float innerH = listH - t * 2.0f;
 
-	float rowsTotalH = (float)pCount * (rowH + rowGap);
-	if (pCount == 0) rowsTotalH = 40.0f * scale;
-	float tableH = headerH + colHeaderH + rowsTotalH + footerH + 10.0f * scale;
-	float tableY = (screenH - tableH) * 0.45f;
-	if (tableY < 15.0f * scale) tableY = 15.0f * scale;
+	// Column layout (numeric columns cleanly right-aligned!)
+	float padR = floorf(20.0f * s);
+	float rankW = floorf(56.0f * s);
+	float pingW = floorf(92.0f * s);
 
-	// 3. Drop shadow & frosted card background
-	drawList->AddRectFilled(ImVec2(tableX - 6.0f * scale, tableY - 6.0f * scale),
-		ImVec2(tableX + tableW + 6.0f * scale, tableY + tableH + 6.0f * scale),
-		IM_COL32(0, 0, 0, 130), 12.0f * scale);
+	float wKnife = floorf(104.0f * s);
+	float wHS    = floorf(90.0f * s);
+	float wKD    = floorf(92.0f * s);
+	float wD     = floorf(98.0f * s);
+	float wK     = floorf(110.0f * s);
 
-	drawList->AddRectFilled(ImVec2(tableX, tableY), ImVec2(tableX + tableW, tableY + tableH),
-		IM_COL32(14, 18, 26, 246), 10.0f * scale);
+	float rightEdge = innerX + innerW - padR;
+	float rKnife = rightEdge;
+	float rHS    = rKnife - wKnife;
+	float rKD    = rHS    - wHS;
+	float rD     = rKD    - wKD;
+	float rK     = rD     - wD;
+	float statsDivX = floorf(rK - wK - 8.0f * s);
 
-	drawList->AddRect(ImVec2(tableX, tableY), ImVec2(tableX + tableW, tableY + tableH),
-		IM_COL32(255, 255, 255, 30), 10.0f * scale, 0, 1.0f);
+	float rankCenterX = innerX + rankW * 0.5f;
+	float pingLeftX   = innerX + rankW + floorf(8.0f * s);
+	float pingRightX  = innerX + rankW + pingW - floorf(10.0f * s);
+	float playerColX  = innerX + rankW + pingW + floorf(16.0f * s);
+	float playerMaxX  = statsDivX - floorf(14.0f * s);
 
-	// 4. Header banner
-	drawList->AddRectFilled(ImVec2(tableX, tableY), ImVec2(tableX + tableW, tableY + headerH),
-		IM_COL32(20, 26, 38, 255), 10.0f * scale, ImDrawFlags_RoundCornersTop);
-	drawList->AddLine(ImVec2(tableX, tableY + headerH), ImVec2(tableX + tableW, tableY + headerH),
-		IM_COL32(255, 255, 255, 25), 1.0f);
-
-	ImFont* fTitle = g_pFontCS2Title ? g_pFontCS2Title : g_pFontMediumBold;
-	ImFont* fSub = g_pFontCS2Sub ? g_pFontCS2Sub : g_pFontSmall;
-	ImFont* fHeader = g_pFontCS2Header ? g_pFontCS2Header : g_pFontTiny;
-	ImFont* fRow = g_pFontCS2Row ? g_pFontCS2Row : g_pFontSmall;
-	ImFont* fDigits = g_pFontCS2Digits ? g_pFontCS2Digits : g_pFontMediumBold;
-
-	if (fTitle)
-	{
-		drawList->AddText(fTitle, fTitle->FontSize, ImVec2(tableX + 22.0f * scale, tableY + 13.0f * scale),
-			IM_COL32(245, 248, 255, 255), "DEATHMATCH  //  FFA");
-	}
-
-	char szCount[64];
-	snprintf(szCount, sizeof(szCount), "%d ИГРОКОВ В МАТЧЕ", pCount);
-	if (fSub)
-	{
-		ImVec2 cntSz = fSub->CalcTextSizeA(fSub->FontSize, FLT_MAX, 0.0f, szCount);
-		drawList->AddText(fSub, fSub->FontSize, ImVec2(tableX + tableW - cntSz.x - 22.0f * scale, tableY + 17.0f * scale),
-			IM_COL32(160, 175, 200, 220), szCount);
-	}
-
-	// 5. Column Headers
-	float colPingX = tableX + 18.0f * scale;
-	float colPlayerX = tableX + 85.0f * scale;
-	float colRightAreaW = 440.0f * scale;
-	float colRightStartX = tableX + tableW - colRightAreaW;
-	float colKW = 60.0f * scale;
-	float colDW = 60.0f * scale;
-	float colKDW = 75.0f * scale;
-	float colHSW = 85.0f * scale;
-	float colKnifeW = 95.0f * scale;
-
-	float colKX = colRightStartX;
-	float colDX = colKX + colKW;
-	float colKDX = colDX + colDW;
-	float colHSX = colKDX + colKDW;
-	float colKnifeX = colHSX + colHSW;
-
-	float colHeaderY = tableY + headerH + 6.0f * scale;
-	ImU32 colHeaderCol = IM_COL32(165, 175, 195, 210);
+	// Column header bar
+	dl->AddRectFilled(ImVec2(innerX, innerY), ImVec2(innerX + innerW, innerY + colHeaderH), CS16Col::BgColHeader);
+	dl->AddRectFilled(ImVec2(innerX, innerY + colHeaderH - t), ImVec2(innerX + innerW, innerY + colHeaderH), CS16Col::BorderDark);
 
 	if (fHeader)
 	{
-		drawList->AddText(fHeader, fHeader->FontSize, ImVec2(colPingX, colHeaderY), colHeaderCol, "PING");
-		drawList->AddText(fHeader, fHeader->FontSize, ImVec2(colPlayerX, colHeaderY), colHeaderCol, "PLAYER");
-		drawList->AddText(fHeader, fHeader->FontSize, ImVec2(colKX + 10.0f * scale, colHeaderY), colHeaderCol, "K");
-		drawList->AddText(fHeader, fHeader->FontSize, ImVec2(colDX + 10.0f * scale, colHeaderY), colHeaderCol, "D");
-		drawList->AddText(fHeader, fHeader->FontSize, ImVec2(colKDX + 10.0f * scale, colHeaderY), colHeaderCol, "K/D");
-		drawList->AddText(fHeader, fHeader->FontSize, ImVec2(colHSX + 10.0f * scale, colHeaderY), colHeaderCol, "HS%");
-		drawList->AddText(fHeader, fHeader->FontSize, ImVec2(colKnifeX + 10.0f * scale, colHeaderY), colHeaderCol, "KNIFE%");
+		float hdrSz = fHeader->FontSize;
+		float hdrY = floorf(innerY + (colHeaderH - hdrSz) * 0.5f);
+		DrawTextCentered(dl, fHeader, hdrSz, rankCenterX, hdrY, CS16Col::TextMuted, "#");
+		DrawTextRight(dl, fHeader, hdrSz, pingRightX, hdrY, CS16Col::TextMuted, "ПИНГ");
+		dl->AddText(fHeader, hdrSz, ImVec2(playerColX, hdrY), CS16Col::TextMuted, "ИГРОК");
+		DrawTextRight(dl, fHeader, hdrSz, rK,     hdrY, CS16Col::TextMuted, "УБИЙСТВА");
+		DrawTextRight(dl, fHeader, hdrSz, rD,     hdrY, CS16Col::TextMuted, "СМЕРТИ");
+		DrawTextRight(dl, fHeader, hdrSz, rKD,    hdrY, CS16Col::TextMuted, "K/D");
+		DrawTextRight(dl, fHeader, hdrSz, rHS,    hdrY, CS16Col::TextMuted, "HS%");
+		DrawTextRight(dl, fHeader, hdrSz, rKnife, hdrY, CS16Col::TextMuted, "KNIFE%");
 	}
 
-	// 6. Player Rows
-	float curRowY = tableY + headerH + colHeaderH + 2.0f * scale;
+	// Subtle vertical section dividers
+	float divTopY = innerY + floorf(4.0f * s);
+	float divBotY = innerY + innerH - floorf(2.0f * s);
+	dl->AddRectFilled(ImVec2(innerX + rankW, divTopY), ImVec2(innerX + rankW + 1.0f, divBotY), CS16Col::LineCol);
+	dl->AddRectFilled(ImVec2(innerX + rankW + pingW, divTopY), ImVec2(innerX + rankW + pingW + 1.0f, divBotY), CS16Col::LineCol);
+	dl->AddRectFilled(ImVec2(statsDivX, divTopY), ImVec2(statsDivX + 1.0f, divBotY), CS16Col::LineCol);
+
+	// Auto-fit text scale slightly if a 32-player server compresses rows below 30px*s
+	float textFit = 1.0f;
+	float rowSzRef = fRow ? fRow->FontSize : (16.5f * s);
+	if (rowH < rowSzRef + 8.0f * s)
+	{
+		textFit = (rowH - 6.0f * s) / rowSzRef;
+		if (textFit < 0.72f) textFit = 0.72f;
+	}
+
+	float avSize = floorf(rowH - 8.0f * s);
+	if (avSize > floorf(28.0f * s)) avSize = floorf(28.0f * s);
+	if (avSize < floorf(16.0f * s)) avSize = floorf(16.0f * s);
+
+	float curRowY = innerY + colHeaderH;
+	dl->PushClipRect(ImVec2(innerX, curRowY), ImVec2(innerX + innerW, innerY + innerH), true);
+
+	if (players.empty())
+	{
+		if (fRow)
+		{
+			const char* emptyMsg = "На сервере пока нет игроков";
+			DrawTextCentered(dl, fRow, fRow->FontSize, innerX + innerW * 0.5f,
+				curRowY + (innerH - colHeaderH - fRow->FontSize) * 0.5f, CS16Col::TextMuted, emptyMsg);
+		}
+	}
+
 	for (size_t idx = 0; idx < players.size(); idx++)
 	{
 		const CS2MatchPlayer& p = players[idx];
-		ImVec2 rowMin(tableX + 8.0f * scale, curRowY);
-		ImVec2 rowMax(tableX + tableW - 8.0f * scale, curRowY + rowH);
+		float rY0 = floorf(curRowY);
+		float rY1 = floorf(curRowY + rowH);
 
+		// Alternating solid olive rows + subtle top-3 / CS 1.6 gold local highlight
 		if (p.isLocal)
 		{
-			// CS2 Gold/Amber highlight (mouz innersh1ne style from screenshot)
-			drawList->AddRectFilledMultiColor(rowMin, rowMax,
-				IM_COL32(195, 150, 40, 200), IM_COL32(115, 88, 22, 160),
-				IM_COL32(115, 88, 22, 160), IM_COL32(195, 150, 40, 200));
-			drawList->AddRect(rowMin, rowMax, IM_COL32(255, 215, 90, 230), 5.0f * scale, 0, 1.5f * scale);
+			dl->AddRectFilled(ImVec2(innerX, rY0), ImVec2(innerX + innerW, rY1), CS16Col::BgRowLocal);
+			dl->AddRectFilled(ImVec2(innerX, rY0), ImVec2(innerX + floorf(4.0f * s), rY1), CS16Col::BorderGold);
+			dl->AddRect(ImVec2(innerX + 1.0f, rY0), ImVec2(innerX + innerW - 1.0f, rY1 - 1.0f), CS16Col::BorderGold, 0.0f, 0, 1.0f);
+		}
+		else if (idx == 0 && p.kills > 0)
+		{
+			dl->AddRectFilled(ImVec2(innerX, rY0), ImVec2(innerX + innerW, rY1), CS16Col::BgRowTop1);
+		}
+		else if (idx == 1 && p.kills > 0)
+		{
+			dl->AddRectFilled(ImVec2(innerX, rY0), ImVec2(innerX + innerW, rY1), CS16Col::BgRowTop2);
+		}
+		else if (idx == 2 && p.kills > 0)
+		{
+			dl->AddRectFilled(ImVec2(innerX, rY0), ImVec2(innerX + innerW, rY1), CS16Col::BgRowTop3);
 		}
 		else
 		{
-			ImU32 rowBg = (idx % 2 == 0) ? IM_COL32(22, 28, 40, 160) : IM_COL32(17, 21, 30, 160);
-			drawList->AddRectFilled(rowMin, rowMax, rowBg, 5.0f * scale);
+			dl->AddRectFilled(ImVec2(innerX, rY0), ImVec2(innerX + innerW, rY1), (idx % 2 == 0) ? CS16Col::BgRowEven : CS16Col::BgRowOdd);
 		}
 
-		// Ping
-		char szPing[16];
-		snprintf(szPing, sizeof(szPing), "%d", (p.ping > 0) ? p.ping : 5);
-		ImU32 colPing = (p.ping < 50) ? IM_COL32(80, 230, 130, 230) : ((p.ping < 100) ? IM_COL32(240, 200, 70, 230) : IM_COL32(240, 80, 80, 230));
+		// Crisp horizontal divider between every row
+		if (!p.isLocal)
+			dl->AddRectFilled(ImVec2(innerX, rY1 - 1.0f), ImVec2(innerX + innerW, rY1), CS16Col::LineRow);
 
-		float barBaseX = colPingX;
-		float barBaseY = curRowY + rowH * 0.5f + 4.0f * scale;
-		drawList->AddRectFilled(ImVec2(barBaseX, barBaseY - 4.0f * scale), ImVec2(barBaseX + 2.5f * scale, barBaseY), colPing);
-		drawList->AddRectFilled(ImVec2(barBaseX + 4.0f * scale, barBaseY - 7.0f * scale), ImVec2(barBaseX + 6.5f * scale, barBaseY), colPing);
-		drawList->AddRectFilled(ImVec2(barBaseX + 8.0f * scale, barBaseY - 10.0f * scale), ImVec2(barBaseX + 10.5f * scale, barBaseY), colPing);
+		// Keep faint vertical guide lines visible inside rows
+		dl->AddRectFilled(ImVec2(innerX + rankW, rY0), ImVec2(innerX + rankW + 1.0f, rY1), CS16Col::LineCol);
+		dl->AddRectFilled(ImVec2(innerX + rankW + pingW, rY0), ImVec2(innerX + rankW + pingW + 1.0f, rY1), CS16Col::LineCol);
+		dl->AddRectFilled(ImVec2(statsDivX, rY0), ImVec2(statsDivX + 1.0f, rY1), CS16Col::LineCol);
 
-		float pingY = curRowY + (rowH - (fHeader ? fHeader->FontSize : 12.0f)) * 0.5f;
-		if (fHeader)
+		float rowCenterY = (rY0 + rY1) * 0.5f;
+		float rowFontSz = (fRow ? fRow->FontSize : (16.5f * s)) * textFit;
+		float boldFontSz = (fRowBold ? fRowBold->FontSize : (16.5f * s)) * textFit;
+		float smallFontSz = (fSmall ? fSmall->FontSize : (13.5f * s)) * textFit;
+		float textY = floorf(rowCenterY - rowFontSz * 0.5f);
+		float boldTextY = floorf(rowCenterY - boldFontSz * 0.5f);
+		float smallTextY = floorf(rowCenterY - smallFontSz * 0.5f);
+
+		// 1. Rank
+		char szRank[16];
+		snprintf(szRank, sizeof(szRank), "%zu", idx + 1);
+		ImU32 colRank = p.isLocal ? CS16Col::TextLocal :
+		                (idx == 0 && p.kills > 0) ? CS16Col::TextRank1 :
+		                (idx == 1 && p.kills > 0) ? CS16Col::TextRank2 :
+		                (idx == 2 && p.kills > 0) ? CS16Col::TextRank3 :
+		                                            CS16Col::TextMuted;
+		DrawTextCentered(dl, fRowBold, boldFontSz, rankCenterX, boldTextY, colRank, szRank);
+
+		// 2. Ping (BOT cleanly labeled in muted olive; humans get bars + real ms)
+		if (p.isBot)
 		{
-			drawList->AddText(fHeader, fHeader->FontSize, ImVec2(colPingX + 16.0f * scale, pingY), colPing, szPing);
+			DrawTextRight(dl, fSmall, smallFontSz, pingRightX, smallTextY, p.isLocal ? CS16Col::TextLocal : CS16Col::TextDim, "BOT");
 		}
-
-		// Avatar & Nickname: NO ICON for bots/non-steam (per user instruction)
-		float nameStartX = colPlayerX;
-		bool isBotDetected = false;
-		GLuint avTex = ValorantHUD_GetPlayerAvatar(p.index, &isBotDetected);
-		if (avTex != 0 && !isBotDetected && !p.isBot)
+		else
 		{
-			float avH = rowH - 6.0f * scale;
-			if (avH > 26.0f * scale) avH = 26.0f * scale;
-			float avY = curRowY + (rowH - avH) * 0.5f;
-			drawList->AddImageRounded((ImTextureID)(intptr_t)avTex,
-				ImVec2(colPlayerX, avY), ImVec2(colPlayerX + avH, avY + avH),
-				ImVec2(0, 0), ImVec2(1, 1), IM_COL32(255, 255, 255, 255), 4.0f * scale);
-			drawList->AddRect(ImVec2(colPlayerX, avY), ImVec2(colPlayerX + avH, avY + avH),
-				IM_COL32(255, 255, 255, 70), 4.0f * scale);
-			nameStartX = colPlayerX + avH + 8.0f * scale;
+			int dispPing = (p.ping >= 0) ? p.ping : 0;
+			char szPing[16];
+			snprintf(szPing, sizeof(szPing), "%d", dispPing);
+			ImU32 colPing = p.isLocal ? CS16Col::TextLocal :
+			                (dispPing < 50) ? IM_COL32(142, 224, 118, 255) :
+			                (dispPing < 100) ? IM_COL32(230, 198, 92, 255) :
+			                                   IM_COL32(232, 108, 96, 255);
+			DrawCS16PingBars(dl, pingLeftX, rowCenterY, dispPing, s);
+			DrawTextRight(dl, fSmall, smallFontSz, pingRightX, smallTextY, colPing, szPing);
 		}
 
-		ImU32 colName = p.isLocal ? IM_COL32(255, 245, 175, 255) : (p.isAlive ? IM_COL32(240, 244, 250, 240) : IM_COL32(150, 155, 170, 180));
-		float textY = curRowY + (rowH - (fRow ? fRow->FontSize : 14.0f)) * 0.5f;
-		if (fRow)
+		// 3. Avatar (Steam players only; NO icon for bots!) & Player Name
+		float nameStartX = playerColX;
+		if (hasAnyAvatar)
 		{
-			drawList->AddText(fRow, fRow->FontSize, ImVec2(nameStartX, textY), colName, p.name);
+			if (!p.isBot)
+			{
+				bool isBotDetected = false;
+				GLuint avTex = ValorantHUD_GetPlayerAvatar(p.index, &isBotDetected);
+				if (avTex != 0 && !isBotDetected)
+				{
+					float avY = floorf(rowCenterY - avSize * 0.5f);
+					dl->AddImage((ImTextureID)(intptr_t)avTex,
+						ImVec2(playerColX, avY), ImVec2(playerColX + avSize, avY + avSize),
+						ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f), IM_COL32(255, 255, 255, 255));
+					// Sharp classic 1px CS 1.6 border around square avatar
+					dl->AddRect(ImVec2(playerColX, avY), ImVec2(playerColX + avSize, avY + avSize),
+						p.isLocal ? CS16Col::BorderGold : CS16Col::BorderDark, 0.0f, 0, 1.0f);
+				}
+			}
+			// Keep all names aligned in one crisp vertical column whenever any Steam avatar is present
+			nameStartX = playerColX + avSize + floorf(10.0f * s);
 		}
 
-		// Stats
+		ImU32 colName = p.isLocal ? CS16Col::TextLocal : (p.isAlive ? CS16Col::TextMain : CS16Col::TextDead);
+		ImFont* fNameUse = p.isLocal ? fRowBold : fRow;
+		float nameFontSz = p.isLocal ? boldFontSz : rowFontSz;
+		float nameTextY = p.isLocal ? boldTextY : textY;
+
+		char dispName[64];
+		strncpy(dispName, p.name, sizeof(dispName) - 1);
+		dispName[sizeof(dispName) - 1] = '\0';
+
+		float tagReserve = 0.0f;
+		const char* localTag = "[ВЫ]";
+		ImVec2 tagSz(0.0f, 0.0f);
+		if (p.isLocal && fSmall)
+		{
+			tagSz = fSmall->CalcTextSizeA(smallFontSz, FLT_MAX, 0.0f, localTag);
+			tagReserve = tagSz.x + 12.0f * s;
+		}
+		TruncateTextUTF8(fNameUse, nameFontSz, dispName, sizeof(dispName), (playerMaxX - nameStartX) - tagReserve);
+
+		if (fNameUse)
+		{
+			dl->AddText(fNameUse, nameFontSz, ImVec2(nameStartX + 1.0f, nameTextY + 1.0f), IM_COL32(18, 22, 14, 150), dispName);
+			dl->AddText(fNameUse, nameFontSz, ImVec2(nameStartX, nameTextY), colName, dispName);
+			if (p.isLocal && fSmall)
+			{
+				ImVec2 nameSz = fNameUse->CalcTextSizeA(nameFontSz, FLT_MAX, 0.0f, dispName);
+				dl->AddText(fSmall, smallFontSz, ImVec2(floorf(nameStartX + nameSz.x + 10.0f * s), smallTextY), CS16Col::TextGold, localTag);
+			}
+		}
+
+		// 4. Right-aligned crisp tabular stats
 		char szK[16], szD[16], szKD[16], szHS[16], szKnife[16];
 		snprintf(szK, sizeof(szK), "%d", p.kills);
 		snprintf(szD, sizeof(szD), "%d", p.deaths);
@@ -2349,356 +2670,616 @@ void DrawCS2MatchScoreboard(ImDrawList* drawList, float screenW, float screenH, 
 		snprintf(szHS, sizeof(szHS), "%d%%", p.hsPct);
 		snprintf(szKnife, sizeof(szKnife), "%d%%", p.knifePct);
 
-		ImU32 colStat = p.isLocal ? IM_COL32(255, 245, 175, 255) : IM_COL32(230, 235, 245, 230);
-		ImU32 colKD = (p.kd >= 1.0f) ? (p.isLocal ? IM_COL32(255, 245, 175, 255) : IM_COL32(80, 230, 130, 240)) : IM_COL32(180, 185, 200, 200);
+		ImU32 colK     = p.isLocal ? CS16Col::TextLocal : (p.isAlive ? CS16Col::TextMain : CS16Col::TextDead);
+		ImU32 colD     = p.isLocal ? CS16Col::TextLocal : CS16Col::TextMuted;
+		ImU32 colKD    = p.isLocal ? CS16Col::TextLocal : ((p.kd >= 1.0f) ? CS16Col::TextKDGood : CS16Col::TextKDLow);
+		ImU32 colHS    = p.isLocal ? CS16Col::TextLocal : ((p.hsPct > 0) ? CS16Col::TextHS : CS16Col::TextDim);
+		ImU32 colKnife = p.isLocal ? CS16Col::TextLocal : ((p.knifePct > 0) ? CS16Col::TextKnife : CS16Col::TextDim);
 
-		if (fDigits)
+		if (fRowBold && fRow)
 		{
-			drawList->AddText(fDigits, fDigits->FontSize, ImVec2(colKX + 10.0f * scale, textY), colStat, szK);
-			drawList->AddText(fDigits, fDigits->FontSize, ImVec2(colDX + 10.0f * scale, textY), IM_COL32(180, 185, 200, 200), szD);
-			drawList->AddText(fDigits, fDigits->FontSize, ImVec2(colKDX + 10.0f * scale, textY), colKD, szKD);
-			drawList->AddText(fDigits, fDigits->FontSize, ImVec2(colHSX + 10.0f * scale, textY), IM_COL32(0, 240, 215, 240), szHS);
-			drawList->AddText(fDigits, fDigits->FontSize, ImVec2(colKnifeX + 10.0f * scale, textY), IM_COL32(255, 180, 80, 240), szKnife);
+			DrawTextRight(dl, fRowBold, boldFontSz, rK,     boldTextY, colK,     szK);
+			DrawTextRight(dl, fRow,     rowFontSz,  rD,     textY,     colD,     szD);
+			DrawTextRight(dl, fRowBold, boldFontSz, rKD,    boldTextY, colKD,    szKD);
+			DrawTextRight(dl, fRow,     rowFontSz,  rHS,    textY,     colHS,    szHS);
+			DrawTextRight(dl, fRow,     rowFontSz,  rKnife, textY,     colKnife, szKnife);
 		}
 
-		curRowY += rowH + rowGap;
+		curRowY += rowH;
 	}
 
-	// 7. Footer Hint
-	float footerY = tableY + tableH - footerH;
-	drawList->AddLine(ImVec2(tableX + 10.0f * scale, footerY), ImVec2(tableX + tableW - 10.0f * scale, footerY),
-		IM_COL32(255, 255, 255, 20), 1.0f);
-
-	const char* szHint = "[ ДВОЙНОЙ КЛИК TAB: ТАБЛИЦА ЛИДЕРОВ ЗА ВСЕ ВРЕМЯ ]";
-	if (fSub)
-	{
-		ImVec2 hintSz = fSub->CalcTextSizeA(fSub->FontSize, FLT_MAX, 0.0f, szHint);
-		float hintX = tableX + (tableW - hintSz.x) * 0.5f;
-		float hintY = footerY + (footerH - hintSz.y) * 0.5f;
-		drawList->AddText(fSub, fSub->FontSize, ImVec2(hintX, hintY), IM_COL32(0, 245, 212, 220), szHint);
-	}
+	dl->PopClipRect();
 }
 
-void DrawCS2AllTimeScoreboard(float screenW, float screenH, float scale, float curTime)
+void DrawCS2MatchScoreboard(ImDrawList* drawList, float screenW, float screenH, float scale, float curTime)
 {
-	ImDrawList* drawList = ImGui::GetBackgroundDrawList();
+	(void)scale;
+	(void)curTime;
 
-	// 1. Frosted Glass Backdrop
-	DrawFrostedGlassBackdrop(drawList, screenW, screenH, scale);
+	float s = GetScoreboardScale(screenH);
+	float t = (s >= 1.45f) ? 2.0f : 1.0f;
 
-	// Update mouse position for smooth interactive cursor
-	HWND hWnd = ValorantGUI_GetGameWindow();
-	if (hWnd)
+	std::vector<CS2MatchPlayer> players;
+	int localIdx = 0;
+	bool hasAnyAvatar = false;
+	GatherMatchPlayers(players, localIdx, hasAnyAvatar);
+
+	// 1. Clean full-screen backdrop (zero blur corruption / zero zoomed crop)
+	DrawScoreboardBackdrop(drawList, screenW, screenH, s);
+
+	ImFont* fTitle  = g_pFontSBTitle  ? g_pFontSBTitle  : (g_pFontCS2Title  ? g_pFontCS2Title  : g_pFontMediumBold);
+	ImFont* fTab    = g_pFontSBTab    ? g_pFontSBTab    : (g_pFontCS2Header ? g_pFontCS2Header : g_pFontSmall);
+	ImFont* fSmall  = g_pFontSBSmall  ? g_pFontSBSmall  : (g_pFontCS2Sub    ? g_pFontCS2Sub    : g_pFontSmall);
+	ImFont* fHeader = g_pFontSBHeader ? g_pFontSBHeader : (g_pFontCS2Header ? g_pFontCS2Header : g_pFontTiny);
+
+	// 2. Classic CS 1.6 olive window dimensions (true resolution scaling, spacious & balanced)
+	float maxW = screenW - 48.0f * s;
+	if (maxW > screenW * 0.92f) maxW = screenW * 0.92f;
+	float panelW = floorf(1160.0f * s);
+	if (panelW > maxW) panelW = floorf(maxW);
+
+	float pad        = floorf(12.0f * s);
+	float titleH     = floorf(38.0f * s);
+	float tabAreaH   = floorf(34.0f * s);
+	float colHeaderH = floorf(34.0f * s);
+	float footerH    = floorf(50.0f * s);
+
+	int pCount = (int)players.size();
+	float fixedChromeH = titleH + tabAreaH + pad * 2.0f + colHeaderH + footerH + floorf(10.0f * s);
+	float maxRowsH = screenH - fixedChromeH - 56.0f * s;
+	float rowH = floorf(37.0f * s);
+	if (pCount > 0 && (float)pCount * rowH > maxRowsH)
 	{
-		POINT pt;
-		if (GetCursorPos(&pt) && ScreenToClient(hWnd, &pt))
-		{
-			ImGui::GetIO().AddMousePosEvent((float)pt.x, (float)pt.y);
-		}
+		rowH = floorf(maxRowsH / (float)pCount);
+		if (rowH < floorf(23.0f * s)) rowH = floorf(23.0f * s);
 	}
+	float rowsH = (pCount > 0) ? ((float)pCount * rowH) : floorf(84.0f * s);
+	float listH = colHeaderH + rowsH + t * 2.0f;
+	float bodyH = pad * 2.0f + listH + footerH;
+	float panelH = titleH + tabAreaH + bodyH + pad * 0.5f;
 
-	ImVec2 mousePos = ImGui::GetIO().MousePos;
-	bool mouseClicked = ImGui::IsMouseClicked(ImGuiMouseButton_Left);
+	float panelX = floorf((screenW - panelW) * 0.5f);
+	float panelY = floorf((screenH - panelH) * 0.5f);
+	if (panelY < floorf(12.0f * s)) panelY = floorf(12.0f * s);
 
-	// 2. Custom CS2 Modal Card
-	float cardW = 1040.0f * scale;
-	float cardH = 680.0f * scale;
-	if (cardW > screenW - 24.0f * scale) cardW = screenW - 24.0f * scale;
-	if (cardH > screenH - 24.0f * scale) cardH = screenH - 24.0f * scale;
+	// 3. Soft outer shadow + outer dark frame + main raised CS 1.6 olive window
+	drawList->AddRectFilled(
+		ImVec2(panelX + floorf(4.0f * s), panelY + floorf(5.0f * s)),
+		ImVec2(panelX + panelW + floorf(4.0f * s), panelY + panelH + floorf(5.0f * s)),
+		IM_COL32(0, 0, 0, 120));
+	drawList->AddRect(
+		ImVec2(panelX - 1.0f, panelY - 1.0f),
+		ImVec2(panelX + panelW + 1.0f, panelY + panelH + 1.0f),
+		CS16Col::BorderOuter, 0.0f, 0, 1.0f);
+	DrawCS16BevelBox(drawList, panelX, panelY, panelX + panelW, panelY + panelH, CS16Col::BgPanel, false, s);
 
-	float cardX = (screenW - cardW) * 0.5f;
-	float cardY = (screenH - cardH) * 0.5f;
+	// 4. Title bar (classic CS 1.6 Options dialog top strip)
+	drawList->AddRectFilled(
+		ImVec2(panelX + t, panelY + t),
+		ImVec2(panelX + panelW - t, panelY + titleH),
+		CS16Col::BgTitle);
 
-	ImFont* fTitle = g_pFontCS2Title ? g_pFontCS2Title : g_pFontMediumBold;
-	ImFont* fSub = g_pFontCS2Sub ? g_pFontCS2Sub : g_pFontSmall;
-	ImFont* fHeader = g_pFontCS2Header ? g_pFontCS2Header : g_pFontTiny;
-	ImFont* fRow = g_pFontCS2Row ? g_pFontCS2Row : g_pFontSmall;
-	ImFont* fDigits = g_pFontCS2Digits ? g_pFontCS2Digits : g_pFontMediumBold;
+	float iconSz = floorf(15.0f * s);
+	DrawCS16WindowIcon(drawList, panelX + pad + 2.0f * s, panelY + (titleH - iconSz) * 0.5f, iconSz);
 
-	// Drop shadow
-	drawList->AddRectFilled(ImVec2(cardX - 8.0f * scale, cardY - 8.0f * scale),
-		ImVec2(cardX + cardW + 8.0f * scale, cardY + cardH + 8.0f * scale),
-		IM_COL32(0, 0, 0, 160), 14.0f * scale);
-
-	// Card background (Dark Frosted Glass)
-	drawList->AddRectFilled(ImVec2(cardX, cardY), ImVec2(cardX + cardW, cardY + cardH),
-		IM_COL32(14, 18, 26, 248), 12.0f * scale);
-
-	// Outer border (Cyan glow)
-	drawList->AddRect(ImVec2(cardX, cardY), ImVec2(cardX + cardW, cardY + cardH),
-		IM_COL32(0, 245, 212, 100), 12.0f * scale, 0, 1.5f * scale);
-
-	// 3. Header Banner
-	float headerH = 64.0f * scale;
-	drawList->AddRectFilled(ImVec2(cardX, cardY), ImVec2(cardX + cardW, cardY + headerH),
-		IM_COL32(20, 26, 38, 255), 12.0f * scale, ImDrawFlags_RoundCornersTop);
-	drawList->AddLine(ImVec2(cardX, cardY + headerH), ImVec2(cardX + cardW, cardY + headerH),
-		IM_COL32(0, 245, 212, 70), 1.0f);
+	char mapName[64];
+	GetCurrentMapShortName(mapName, sizeof(mapName));
+	char titleBuf[128];
+	snprintf(titleBuf, sizeof(titleBuf), "Таблица счёта — %s", GetScoreboardModeTitle());
 
 	if (fTitle)
 	{
-		drawList->AddText(fTitle, fTitle->FontSize, ImVec2(cardX + 22.0f * scale, cardY + 12.0f * scale),
-			IM_COL32(0, 245, 212, 255), "[ ТАБЛИЦА ЛИДЕРОВ ]");
-
-		ImVec2 tSz = fTitle->CalcTextSizeA(fTitle->FontSize, FLT_MAX, 0.0f, "[ ТАБЛИЦА ЛИДЕРОВ ]");
-		drawList->AddText(fTitle, fTitle->FontSize, ImVec2(cardX + 22.0f * scale + tSz.x + 10.0f * scale, cardY + 12.0f * scale),
-			IM_COL32(245, 248, 255, 255), "ОБЩАЯ СТАТИСТИКА ЗА ВСЕ ВРЕМЯ");
+		float tx = floorf(panelX + pad + iconSz + 10.0f * s);
+		float ty = floorf(panelY + (titleH - fTitle->FontSize) * 0.5f);
+		drawList->AddText(fTitle, fTitle->FontSize, ImVec2(tx + 1.0f, ty + 1.0f), IM_COL32(18, 22, 14, 180), titleBuf);
+		drawList->AddText(fTitle, fTitle->FontSize, ImVec2(tx, ty), CS16Col::TextMain, titleBuf);
 	}
 
-	const std::vector<AllTimePlayerEntry>& allPlayers = ValorantStats_GetAllTimePlayers();
-	char szSub[128];
-	snprintf(szSub, sizeof(szSub), "Учитываются только реальные игроки  •  Боты исключены  •  Всего в базе: %zu", allPlayers.size());
-	if (fSub)
+	// Decorative classic beveled [X] button (matching reference)
+	float closeSz = floorf(22.0f * s);
+	ImVec2 closeMin(floorf(panelX + panelW - pad - closeSz), floorf(panelY + (titleH - closeSz) * 0.5f));
+	ImVec2 closeMax(closeMin.x + closeSz, closeMin.y + closeSz);
+	DrawCS16CloseButton(drawList, closeMin, closeMax, false, s);
+
+	// Map badge cleanly left of [X]
+	if (mapName[0] && fSmall)
 	{
-		drawList->AddText(fSub, fSub->FontSize, ImVec2(cardX + 24.0f * scale, cardY + 39.0f * scale),
-			IM_COL32(160, 175, 200, 220), szSub);
+		char mapBadge[96];
+		snprintf(mapBadge, sizeof(mapBadge), "Карта: %s", mapName);
+		float my = floorf(panelY + (titleH - fSmall->FontSize) * 0.5f);
+		DrawTextRight(drawList, fSmall, fSmall->FontSize, closeMin.x - 14.0f * s, my, CS16Col::TextGold, mapBadge);
 	}
 
-	// Close [X] Button in Top-Right
-	float closeBtnSize = 28.0f * scale;
-	ImVec2 closeMin(cardX + cardW - closeBtnSize - 18.0f * scale, cardY + 18.0f * scale);
-	ImVec2 closeMax(closeMin.x + closeBtnSize, closeMin.y + closeBtnSize);
-	bool closeHovered = (mousePos.x >= closeMin.x && mousePos.x <= closeMax.x && mousePos.y >= closeMin.y && mousePos.y <= closeMax.y);
+	// 5. Classic CS 1.6 Tab Strip (active "Текущий матч" seamlessly merges into body!)
+	float bodyX = panelX + pad;
+	float bodyW = panelW - pad * 2.0f;
+	float bodyTopY = panelY + titleH + tabAreaH;
+	float bodyBotY = bodyTopY + bodyH;
 
-	drawList->AddRectFilled(closeMin, closeMax, closeHovered ? IM_COL32(230, 60, 80, 220) : IM_COL32(40, 48, 65, 200), 6.0f * scale);
-	drawList->AddRect(closeMin, closeMax, closeHovered ? IM_COL32(255, 100, 120, 255) : IM_COL32(80, 95, 125, 200), 6.0f * scale);
+	DrawCS16BevelBox(drawList, bodyX, bodyTopY, bodyX + bodyW, bodyBotY, CS16Col::BgPanel, false, s);
+
+	float tab1W = floorf(190.0f * s);
+	float tab2W = floorf(210.0f * s);
+	float tabYTop = panelY + titleH + floorf(3.0f * s);
+	size_t allTimeCnt = ValorantStats_GetAllTimePlayers().size();
+	char tab2Label[64];
+	if (allTimeCnt > 0)
+		snprintf(tab2Label, sizeof(tab2Label), "За всё время (%zu)", allTimeCnt);
+	else
+		snprintf(tab2Label, sizeof(tab2Label), "За всё время");
+
+	DrawCS16Tab(drawList, fTab, fTab ? fTab->FontSize : 15.0f * s, bodyX, tabYTop, tab1W, bodyTopY, "Текущий матч", true, false, s);
+	DrawCS16Tab(drawList, fTab, fTab ? fTab->FontSize : 15.0f * s, bodyX + tab1W + floorf(3.0f * s), tabYTop, tab2W, bodyTopY, tab2Label, false, false, s);
+
+	// 6. Sunken Match Player List Table
+	float listX = bodyX + pad;
+	float listY = bodyTopY + pad;
+	float listW = bodyW - pad * 2.0f;
+	DrawCS16MatchTable(drawList, players, hasAnyAvatar, listX, listY, listW, listH, colHeaderH, rowH, s);
+
+	// 7. Etched divider + Classic CS 1.6 Footer Strip
+	float footY = listY + listH + floorf(6.0f * s);
+	DrawCS16EtchedHLine(drawList, listX, listX + listW, footY, s);
+
+	float footCenterY = footY + (bodyBotY - footY) * 0.5f;
+	if (fSmall)
+	{
+		char szSummary[160];
+		if (!players.empty())
+			snprintf(szSummary, sizeof(szSummary), "Игроков: %d   •   Лидер: %s (%d)", pCount, players[0].name, players[0].kills);
+		else
+			snprintf(szSummary, sizeof(szSummary), "Игроков: 0");
+		drawList->AddText(fSmall, fSmall->FontSize, ImVec2(listX, floorf(footCenterY - fSmall->FontSize * 0.5f)), CS16Col::TextMuted, szSummary);
+	}
+
+	// Clean CS 1.6 keycap hint on the right
 	if (fHeader)
 	{
-		ImVec2 xSz = fHeader->CalcTextSizeA(fHeader->FontSize, FLT_MAX, 0.0f, "X");
+		const char* hintText = "2× TAB — Таблица за всё время";
+		ImVec2 hSz = fHeader->CalcTextSizeA(fHeader->FontSize, FLT_MAX, 0.0f, hintText);
+		float badgeW = hSz.x + 24.0f * s;
+		float badgeH = floorf(28.0f * s);
+		float bx = listX + listW - badgeW;
+		float by = floorf(footCenterY - badgeH * 0.5f);
+		DrawCS16BevelBox(drawList, bx, by, bx + badgeW, by + badgeH, CS16Col::BgKeycap, true, s);
 		drawList->AddText(fHeader, fHeader->FontSize,
-			ImVec2(closeMin.x + (closeBtnSize - xSz.x) * 0.5f, closeMin.y + (closeBtnSize - xSz.y) * 0.5f),
-			IM_COL32(255, 255, 255, 255), "X");
+			ImVec2(floorf(bx + (badgeW - hSz.x) * 0.5f), floorf(by + (badgeH - hSz.y) * 0.5f)),
+			CS16Col::TextGold, hintText);
 	}
-	if (closeHovered && mouseClicked)
-	{
-		ValorantHUD_CloseAllTimeScoreboard();
-		return;
-	}
+}
 
-	// 4. Column Header Capsule
-	float colCapY = cardY + headerH + 8.0f * scale;
-	float colCapH = 28.0f * scale;
-	drawList->AddRectFilled(ImVec2(cardX + 14.0f * scale, colCapY), ImVec2(cardX + cardW - 14.0f * scale, colCapY + colCapH),
-		IM_COL32(24, 30, 44, 200), 6.0f * scale);
+static bool s_bAllTimeModalShowMatchTab = false;
 
-	float cRankX = cardX + 28.0f * scale;
-	float cPlayerX = cardX + 115.0f * scale;
-	float cRightStartX = cardX + cardW - 470.0f * scale;
+static void DrawCS16AllTimeTable(float listX, float listY, float listW, float listH, float colHeaderH, float s)
+{
+	ImDrawList* bgDL = ImGui::GetBackgroundDrawList();
+	ImFont* fHeader  = g_pFontSBHeader  ? g_pFontSBHeader  : (g_pFontCS2Header ? g_pFontCS2Header : g_pFontTiny);
+	ImFont* fRow     = g_pFontSBRow     ? g_pFontSBRow     : (g_pFontCS2Row    ? g_pFontCS2Row    : g_pFontSmall);
+	ImFont* fRowBold = g_pFontSBRowBold ? g_pFontSBRowBold : (g_pFontCS2Digits ? g_pFontCS2Digits : g_pFontMediumBold);
+	ImFont* fSmall   = g_pFontSBSmall   ? g_pFontSBSmall   : (g_pFontCS2Sub    ? g_pFontCS2Sub    : g_pFontSmall);
 
-	float cKW = 65.0f * scale;
-	float cDW = 65.0f * scale;
-	float cKDW = 80.0f * scale;
-	float cHSW = 95.0f * scale;
-	float cKnifeW = 105.0f * scale;
+	float t = (s >= 1.45f) ? 2.0f : 1.0f;
 
-	float cKX = cRightStartX;
-	float cDX = cKX + cKW;
-	float cKDX = cDX + cDW;
-	float cHSX = cKDX + cKDW;
-	float cKnifeX = cHSX + cHSW;
+	DrawCS16BevelBox(bgDL, listX, listY, listX + listW, listY + listH, CS16Col::BgList, true, s);
 
-	float headerTextY = colCapY + (colCapH - (fHeader ? fHeader->FontSize : 12.0f)) * 0.5f;
-	ImU32 colHeaderCol = IM_COL32(165, 175, 195, 220);
+	float innerX = listX + t;
+	float innerY = listY + t;
+	float innerW = listW - t * 2.0f;
+	float innerH = listH - t * 2.0f;
+
+	float scrollbarReserve = floorf(18.0f * s);
+	float padR = floorf(16.0f * s);
+	float rankW = floorf(70.0f * s);
+
+	float wKnife = floorf(104.0f * s);
+	float wHS    = floorf(90.0f * s);
+	float wKD    = floorf(92.0f * s);
+	float wD     = floorf(98.0f * s);
+	float wK     = floorf(110.0f * s);
+
+	float rightEdge = innerX + innerW - scrollbarReserve - padR;
+	float rKnife = rightEdge;
+	float rHS    = rKnife - wKnife;
+	float rKD    = rHS    - wHS;
+	float rD     = rKD    - wKD;
+	float rK     = rD     - wD;
+	float statsDivX = floorf(rK - wK - 8.0f * s);
+
+	float rankCenterX = innerX + rankW * 0.5f;
+	float playerColX  = innerX + rankW + floorf(16.0f * s);
+	float playerMaxX  = statsDivX - floorf(14.0f * s);
+
+	// Header bar (drawn on background list, stays fixed while rows scroll!)
+	bgDL->AddRectFilled(ImVec2(innerX, innerY), ImVec2(innerX + innerW, innerY + colHeaderH), CS16Col::BgColHeader);
+	bgDL->AddRectFilled(ImVec2(innerX, innerY + colHeaderH - t), ImVec2(innerX + innerW, innerY + colHeaderH), CS16Col::BorderDark);
 
 	if (fHeader)
 	{
-		drawList->AddText(fHeader, fHeader->FontSize, ImVec2(cRankX, headerTextY), colHeaderCol, "РАНГ");
-		drawList->AddText(fHeader, fHeader->FontSize, ImVec2(cPlayerX, headerTextY), colHeaderCol, "ИГРОК");
-		drawList->AddText(fHeader, fHeader->FontSize, ImVec2(cKX + 10.0f * scale, headerTextY), colHeaderCol, "УБИЙСТВА");
-		drawList->AddText(fHeader, fHeader->FontSize, ImVec2(cDX + 10.0f * scale, headerTextY), colHeaderCol, "СМЕРТИ");
-		drawList->AddText(fHeader, fHeader->FontSize, ImVec2(cKDX + 10.0f * scale, headerTextY), colHeaderCol, "K / D");
-		drawList->AddText(fHeader, fHeader->FontSize, ImVec2(cHSX + 10.0f * scale, headerTextY), colHeaderCol, "HS %");
-		drawList->AddText(fHeader, fHeader->FontSize, ImVec2(cKnifeX + 10.0f * scale, headerTextY), colHeaderCol, "KNIFE %");
+		float hdrSz = fHeader->FontSize;
+		float hdrY = floorf(innerY + (colHeaderH - hdrSz) * 0.5f);
+		DrawTextCentered(bgDL, fHeader, hdrSz, rankCenterX, hdrY, CS16Col::TextMuted, "РАНГ");
+		bgDL->AddText(fHeader, hdrSz, ImVec2(playerColX, hdrY), CS16Col::TextMuted, "ИГРОК");
+		DrawTextRight(bgDL, fHeader, hdrSz, rK,     hdrY, CS16Col::TextMuted, "УБИЙСТВА");
+		DrawTextRight(bgDL, fHeader, hdrSz, rD,     hdrY, CS16Col::TextMuted, "СМЕРТИ");
+		DrawTextRight(bgDL, fHeader, hdrSz, rKD,    hdrY, CS16Col::TextMuted, "K/D");
+		DrawTextRight(bgDL, fHeader, hdrSz, rHS,    hdrY, CS16Col::TextMuted, "HS%");
+		DrawTextRight(bgDL, fHeader, hdrSz, rKnife, hdrY, CS16Col::TextMuted, "KNIFE%");
+	}
+	bgDL->AddRectFilled(ImVec2(innerX + rankW, innerY + 4.0f * s), ImVec2(innerX + rankW + 1.0f, innerY + colHeaderH - t), CS16Col::LineCol);
+	bgDL->AddRectFilled(ImVec2(statsDivX, innerY + 4.0f * s), ImVec2(statsDivX + 1.0f, innerY + colHeaderH - t), CS16Col::LineCol);
+
+	// Scrollable rows child window styled 100% in CS 1.6 Olive VGUI2 colors (overrides pink Valorant ImGui theme!)
+	const std::vector<AllTimePlayerEntry>& allPlayers = ValorantStats_GetAllTimePlayers();
+	bool hasAnyAvatar = false;
+	for (size_t i = 0; i < allPlayers.size(); i++)
+	{
+		if (allPlayers[i].steamId != 0 && ValorantHUD_GetAvatarBySteamID(allPlayers[i].steamId) != 0)
+		{
+			hasAnyAvatar = true;
+			break;
+		}
 	}
 
-	// 5. Scrollable Player Rows (via borderless transparent ImGui Child)
-	float listY = colCapY + colCapH + 6.0f * scale;
-	float footerH = 46.0f * scale;
-	float listH = cardH - (listY - cardY) - footerH;
-
-	ImGui::SetCursorScreenPos(ImVec2(cardX + 14.0f * scale, listY));
-
-	cl_entity_t *pLocal = gEngfuncs.GetLocalPlayer();
+	cl_entity_t* pLocal = gEngfuncs.GetLocalPlayer();
 	hud_player_info_t localInfo;
 	memset(&localInfo, 0, sizeof(localInfo));
 	if (pLocal)
 		gEngfuncs.pfnGetPlayerInfo(pLocal->index, &localInfo);
 
-	if (ImGui::BeginChild("CS2AllTimeRows", ImVec2(cardW - 28.0f * scale, listH), false, ImGuiWindowFlags_AlwaysVerticalScrollbar))
+	float childX = innerX;
+	float childY = innerY + colHeaderH;
+	float childW = innerW;
+	float childH = innerH - colHeaderH;
+
+	ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+	ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+	ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.14f, 0.16f, 0.12f, 1.0f));
+	ImGui::PushStyleColor(ImGuiCol_ScrollbarBg, ImVec4(0.20f, 0.24f, 0.18f, 1.0f));
+	ImGui::PushStyleColor(ImGuiCol_ScrollbarGrab, ImVec4(0.35f, 0.41f, 0.31f, 1.0f));
+	ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabHovered, ImVec4(0.45f, 0.52f, 0.40f, 1.0f));
+	ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabActive, ImVec4(0.62f, 0.56f, 0.22f, 1.0f));
+	ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+	ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+	ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
+	ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarRounding, 0.0f);
+	ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, scrollbarReserve);
+
+	ImGui::SetNextWindowPos(ImVec2(childX, childY), ImGuiCond_Always);
+	ImGui::SetNextWindowSize(ImVec2(childW, childH), ImGuiCond_Always);
+	ImGuiWindowFlags hostFlags =
+		ImGuiWindowFlags_NoTitleBar |
+		ImGuiWindowFlags_NoResize |
+		ImGuiWindowFlags_NoMove |
+		ImGuiWindowFlags_NoCollapse |
+		ImGuiWindowFlags_NoSavedSettings |
+		ImGuiWindowFlags_NoBackground |
+		ImGuiWindowFlags_NoFocusOnAppearing |
+		ImGuiWindowFlags_AlwaysVerticalScrollbar;
+
+	if (ImGui::Begin("##CS16AllTimeRows", NULL, hostFlags))
 	{
-		ImDrawList* childDraw = ImGui::GetWindowDrawList();
-		float rowH = 36.0f * scale;
-		float rowGap = 4.0f * scale;
-		float curRowY = ImGui::GetCursorScreenPos().y;
-		float childW = ImGui::GetWindowWidth() - 16.0f * scale;
+		ImDrawList* dl = ImGui::GetWindowDrawList();
+		float rowH = floorf(38.0f * s);
+		float rowW = innerW - scrollbarReserve;
+		float startY = ImGui::GetCursorScreenPos().y;
+		float curRowY = startY;
 
-		for (size_t i = 0; i < allPlayers.size(); i++)
-		{
-			const AllTimePlayerEntry& entry = allPlayers[i];
-			bool isLocal = false;
-			if (localInfo.name && localInfo.name[0])
-			{
-				if (entry.steamId != 0 && localInfo.m_nSteamID != 0 && entry.steamId == localInfo.m_nSteamID)
-					isLocal = true;
-				else if (!stricmp(entry.name, localInfo.name))
-					isLocal = true;
-			}
+		float avSize = floorf(rowH - 10.0f * s);
+		if (avSize > floorf(28.0f * s)) avSize = floorf(28.0f * s);
 
-			float kd = (entry.deaths == 0) ? (float)entry.kills : ((float)entry.kills / (float)entry.deaths);
-			int hsPct = (entry.kills == 0) ? 0 : (entry.headshots * 100 / entry.kills);
-			if (hsPct > 100) hsPct = 100;
-			int knifePct = (entry.kills == 0) ? 0 : (entry.knifeKills * 100 / entry.kills);
-			if (knifePct > 100) knifePct = 100;
-
-			ImVec2 rMin(cardX + 14.0f * scale, curRowY);
-			ImVec2 rMax(cardX + 14.0f * scale + childW, curRowY + rowH);
-
-			if (isLocal)
-			{
-				// CS2 Amber Gold gradient pill for local player
-				childDraw->AddRectFilledMultiColor(rMin, rMax,
-					IM_COL32(195, 150, 40, 200), IM_COL32(115, 88, 22, 160),
-					IM_COL32(115, 88, 22, 160), IM_COL32(195, 150, 40, 200));
-				childDraw->AddRect(rMin, rMax, IM_COL32(255, 215, 90, 230), 6.0f * scale, 0, 1.5f * scale);
-			}
-			else if (i == 0)
-			{
-				// Rank 1 Gold Glow
-				childDraw->AddRectFilled(rMin, rMax, IM_COL32(50, 42, 20, 180), 6.0f * scale);
-				childDraw->AddRect(rMin, rMax, IM_COL32(245, 197, 66, 160), 6.0f * scale, 0, 1.0f);
-			}
-			else if (i == 1)
-			{
-				// Rank 2 Silver Glow
-				childDraw->AddRectFilled(rMin, rMax, IM_COL32(36, 42, 54, 180), 6.0f * scale);
-				childDraw->AddRect(rMin, rMax, IM_COL32(212, 223, 238, 140), 6.0f * scale, 0, 1.0f);
-			}
-			else if (i == 2)
-			{
-				// Rank 3 Bronze Glow
-				childDraw->AddRectFilled(rMin, rMax, IM_COL32(45, 34, 25, 180), 6.0f * scale);
-				childDraw->AddRect(rMin, rMax, IM_COL32(205, 127, 50, 140), 6.0f * scale, 0, 1.0f);
-			}
-			else
-			{
-				ImU32 rBg = (i % 2 == 0) ? IM_COL32(22, 28, 40, 160) : IM_COL32(17, 21, 30, 160);
-				childDraw->AddRectFilled(rMin, rMax, rBg, 6.0f * scale);
-			}
-
-			float rowTextY = curRowY + (rowH - (fRow ? fRow->FontSize : 15.0f)) * 0.5f;
-
-			// Rank Badge
-			char szRank[32];
-			ImU32 colRank = IM_COL32(160, 175, 200, 220);
-			if (i == 0) { snprintf(szRank, sizeof(szRank), "#1 [TOP]"); colRank = IM_COL32(245, 197, 66, 255); }
-			else if (i == 1) { snprintf(szRank, sizeof(szRank), "#2 [TOP]"); colRank = IM_COL32(212, 223, 238, 255); }
-			else if (i == 2) { snprintf(szRank, sizeof(szRank), "#3 [TOP]"); colRank = IM_COL32(205, 127, 50, 255); }
-			else { snprintf(szRank, sizeof(szRank), "#%zu", i + 1); }
-
-			if (fRow)
-			{
-				childDraw->AddText(fRow, fRow->FontSize, ImVec2(cRankX, rowTextY), colRank, szRank);
-			}
-
-			// Avatar & Nickname: NO ICON for non-steam / bots
-			float nameX = cPlayerX;
-			if (entry.steamId != 0)
-			{
-				GLuint avTex = ValorantHUD_GetAvatarBySteamID(entry.steamId);
-				if (avTex != 0)
-				{
-					float avH = rowH - 8.0f * scale;
-					float avY = curRowY + 4.0f * scale;
-					childDraw->AddImageRounded((ImTextureID)(intptr_t)avTex,
-						ImVec2(nameX, avY), ImVec2(nameX + avH, avY + avH),
-						ImVec2(0, 0), ImVec2(1, 1), IM_COL32(255, 255, 255, 255), 4.0f * scale);
-					childDraw->AddRect(ImVec2(nameX, avY), ImVec2(nameX + avH, avY + avH),
-						IM_COL32(255, 255, 255, 60), 4.0f * scale);
-					nameX += avH + 8.0f * scale;
-				}
-			}
-
-			char dispName[64];
-			if (isLocal)
-				snprintf(dispName, sizeof(dispName), "> %s < (ВЫ)", entry.name);
-			else
-				snprintf(dispName, sizeof(dispName), "%s", entry.name);
-
-			ImU32 colName = isLocal ? IM_COL32(255, 245, 175, 255) : IM_COL32(240, 244, 250, 240);
-			if (fRow)
-			{
-				childDraw->AddText(fRow, fRow->FontSize, ImVec2(nameX, rowTextY), colName, dispName);
-			}
-
-			// Digits
-			char szK[16], szD[16], szKD[16], szHS[16], szKnife[16];
-			snprintf(szK, sizeof(szK), "%d", entry.kills);
-			snprintf(szD, sizeof(szD), "%d", entry.deaths);
-			snprintf(szKD, sizeof(szKD), "%.2f", kd);
-			snprintf(szHS, sizeof(szHS), "%d%%", hsPct);
-			snprintf(szKnife, sizeof(szKnife), "%d%%", knifePct);
-
-			ImU32 colKD = (kd >= 1.0f) ? (isLocal ? IM_COL32(255, 245, 175, 255) : IM_COL32(80, 230, 130, 240)) : IM_COL32(180, 185, 200, 200);
-
-			if (fDigits)
-			{
-				childDraw->AddText(fDigits, fDigits->FontSize, ImVec2(cKX + 10.0f * scale, rowTextY), isLocal ? IM_COL32(255, 245, 175, 255) : IM_COL32(235, 238, 245, 240), szK);
-				childDraw->AddText(fDigits, fDigits->FontSize, ImVec2(cDX + 10.0f * scale, rowTextY), IM_COL32(180, 185, 200, 200), szD);
-				childDraw->AddText(fDigits, fDigits->FontSize, ImVec2(cKDX + 10.0f * scale, rowTextY), colKD, szKD);
-				childDraw->AddText(fDigits, fDigits->FontSize, ImVec2(cHSX + 10.0f * scale, rowTextY), IM_COL32(0, 240, 215, 240), szHS);
-				childDraw->AddText(fDigits, fDigits->FontSize, ImVec2(cKnifeX + 10.0f * scale, rowTextY), IM_COL32(255, 180, 80, 240), szKnife);
-			}
-
-			curRowY += rowH + rowGap;
-			ImGui::SetCursorPosY(ImGui::GetCursorPosY() + rowH + rowGap);
-		}
+		float rowSz = fRow ? fRow->FontSize : (16.5f * s);
+		float boldSz = fRowBold ? fRowBold->FontSize : (16.5f * s);
+		float smallSz = fSmall ? fSmall->FontSize : (13.5f * s);
 
 		if (allPlayers.empty())
 		{
 			if (fRow)
 			{
-				childDraw->AddText(fRow, fRow->FontSize, ImVec2(cardX + 30.0f * scale, curRowY + 20.0f * scale),
-					IM_COL32(160, 175, 200, 220), "Статистика пуста. Делайте фраги на сервере, чтобы попасть в таблицу лидеров!");
+				const char* emptyMsg = "Статистика пуста. Делайте фраги на сервере, чтобы попасть в таблицу лидеров.";
+				DrawTextCentered(dl, fRow, rowSz, childX + rowW * 0.5f, childY + (childH - rowSz) * 0.5f, CS16Col::TextMuted, emptyMsg);
 			}
+			ImGui::Dummy(ImVec2(rowW, childH));
+		}
+		else
+		{
+			for (size_t i = 0; i < allPlayers.size(); i++)
+			{
+				const AllTimePlayerEntry& entry = allPlayers[i];
+				bool isLocal = false;
+				if (localInfo.name && localInfo.name[0])
+				{
+					if (entry.steamId != 0 && localInfo.m_nSteamID != 0 && entry.steamId == localInfo.m_nSteamID)
+						isLocal = true;
+					else if (!stricmp(entry.name, localInfo.name))
+						isLocal = true;
+				}
+
+				int safeK = (entry.kills > 0) ? entry.kills : 0;
+				float kd = (entry.deaths <= 0) ? (float)safeK : ((float)safeK / (float)entry.deaths);
+				int hsPct = (safeK <= 0) ? 0 : (entry.headshots * 100 / safeK);
+				if (hsPct > 100) hsPct = 100;
+				int knifePct = (safeK <= 0) ? 0 : (entry.knifeKills * 100 / safeK);
+				if (knifePct > 100) knifePct = 100;
+
+				float rY0 = floorf(curRowY);
+				float rY1 = floorf(curRowY + rowH);
+
+				if (isLocal)
+				{
+					dl->AddRectFilled(ImVec2(innerX, rY0), ImVec2(innerX + rowW, rY1), CS16Col::BgRowLocal);
+					dl->AddRectFilled(ImVec2(innerX, rY0), ImVec2(innerX + floorf(4.0f * s), rY1), CS16Col::BorderGold);
+					dl->AddRect(ImVec2(innerX + 1.0f, rY0), ImVec2(innerX + rowW - 1.0f, rY1 - 1.0f), CS16Col::BorderGold, 0.0f, 0, 1.0f);
+				}
+				else if (i == 0)
+				{
+					dl->AddRectFilled(ImVec2(innerX, rY0), ImVec2(innerX + rowW, rY1), CS16Col::BgRowTop1);
+				}
+				else if (i == 1)
+				{
+					dl->AddRectFilled(ImVec2(innerX, rY0), ImVec2(innerX + rowW, rY1), CS16Col::BgRowTop2);
+				}
+				else if (i == 2)
+				{
+					dl->AddRectFilled(ImVec2(innerX, rY0), ImVec2(innerX + rowW, rY1), CS16Col::BgRowTop3);
+				}
+				else
+				{
+					dl->AddRectFilled(ImVec2(innerX, rY0), ImVec2(innerX + rowW, rY1), (i % 2 == 0) ? CS16Col::BgRowEven : CS16Col::BgRowOdd);
+				}
+
+				if (!isLocal)
+					dl->AddRectFilled(ImVec2(innerX, rY1 - 1.0f), ImVec2(innerX + rowW, rY1), CS16Col::LineRow);
+
+				dl->AddRectFilled(ImVec2(innerX + rankW, rY0), ImVec2(innerX + rankW + 1.0f, rY1), CS16Col::LineCol);
+				dl->AddRectFilled(ImVec2(statsDivX, rY0), ImVec2(statsDivX + 1.0f, rY1), CS16Col::LineCol);
+
+				float rowCenterY = (rY0 + rY1) * 0.5f;
+				float textY = floorf(rowCenterY - rowSz * 0.5f);
+				float boldTextY = floorf(rowCenterY - boldSz * 0.5f);
+				float smallTextY = floorf(rowCenterY - smallSz * 0.5f);
+
+				char szRank[24];
+				snprintf(szRank, sizeof(szRank), "#%zu", i + 1);
+				ImU32 colRank = isLocal ? CS16Col::TextLocal :
+				                (i == 0) ? CS16Col::TextRank1 :
+				                (i == 1) ? CS16Col::TextRank2 :
+				                (i == 2) ? CS16Col::TextRank3 :
+				                           CS16Col::TextMuted;
+				DrawTextCentered(dl, fRowBold, boldSz, rankCenterX, boldTextY, colRank, szRank);
+
+				float nameStartX = playerColX;
+				if (hasAnyAvatar)
+				{
+					if (entry.steamId != 0)
+					{
+						GLuint avTex = ValorantHUD_GetAvatarBySteamID(entry.steamId);
+						if (avTex != 0)
+						{
+							float avY = floorf(rowCenterY - avSize * 0.5f);
+							dl->AddImage((ImTextureID)(intptr_t)avTex,
+								ImVec2(playerColX, avY), ImVec2(playerColX + avSize, avY + avSize),
+								ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f), IM_COL32(255, 255, 255, 255));
+							dl->AddRect(ImVec2(playerColX, avY), ImVec2(playerColX + avSize, avY + avSize),
+								isLocal ? CS16Col::BorderGold : CS16Col::BorderDark, 0.0f, 0, 1.0f);
+						}
+					}
+					nameStartX = playerColX + avSize + floorf(10.0f * s);
+				}
+
+				char dispName[64];
+				strncpy(dispName, entry.name, sizeof(dispName) - 1);
+				dispName[sizeof(dispName) - 1] = '\0';
+
+				ImFont* fNameUse = isLocal ? fRowBold : fRow;
+				float nameSz = isLocal ? boldSz : rowSz;
+				float nameY = isLocal ? boldTextY : textY;
+				const char* localTag = "[ВЫ]";
+				float tagReserve = (isLocal && fSmall) ? (fSmall->CalcTextSizeA(smallSz, FLT_MAX, 0.0f, localTag).x + 12.0f * s) : 0.0f;
+				TruncateTextUTF8(fNameUse, nameSz, dispName, sizeof(dispName), (playerMaxX - nameStartX) - tagReserve);
+
+				if (fNameUse)
+				{
+					dl->AddText(fNameUse, nameSz, ImVec2(nameStartX + 1.0f, nameY + 1.0f), IM_COL32(18, 22, 14, 150), dispName);
+					dl->AddText(fNameUse, nameSz, ImVec2(nameStartX, nameY), isLocal ? CS16Col::TextLocal : CS16Col::TextMain, dispName);
+					if (isLocal && fSmall)
+					{
+						ImVec2 nSz = fNameUse->CalcTextSizeA(nameSz, FLT_MAX, 0.0f, dispName);
+						dl->AddText(fSmall, smallSz, ImVec2(floorf(nameStartX + nSz.x + 10.0f * s), smallTextY), CS16Col::TextGold, localTag);
+					}
+				}
+
+				char szK[16], szD[16], szKD[16], szHS[16], szKnife[16];
+				snprintf(szK, sizeof(szK), "%d", entry.kills);
+				snprintf(szD, sizeof(szD), "%d", entry.deaths);
+				snprintf(szKD, sizeof(szKD), "%.2f", kd);
+				snprintf(szHS, sizeof(szHS), "%d%%", hsPct);
+				snprintf(szKnife, sizeof(szKnife), "%d%%", knifePct);
+
+				ImU32 colKD    = isLocal ? CS16Col::TextLocal : ((kd >= 1.0f) ? CS16Col::TextKDGood : CS16Col::TextKDLow);
+				ImU32 colHS    = isLocal ? CS16Col::TextLocal : ((hsPct > 0) ? CS16Col::TextHS : CS16Col::TextDim);
+				ImU32 colKnife = isLocal ? CS16Col::TextLocal : ((knifePct > 0) ? CS16Col::TextKnife : CS16Col::TextDim);
+
+				DrawTextRight(dl, fRowBold, boldSz, rK,     boldTextY, isLocal ? CS16Col::TextLocal : CS16Col::TextMain, szK);
+				DrawTextRight(dl, fRow,     rowSz,  rD,     textY,     isLocal ? CS16Col::TextLocal : CS16Col::TextMuted, szD);
+				DrawTextRight(dl, fRowBold, boldSz, rKD,    boldTextY, colKD, szKD);
+				DrawTextRight(dl, fRow,     rowSz,  rHS,    textY,     colHS, szHS);
+				DrawTextRight(dl, fRow,     rowSz,  rKnife, textY,     colKnife, szKnife);
+
+				curRowY += rowH;
+			}
+			// Register full scrollable height cleanly so mouse-wheel scrolling works accurately for any count
+			ImGui::Dummy(ImVec2(rowW, (float)allPlayers.size() * rowH));
 		}
 	}
-	ImGui::EndChild();
+	ImGui::End();
+	ImGui::PopStyleVar(5);
+	ImGui::PopStyleColor(7);
+}
 
-	// 6. Bottom Footer
-	float footY = cardY + cardH - footerH;
-	drawList->AddLine(ImVec2(cardX + 16.0f * scale, footY), ImVec2(cardX + cardW - 16.0f * scale, footY),
-		IM_COL32(255, 255, 255, 25), 1.0f);
+void DrawCS2AllTimeScoreboard(float screenW, float screenH, float scale, float curTime)
+{
+	(void)scale;
+	(void)curTime;
 
-	// Pill Button [ ЗАКРЫТЬ [ESC / TAB] ]
-	float btnW = 190.0f * scale;
-	float btnH = 32.0f * scale;
-	ImVec2 btnMin(cardX + 22.0f * scale, footY + (footerH - btnH) * 0.5f);
-	ImVec2 btnMax(btnMin.x + btnW, btnMin.y + btnH);
-	bool btnHovered = (mousePos.x >= btnMin.x && mousePos.x <= btnMax.x && mousePos.y >= btnMin.y && mousePos.y <= btnMax.y);
+	ImDrawList* drawList = ImGui::GetBackgroundDrawList();
+	float s = GetScoreboardScale(screenH);
+	float t = (s >= 1.45f) ? 2.0f : 1.0f;
 
-	drawList->AddRectFilled(btnMin, btnMax, btnHovered ? IM_COL32(0, 245, 212, 190) : IM_COL32(32, 40, 56, 220), 6.0f * scale);
-	drawList->AddRect(btnMin, btnMax, btnHovered ? IM_COL32(100, 255, 230, 255) : IM_COL32(0, 245, 212, 120), 6.0f * scale, 0, 1.0f);
+	// 1. Clean full-screen backdrop
+	DrawScoreboardBackdrop(drawList, screenW, screenH, s);
 
-	if (fHeader)
+	// 2. Accurate scaled mouse position for hover/click hit-testing
+	ImVec2 mousePos = GetScaledMousePos(screenW, screenH);
+	bool mouseClicked = ImGui::IsMouseClicked(ImGuiMouseButton_Left);
+
+	ImFont* fTitle  = g_pFontSBTitle  ? g_pFontSBTitle  : (g_pFontCS2Title  ? g_pFontCS2Title  : g_pFontMediumBold);
+	ImFont* fTab    = g_pFontSBTab    ? g_pFontSBTab    : (g_pFontCS2Header ? g_pFontCS2Header : g_pFontSmall);
+	ImFont* fHeader = g_pFontSBHeader ? g_pFontSBHeader : (g_pFontCS2Header ? g_pFontCS2Header : g_pFontTiny);
+	ImFont* fSmall  = g_pFontSBSmall  ? g_pFontSBSmall  : (g_pFontCS2Sub    ? g_pFontCS2Sub    : g_pFontSmall);
+
+	// 3. Matching classic CS 1.6 olive window dimensions
+	float maxW = screenW - 48.0f * s;
+	if (maxW > screenW * 0.92f) maxW = screenW * 0.92f;
+	float panelW = floorf(1160.0f * s);
+	if (panelW > maxW) panelW = floorf(maxW);
+
+	float panelH = floorf(740.0f * s);
+	if (panelH > screenH - 56.0f * s) panelH = floorf(screenH - 56.0f * s);
+
+	float panelX = floorf((screenW - panelW) * 0.5f);
+	float panelY = floorf((screenH - panelH) * 0.5f);
+
+	float pad        = floorf(12.0f * s);
+	float titleH     = floorf(38.0f * s);
+	float tabAreaH   = floorf(34.0f * s);
+	float colHeaderH = floorf(34.0f * s);
+	float footerH    = floorf(52.0f * s);
+
+	// Outer drop shadow & raised olive dialog box
+	drawList->AddRectFilled(
+		ImVec2(panelX + floorf(4.0f * s), panelY + floorf(5.0f * s)),
+		ImVec2(panelX + panelW + floorf(4.0f * s), panelY + panelH + floorf(5.0f * s)),
+		IM_COL32(0, 0, 0, 140));
+	drawList->AddRect(
+		ImVec2(panelX - 1.0f, panelY - 1.0f),
+		ImVec2(panelX + panelW + 1.0f, panelY + panelH + 1.0f),
+		CS16Col::BorderOuter, 0.0f, 0, 1.0f);
+	DrawCS16BevelBox(drawList, panelX, panelY, panelX + panelW, panelY + panelH, CS16Col::BgPanel, false, s);
+
+	// 4. Title bar
+	drawList->AddRectFilled(
+		ImVec2(panelX + t, panelY + t),
+		ImVec2(panelX + panelW - t, panelY + titleH),
+		CS16Col::BgTitle);
+
+	float iconSz = floorf(15.0f * s);
+	DrawCS16WindowIcon(drawList, panelX + pad + 2.0f * s, panelY + (titleH - iconSz) * 0.5f, iconSz);
+
+	const char* titleText = s_bAllTimeModalShowMatchTab ? "Таблица счёта — Текущий матч" : "Таблица лидеров — За всё время";
+	if (fTitle)
 	{
-		const char* btnText = "ЗАКРЫТЬ [ESC / TAB]";
-		ImVec2 bSz = fHeader->CalcTextSizeA(fHeader->FontSize, FLT_MAX, 0.0f, btnText);
-		drawList->AddText(fHeader, fHeader->FontSize,
-			ImVec2(btnMin.x + (btnW - bSz.x) * 0.5f, btnMin.y + (btnH - bSz.y) * 0.5f),
-			btnHovered ? IM_COL32(10, 14, 22, 255) : IM_COL32(240, 245, 255, 240), btnText);
+		float tx = floorf(panelX + pad + iconSz + 10.0f * s);
+		float ty = floorf(panelY + (titleH - fTitle->FontSize) * 0.5f);
+		drawList->AddText(fTitle, fTitle->FontSize, ImVec2(tx + 1.0f, ty + 1.0f), IM_COL32(18, 22, 14, 180), titleText);
+		drawList->AddText(fTitle, fTitle->FontSize, ImVec2(tx, ty), CS16Col::TextMain, titleText);
 	}
 
+	// Interactive [X] Close button
+	float closeSz = floorf(22.0f * s);
+	ImVec2 closeMin(floorf(panelX + panelW - pad - closeSz), floorf(panelY + (titleH - closeSz) * 0.5f));
+	ImVec2 closeMax(closeMin.x + closeSz, closeMin.y + closeSz);
+	bool closeHovered = IsPointInRect(mousePos, closeMin, closeMax);
+	DrawCS16CloseButton(drawList, closeMin, closeMax, closeHovered, s);
+	if (closeHovered && mouseClicked)
+	{
+		s_bAllTimeModalShowMatchTab = false;
+		ValorantHUD_CloseAllTimeScoreboard();
+		return;
+	}
+
+	// 5. Interactive Classic CS 1.6 Tab Strip
+	float bodyX = panelX + pad;
+	float bodyW = panelW - pad * 2.0f;
+	float bodyTopY = panelY + titleH + tabAreaH;
+	float bodyBotY = panelY + panelH - floorf(pad * 0.6f);
+	DrawCS16BevelBox(drawList, bodyX, bodyTopY, bodyX + bodyW, bodyBotY, CS16Col::BgPanel, false, s);
+
+	const std::vector<AllTimePlayerEntry>& allPlayers = ValorantStats_GetAllTimePlayers();
+	char tab2Label[64];
+	if (!allPlayers.empty())
+		snprintf(tab2Label, sizeof(tab2Label), "За всё время (%zu)", allPlayers.size());
+	else
+		snprintf(tab2Label, sizeof(tab2Label), "За всё время");
+
+	float tab1W = floorf(190.0f * s);
+	float tab2W = floorf(210.0f * s);
+	float tabYTop = panelY + titleH + floorf(3.0f * s);
+	ImVec2 tab1Min(bodyX, tabYTop);
+	ImVec2 tab1Max(bodyX + tab1W, bodyTopY);
+	ImVec2 tab2Min(bodyX + tab1W + floorf(3.0f * s), tabYTop);
+	ImVec2 tab2Max(tab2Min.x + tab2W, bodyTopY);
+
+	bool tab1Hov = !s_bAllTimeModalShowMatchTab && IsPointInRect(mousePos, tab1Min, tab1Max);
+	bool tab2Hov =  s_bAllTimeModalShowMatchTab && IsPointInRect(mousePos, tab2Min, tab2Max);
+	if (tab1Hov && mouseClicked) s_bAllTimeModalShowMatchTab = true;
+	if (tab2Hov && mouseClicked) s_bAllTimeModalShowMatchTab = false;
+
+	DrawCS16Tab(drawList, fTab, fTab ? fTab->FontSize : 15.0f * s, tab1Min.x, tabYTop, tab1W, bodyTopY, "Текущий матч", s_bAllTimeModalShowMatchTab, tab1Hov, s);
+	DrawCS16Tab(drawList, fTab, fTab ? fTab->FontSize : 15.0f * s, tab2Min.x, tabYTop, tab2W, bodyTopY, tab2Label, !s_bAllTimeModalShowMatchTab, tab2Hov, s);
+
+	// 6. Active Tab Table Content
+	float listX = bodyX + pad;
+	float listY = bodyTopY + pad;
+	float listW = bodyW - pad * 2.0f;
+	float listH = bodyBotY - listY - footerH - floorf(8.0f * s);
+
+	if (s_bAllTimeModalShowMatchTab)
+	{
+		std::vector<CS2MatchPlayer> players;
+		int localIdx = 0;
+		bool hasAnyAvatar = false;
+		GatherMatchPlayers(players, localIdx, hasAnyAvatar);
+
+		float mRowH = floorf(37.0f * s);
+		float mMaxRowsH = listH - colHeaderH - t * 2.0f;
+		if (!players.empty() && (float)players.size() * mRowH > mMaxRowsH)
+		{
+			mRowH = floorf(mMaxRowsH / (float)players.size());
+			if (mRowH < floorf(23.0f * s)) mRowH = floorf(23.0f * s);
+		}
+		DrawCS16MatchTable(drawList, players, hasAnyAvatar, listX, listY, listW, listH, colHeaderH, mRowH, s);
+	}
+	else
+	{
+		DrawCS16AllTimeTable(listX, listY, listW, listH, colHeaderH, s);
+	}
+
+	// 7. Etched divider + Footer with classic CS 1.6 "Закрыть" button
+	float footY = listY + listH + floorf(6.0f * s);
+	DrawCS16EtchedHLine(drawList, listX, listX + listW, footY, s);
+
+	float footCenterY = footY + (bodyBotY - footY) * 0.5f;
+	if (fSmall)
+	{
+		const char* noteText = s_bAllTimeModalShowMatchTab
+			? "Нажмите «За всё время», чтобы вернуться к рейтингу"
+			: "Учитываются только реальные игроки  •  Боты исключены  •  stats_alltime.json";
+		drawList->AddText(fSmall, fSmall->FontSize,
+			ImVec2(listX, floorf(footCenterY - fSmall->FontSize * 0.5f)),
+			CS16Col::TextMuted, noteText);
+	}
+
+	float btnW = floorf(196.0f * s);
+	float btnH = floorf(32.0f * s);
+	ImVec2 btnMin(floorf(listX + listW - btnW), floorf(footCenterY - btnH * 0.5f));
+	ImVec2 btnMax(btnMin.x + btnW, btnMin.y + btnH);
+	bool btnHovered = IsPointInRect(mousePos, btnMin, btnMax);
+
+	DrawCS16Button(drawList, fHeader, fHeader ? fHeader->FontSize : 13.5f * s, btnMin, btnMax, "Закрыть  [ESC / TAB]", btnHovered, true, s);
 	if (btnHovered && mouseClicked)
 	{
+		s_bAllTimeModalShowMatchTab = false;
 		ValorantHUD_CloseAllTimeScoreboard();
-	}
-
-	// Auto-save notification note
-	if (fSub)
-	{
-		const char* noteText = "Данные сохраняются автономно в stats_alltime.json";
-		drawList->AddText(fSub, fSub->FontSize, ImVec2(cardX + 230.0f * scale, footY + (footerH - fSub->FontSize) * 0.5f),
-			IM_COL32(140, 155, 180, 200), noteText);
 	}
 }
 
@@ -3430,6 +4011,7 @@ void ValorantRender_Draw(float time)
 
 	ImGui_ImplOpenGL2_NewFrame();
 	ImGui_ImplWin32_NewFrame();
+	ImGui::GetIO().DisplaySize = ImVec2((float)scrinfo.iWidth, (float)scrinfo.iHeight);
 	ImGui::NewFrame();
 
 	if (ValorantEndScreen_IsActive())
@@ -3497,13 +4079,17 @@ void ValorantRender_Draw(float time)
 		DrawCS2MatchScoreboard(drawList, screenW, screenH, scale, curTime);
 	}
 
-	// 9. CS2 All-Time Leaderboard (when double-tapped TAB)
+	// 9. CS 1.6 Classic All-Time Leaderboard (when double-tapped TAB)
 	if (g_bAllTimeScoreboardOpen)
 	{
 		float screenW = (float)scrinfo.iWidth;
 		float screenH = (float)scrinfo.iHeight;
 		float curTime = gEngfuncs.GetClientTime();
 		DrawCS2AllTimeScoreboard(screenW, screenH, scale, curTime);
+	}
+	else
+	{
+		s_bAllTimeModalShowMatchTab = false;
 	}
 
 	// Render GUI settings menu (if open) within the active ImGui frame before ImGui::Render()
