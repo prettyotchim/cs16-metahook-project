@@ -588,11 +588,15 @@ void DrawTab_Skins(float scale, bool* pbWaitingInspectBind)
         float rotGap = 6.0f * scale;
         float slotRowH = 24.0f * scale;
         float slotRowSp = 4.0f * scale;
+        float killTriggerGap = 3.0f * scale;
+        float killTriggerRowH = 22.0f * scale;
         float orderRowH = 24.0f * scale;
         float rotExtraH = 0.0f;
         if (slotRowCount > 0)
         {
             rotExtraH = rotGap + (float)slotRowCount * slotRowH + (float)(slotRowCount - 1) * slotRowSp + rotGap + orderRowH;
+            if (bAutoKill)
+                rotExtraH += killTriggerGap + killTriggerRowH;
         }
 
         float divGap = 8.0f * scale;
@@ -1016,8 +1020,8 @@ void DrawTab_Skins(float scale, bool* pbWaitingInspectBind)
                 }
                 if (ImGui::IsItemHovered())
                 {
-                    ImGui::SetTooltip("%s", Loc("Динамически менять скин сразу после убийства врага",
-                                                "Dynamically rotate skin immediately after getting a kill"));
+                    ImGui::SetTooltip("%s", Loc("Менять скин при доставании оружия после убийства",
+                                                "Rotate skin on next weapon draw after getting a kill"));
                 }
                 ImGui::EndTable();
             }
@@ -1081,7 +1085,51 @@ void DrawTab_Skins(float scale, bool* pbWaitingInspectBind)
                 {
                     bRotConfigChanged = true;
                 }
-                curY += slotRowH;
+                float killRowBottomY = curY + slotRowH;
+                curY += slotRowH + killTriggerGap;
+
+                // Sub-row visually anchored to the Kill row via an L-connector bracket
+                float subLblW = 58.0f * scale;
+                float subGap = 5.0f * scale;
+                float subSegW = ImMax(80.0f * scale, insideW - subLblW - subGap);
+                bool bKillAny = (g_MasterSettings.skin_rot_kill_any != 0);
+
+                float branchX = divPos.x + 12.0f * scale;
+                float branchTopY = killRowBottomY - 3.0f * scale;
+                float branchMidY = curY + killTriggerRowH * 0.5f;
+                float branchEndX = divPos.x + subLblW - 2.0f * scale;
+                ImVec4 connCol = bKillAny ? p.Accent : p.LineSoft;
+                ImU32 connU32 = ImGui::GetColorU32(connCol);
+                fdl->AddLine(ImVec2(branchX, branchTopY), ImVec2(branchX, branchMidY), connU32, ImMax(1.0f, 1.3f * scale));
+                fdl->AddLine(ImVec2(branchX, branchMidY), ImVec2(branchEndX, branchMidY), connU32, ImMax(1.0f, 1.3f * scale));
+                fdl->AddCircleFilled(ImVec2(branchEndX, branchMidY), 2.0f * scale, connU32);
+
+                ImGui::SetCursorScreenPos(ImVec2(divPos.x + subLblW + subGap, curY));
+                const char* killTrigItems[2] = {
+                    Loc("Тем же оружием", "Kill weapon"),
+                    Loc("Любой килл", "Any kill")
+                };
+                ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+                ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+                if (ImGui::BeginChild("##rot_kill_trig_box", ImVec2(subSegW, killTriggerRowH), ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse))
+                {
+                    if (Tac_Segmented("##skin_rot_kill_any", &g_MasterSettings.skin_rot_kill_any, killTrigItems, 2, killTriggerRowH / scale))
+                    {
+                        bRotConfigChanged = true;
+                    }
+                    if (ImGui::IsWindowHovered())
+                    {
+                        ImGui::SetTooltip("%s", Loc(
+                            "Тем же оружием — скин сменится только у оружия, которым сделан килл.\n"
+                            "Любой килл — любое убийство запускает смену для всех выбранных слотов (при доставании).",
+                            "Kill weapon — only the weapon used for the kill rotates.\n"
+                            "Any kill — any kill queues a rotation for all selected slots (on next draw)."));
+                    }
+                }
+                ImGui::EndChild();
+                ImGui::PopStyleColor();
+                ImGui::PopStyleVar();
+                curY += killTriggerRowH;
             }
 
             curY += rotGap;

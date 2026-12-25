@@ -28,6 +28,7 @@ struct MasterMenuSettings g_MasterSettings = {
     false,                   // auto_kill_skins
     7,                       // skin_rot_deploy_slots (Rifles|Pistols|Knives)
     7,                       // skin_rot_kill_slots (Rifles|Pistols|Knives)
+    0,                       // skin_rot_kill_any (0 = Kill weapon only, 1 = Any kill)
     0,                       // skin_rot_order (0 = Sequential, 1 = Random)
     0,                       // selected_skin_cat
     0,                       // selected_skin_idx
@@ -698,10 +699,11 @@ void MasterMenu_SendSkinRotationConfig(void)
     gEngfuncs.pfnClientCmd(cmd);
     snprintf(cmd, sizeof(cmd), "amx_skin_autokill %d\n", g_MasterSettings.auto_kill_skins ? 1 : 0);
     gEngfuncs.pfnClientCmd(cmd);
-    snprintf(cmd, sizeof(cmd), "amx_skin_rot_config %d %d %d\n",
+    snprintf(cmd, sizeof(cmd), "amx_skin_rot_config %d %d %d %d\n",
              g_MasterSettings.skin_rot_deploy_slots & 7,
              g_MasterSettings.skin_rot_kill_slots & 7,
-             g_MasterSettings.skin_rot_order ? 1 : 0);
+             g_MasterSettings.skin_rot_order ? 1 : 0,
+             g_MasterSettings.skin_rot_kill_any ? 1 : 0);
     gEngfuncs.pfnClientCmd(cmd);
 }
 
@@ -3101,6 +3103,7 @@ void MasterMenu_SaveConfig(void)
     fprintf(fp, "auto_kill=%d\n", g_MasterSettings.auto_kill_skins ? 1 : 0);
     fprintf(fp, "rot_deploy_slots=%d\n", g_MasterSettings.skin_rot_deploy_slots & 7);
     fprintf(fp, "rot_kill_slots=%d\n", g_MasterSettings.skin_rot_kill_slots & 7);
+    fprintf(fp, "rot_kill_any=%d\n", g_MasterSettings.skin_rot_kill_any ? 1 : 0);
     fprintf(fp, "rot_order=%d\n", g_MasterSettings.skin_rot_order ? 1 : 0);
     fprintf(fp, "selected_category=%d\n", g_MasterSettings.selected_skin_cat);
     fprintf(fp, "selected_index=%d\n", g_MasterSettings.selected_skin_idx);
@@ -3252,6 +3255,8 @@ void MasterMenu_LoadConfig(void)
                     g_MasterSettings.skin_rot_deploy_slots = atoi(startVal) & 7;
                 else if (!strcmp(key, "rot_kill_slots"))
                     g_MasterSettings.skin_rot_kill_slots = atoi(startVal) & 7;
+                else if (!strcmp(key, "rot_kill_any"))
+                    g_MasterSettings.skin_rot_kill_any = (atoi(startVal) != 0) ? 1 : 0;
                 else if (!strcmp(key, "rot_order"))
                     g_MasterSettings.skin_rot_order = (atoi(startVal) != 0) ? 1 : 0;
                 else if (!strcmp(key, "selected_category"))

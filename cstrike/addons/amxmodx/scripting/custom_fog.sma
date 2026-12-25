@@ -118,6 +118,7 @@ new bool:g_bAutoDeploySkins[33];
 new bool:g_bAutoKillSkins[33];
 new g_iRotDeploySlots[33];
 new g_iRotKillSlots[33];
+new bool:g_bRotKillAny[33];
 new g_iRotOrder[33]; // 0 = sequential, 1 = random (no immediate repeat)
 new Array:g_aSkinPool[33][NUM_SKIN_WEAPONS];
 new bool:g_bPoolConfigured[33][NUM_SKIN_WEAPONS];
@@ -574,6 +575,7 @@ stock LoadAndApplyPlayerSettings(id, bool:bApplyWeaponSkin) {
     g_bAutoKillSkins[id]   = false;
     g_iRotDeploySlots[id]  = 7;
     g_iRotKillSlots[id]    = 7;
+    g_bRotKillAny[id]      = false;
     g_iRotOrder[id]        = 0;
     for (new w = 0; w < NUM_SKIN_WEAPONS; w++) {
         g_bPoolConfigured[id][w] = false;
@@ -630,6 +632,9 @@ stock LoadAndApplyPlayerSettings(id, bool:bApplyWeaponSkin) {
         formatex(szKey, charsmax(szKey), "%s_skin_rot_kill_slots", szAuthID);
         if (nvault_get(g_hVault, szKey, szRotVal, charsmax(szRotVal)))
             g_iRotKillSlots[id] = clamp(str_to_num(szRotVal), 0, 7);
+        formatex(szKey, charsmax(szKey), "%s_skin_rot_kill_any", szAuthID);
+        if (nvault_get(g_hVault, szKey, szRotVal, charsmax(szRotVal)))
+            g_bRotKillAny[id] = (str_to_num(szRotVal) != 0);
         formatex(szKey, charsmax(szKey), "%s_skin_rot_order", szAuthID);
         if (nvault_get(g_hVault, szKey, szRotVal, charsmax(szRotVal)))
             g_iRotOrder[id] = clamp(str_to_num(szRotVal), 0, 1);
@@ -925,12 +930,24 @@ public OnPlayerKilled_Post(victim, attacker, shouldgib) {
     if (victim == attacker) return HAM_IGNORED;
 
     if (g_bAutoKillSkins[attacker]) {
-        new iWeapon = get_user_weapon(attacker);
-        new wpnIdx = GetSkinWeaponIndexFromCSW(iWeapon);
-        if (wpnIdx != -1 && iWeapon >= 0 && iWeapon < 32 && (g_iRotKillSlots[attacker] & GetSkinSlotBit(wpnIdx))) {
-            // Defer skin swap until the next weapon deploy to prevent mid-fight hitching.
-            // Setting a boolean flag also makes multiple kills before switching idempotent.
-            g_bPendingKillSwap[attacker][iWeapon] = true;
+        if (g_bRotKillAny[attacker]) {
+            // Any kill queues rotation for every enabled kill-slot weapon (applied on next deploy).
+            for (new w = 0; w < NUM_SKIN_WEAPONS; w++) {
+                if ((g_iRotKillSlots[attacker] & GetSkinSlotBit(w)) != 0) {
+                    new csw = GetCSWFromWeaponIndex(w);
+                    if (csw >= 0 && csw < 32) {
+                        g_bPendingKillSwap[attacker][csw] = true;
+                    }
+                }
+            }
+        } else {
+            new iWeapon = get_user_weapon(attacker);
+            new wpnIdx = GetSkinWeaponIndexFromCSW(iWeapon);
+            if (wpnIdx != -1 && iWeapon >= 0 && iWeapon < 32 && (g_iRotKillSlots[attacker] & GetSkinSlotBit(wpnIdx))) {
+                // Defer skin swap until the next weapon deploy to prevent mid-fight hitching.
+                // Setting a boolean flag also makes multiple kills before switching idempotent.
+                g_bPendingKillSwap[attacker][iWeapon] = true;
+            }
         }
     }
     return HAM_IGNORED;
@@ -1583,16 +1600,21 @@ public cmd_set_autokill_ext(id) {
 
 public cmd_set_rot_config_ext(id) {
     if (!is_user_connected(id)) return PLUGIN_HANDLED;
-    new arg1[8], arg2[8], arg3[8];
+    new arg1[8], arg2[8], arg3[8], arg4[8];
     read_argv(1, arg1, charsmax(arg1));
     read_argv(2, arg2, charsmax(arg2));
     read_argv(3, arg3, charsmax(arg3));
     g_iRotDeploySlots[id] = clamp(str_to_num(arg1), 0, 7);
     g_iRotKillSlots[id]   = clamp(str_to_num(arg2), 0, 7);
     g_iRotOrder[id]       = clamp(str_to_num(arg3), 0, 1);
+    new bool:bOldKillAny = g_bRotKillAny[id];
+    if (read_argc() > 4) {
+        read_argv(4, arg4, charsmax(arg4));
+        g_bRotKillAny[id] = (str_to_num(arg4) != 0);
+    }
 
     for (new w = 0; w < NUM_SKIN_WEAPONS; w++) {
-        if ((g_iRotKillSlots[id] & GetSkinSlotBit(w)) == 0) {
+        if ((g_iRotKillSlots[id] & GetSkinSlotBit(w)) == 0 || (bOldKillAny && !g_bRotKillAny[id])) {
             new csw = GetCSWFromWeaponIndex(w);
             if (csw >= 0 && csw < 32) {
                 g_bPendingKillSwap[id][csw] = false;
@@ -1610,6 +1632,8 @@ public cmd_set_rot_config_ext(id) {
         formatex(szKey, charsmax(szKey), "%s_skin_rot_kill_slots", szAuthID);
         num_to_str(g_iRotKillSlots[id], szVal, charsmax(szVal));
         nvault_set(g_hVault, szKey, szVal);
+        formatex(szKey, charsmax(szKey), "%s_skin_rot_kill_any", szAuthID);
+        nvault_set(g_hVault, szKey, g_bRotKillAny[id] ? "1" : "0");
         formatex(szKey, charsmax(szKey), "%s_skin_rot_order", szAuthID);
         num_to_str(g_iRotOrder[id], szVal, charsmax(szVal));
         nvault_set(g_hVault, szKey, szVal);

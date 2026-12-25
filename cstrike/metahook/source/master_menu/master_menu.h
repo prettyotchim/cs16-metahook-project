@@ -23,6 +23,7 @@ struct MasterMenuSettings
     bool auto_kill_skins;
     int  skin_rot_deploy_slots; // bitmask: 1=Rifles, 2=Pistols, 4=Knives (default 7)
     int  skin_rot_kill_slots;   // bitmask: 1=Rifles, 2=Pistols, 4=Knives (default 7)
+    int  skin_rot_kill_any;     // 0=Kill weapon only, 1=Any kill (default 0)
     int  skin_rot_order;        // 0=Sequential, 1=Random (default 0)
     int  selected_skin_cat;
     int  selected_skin_idx;
