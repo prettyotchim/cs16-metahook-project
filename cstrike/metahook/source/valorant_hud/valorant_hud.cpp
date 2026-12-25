@@ -93,17 +93,30 @@ bool ValorantHUD_IsScoreboardCursorActive(void)
 	return g_bAllTimeScoreboardOpen;
 }
 
-void ValorantHUD_OpenAllTimeScoreboard(void)
+static void ValorantHUD_UpdateModalCursorState(void)
 {
-	g_bAllTimeScoreboardOpen = true;
-	g_bMatchScoreboardOpen = false;
+	bool needCursor = ValorantGUI_IsOpen() || g_bAllTimeScoreboardOpen || ValorantMapVote_IsCursorActive();
 	if (gEngfuncs.pfnSetMouseEnable)
 	{
-		gEngfuncs.pfnSetMouseEnable(1);
+		gEngfuncs.pfnSetMouseEnable(needCursor ? 1 : 0);
 	}
-	ClipCursor(NULL);
-	ImGuiIO& io = ImGui::GetIO();
-	io.MouseDrawCursor = true;
+	if (needCursor)
+	{
+		ClipCursor(NULL);
+	}
+	if (ImGui::GetCurrentContext())
+	{
+		ImGui::GetIO().MouseDrawCursor = needCursor;
+	}
+}
+
+void ValorantHUD_OpenAllTimeScoreboard(void)
+{
+	if (ValorantMapVote_IsActive())
+		return;
+	g_bAllTimeScoreboardOpen = true;
+	g_bMatchScoreboardOpen = false;
+	ValorantHUD_UpdateModalCursorState();
 	gEngfuncs.pfnClientCmd("-attack; -attack2; -forward; -back; -moveright; -moveleft\n");
 }
 
@@ -112,16 +125,88 @@ void ValorantHUD_CloseAllTimeScoreboard(void)
 	if (!g_bAllTimeScoreboardOpen)
 		return;
 	g_bAllTimeScoreboardOpen = false;
-	if (!ValorantGUI_IsOpen())
-	{
-		if (gEngfuncs.pfnSetMouseEnable)
-		{
-			gEngfuncs.pfnSetMouseEnable(0);
-		}
-		ImGuiIO& io = ImGui::GetIO();
-		io.MouseDrawCursor = false;
-	}
+	ValorantHUD_UpdateModalCursorState();
 	gEngfuncs.pfnClientCmd("-attack; -attack2; -forward; -back; -moveright; -moveleft\n");
+}
+
+static void ResetMapVoteStruct(void)
+{
+	memset(&g_HUDState.mapVote, 0, sizeof(g_HUDState.mapVote));
+	for (int i = 0; i < MAX_PLAYERS; i++)
+		g_HUDState.mapVote.votes[i] = -1;
+	g_HUDState.mapVote.localChoice = -1;
+	g_HUDState.mapVote.winnerIdx = -1;
+}
+
+void ValorantMapVote_Close(void)
+{
+	bool wasActive = g_HUDState.mapVote.active;
+	ResetMapVoteStruct();
+	if (wasActive)
+	{
+		ValorantHUD_UpdateModalCursorState();
+	}
+}
+
+bool ValorantMapVote_IsActive(void)
+{
+	ValorantMapVoteState& mv = g_HUDState.mapVote;
+	if (!mv.active)
+		return false;
+
+	float curTime = gEngfuncs.GetClientTime();
+	float maxHold = mv.preview ? (mv.duration + 6.0f) : (mv.duration + 25.0f);
+	if (mv.duration > 0.0f && curTime - mv.startTime > maxHold)
+	{
+		ValorantMapVote_Close();
+		return false;
+	}
+	return true;
+}
+
+bool ValorantMapVote_IsCursorActive(void)
+{
+	return ValorantMapVote_IsActive();
+}
+
+bool ValorantMapVote_IsPreview(void)
+{
+	return ValorantMapVote_IsActive() && g_HUDState.mapVote.preview;
+}
+
+void ValorantMapVote_CastVote(int slot)
+{
+	ValorantMapVoteState& mv = g_HUDState.mapVote;
+	if (!ValorantMapVote_IsActive() || mv.revealing)
+		return;
+	if (slot < 0 || slot >= mv.count)
+		return;
+	if (mv.localChoice == slot)
+		return;
+
+	mv.localChoice = slot;
+	if (gEngfuncs.GetLocalPlayer)
+	{
+		cl_entity_t* pLocal = gEngfuncs.GetLocalPlayer();
+		if (pLocal && pLocal->index >= 1 && pLocal->index < MAX_PLAYERS)
+			mv.votes[pLocal->index] = slot;
+	}
+
+	if (gEngfuncs.pfnClientCmd)
+	{
+		char cmd[64];
+		snprintf(cmd, sizeof(cmd), "csdm_mapvote %d\n", slot);
+		gEngfuncs.pfnClientCmd(cmd);
+	}
+}
+
+void ValorantMapVote_CancelPreview(void)
+{
+	if (!ValorantMapVote_IsPreview())
+		return;
+	ValorantMapVote_Close();
+	if (gEngfuncs.pfnClientCmd)
+		gEngfuncs.pfnClientCmd("csdm_mapvote_cancel\n");
 }
 
 static pfnUserMsgHook g_pfnOrigHealth = NULL;
@@ -951,6 +1036,7 @@ static void ValorantHUD_ClearModeStates(void)
 	memset(&g_HUDState.scoutsman, 0, sizeof(g_HUDState.scoutsman));
 	memset(&g_HUDState.snowball, 0, sizeof(g_HUDState.snowball));
 	memset(&g_HUDState.endScreen, 0, sizeof(g_HUDState.endScreen));
+	ValorantMapVote_Close();
 }
 
 bool ValorantEndScreen_IsActive(void)
@@ -968,7 +1054,7 @@ bool ValorantEndScreen_IsActive(void)
 	                  _stricmp(g_HUDState.endScreen.nextMap, "PREVIEW") == 0);
 	float maxHold = isPreview
 		? (g_HUDState.endScreen.duration + 2.0f)
-		: (g_HUDState.endScreen.duration + 20.0f);
+		: (g_HUDState.endScreen.duration + 25.0f);
 	if (g_HUDState.endScreen.duration > 0.0f &&
 	    curTime - g_HUDState.endScreen.startTime > maxHold)
 	{
@@ -1145,8 +1231,9 @@ void ValorantHUD_DirectorMessage(int iSize, void *pbuf)
 			bool isScot = (data[i] == 'S' && data[i+1] == 'C' && data[i+2] == 'O' && data[i+3] == 'T');
 			bool isSnow = (data[i] == 'S' && data[i+1] == 'N' && data[i+2] == 'O' && data[i+3] == 'W');
 			bool isEndm = (data[i] == 'E' && data[i+1] == 'N' && data[i+2] == 'D' && data[i+3] == 'M');
+			bool isMvot = (data[i] == 'M' && data[i+1] == 'V' && data[i+2] == 'O' && data[i+3] == 'T');
 
-			if (!isVrep && !isVipb && !isRetk && !isEsca && !isScot && !isSnow && !isEndm)
+			if (!isVrep && !isVipb && !isRetk && !isEsca && !isScot && !isSnow && !isEndm && !isMvot)
 				continue;
 
 			int remain = iSize - (i + 5);
@@ -1402,6 +1489,107 @@ void ValorantHUD_DirectorMessage(int iSize, void *pbuf)
 					}
 				}
 			}
+			else if (isMvot)
+			{
+				// MVOT:0
+				// MVOT:1:<dur>:<preview>:<m0>[:<m1>[:<m2>]]
+				// MVOT:2:<id>=<slot>;<id>=<slot>;...
+				// MVOT:3:<winnerIdx>:<winnerMap>
+				const char* fields[8] = { 0 };
+				int n = SplitColonFields(payload, fields, 8);
+				if (n >= 1)
+				{
+					int cmdType = atoi(fields[0]);
+					if (cmdType == 0)
+					{
+						ValorantMapVote_Close();
+					}
+					else if (cmdType == 1 && n >= 4)
+					{
+						ResetMapVoteStruct();
+						ValorantMapVoteState& mv = g_HUDState.mapVote;
+						mv.active = true;
+						mv.revealing = false;
+						mv.startTime = curTime;
+						mv.duration = (float)atof(fields[1]);
+						if (mv.duration < 1.0f) mv.duration = 5.0f;
+						mv.preview = (atoi(fields[2]) != 0);
+
+						int mapCount = 0;
+						for (int f = 3; f < n && mapCount < MAPVOTE_MAX_MAPS; f++)
+						{
+							if (fields[f] && fields[f][0] != '\0')
+							{
+								strncpy(mv.maps[mapCount], fields[f], sizeof(mv.maps[mapCount]) - 1);
+								mv.maps[mapCount][sizeof(mv.maps[mapCount]) - 1] = '\0';
+								mapCount++;
+							}
+						}
+						mv.count = mapCount;
+
+						if (mv.count > 0)
+						{
+							g_bMatchScoreboardOpen = false;
+							g_bAllTimeScoreboardOpen = false;
+							g_bSideMenuOpen = false;
+							ValorantHUD_UpdateModalCursorState();
+							if (gEngfuncs.pfnClientCmd)
+								gEngfuncs.pfnClientCmd("-attack; -attack2; -forward; -back; -moveright; -moveleft\n");
+						}
+						else
+						{
+							ValorantMapVote_Close();
+						}
+					}
+					else if (cmdType == 2)
+					{
+						ValorantMapVoteState& mv = g_HUDState.mapVote;
+						if (mv.active)
+						{
+							for (int k = 0; k < MAX_PLAYERS; k++)
+								mv.votes[k] = -1;
+							mv.localChoice = -1;
+
+							cl_entity_t* pLocal = gEngfuncs.GetLocalPlayer ? gEngfuncs.GetLocalPlayer() : NULL;
+							int localId = pLocal ? pLocal->index : 0;
+
+							if (n >= 2 && fields[1] && fields[1][0] != '\0')
+							{
+								const char* p = fields[1];
+								while (p && *p)
+								{
+									int pid = 0, slot = -1;
+									if (sscanf(p, "%d=%d", &pid, &slot) == 2)
+									{
+										if (pid >= 1 && pid < MAX_PLAYERS && slot >= 0 && slot < mv.count)
+										{
+											mv.votes[pid] = slot;
+											if (pid == localId)
+												mv.localChoice = slot;
+										}
+									}
+									const char* semi = strchr(p, ';');
+									if (!semi) break;
+									p = semi + 1;
+								}
+							}
+						}
+					}
+					else if (cmdType == 3 && n >= 3)
+					{
+						ValorantMapVoteState& mv = g_HUDState.mapVote;
+						if (mv.active)
+						{
+							mv.revealing = true;
+							int wIdx = atoi(fields[1]);
+							if (wIdx < 0 || wIdx >= mv.count) wIdx = 0;
+							mv.winnerIdx = wIdx;
+							strncpy(mv.winnerMap, fields[2], sizeof(mv.winnerMap) - 1);
+							mv.winnerMap[sizeof(mv.winnerMap) - 1] = '\0';
+						}
+					}
+				}
+			}
 			break;
 		}
 	}
@@ -1578,6 +1766,7 @@ void ValorantHUD_Init(void)
 	}
 
 	memset(&g_HUDState, 0, sizeof(g_HUDState));
+	ResetMapVoteStruct();
 	g_HUDState.health = 100;
 	g_HUDState.armor = 100;
 	g_HUDState.clip = 30;
@@ -1769,22 +1958,50 @@ void ValorantHUD_TxferPredictionData(struct clientdata_s *pcd)
 
 void ValorantHUD_Redraw(float time, int intermission)
 {
-	if ((!vh_enable || vh_enable->value <= 0.0f) && !ValorantGUI_IsOpen() && !g_bSideMenuOpen && !g_bMatchScoreboardOpen && !g_bAllTimeScoreboardOpen)
+	if ((!vh_enable || vh_enable->value <= 0.0f) && !ValorantGUI_IsOpen() && !g_bSideMenuOpen && !g_bMatchScoreboardOpen && !g_bAllTimeScoreboardOpen && !ValorantMapVote_IsActive())
 	{
 		// Render Valorant HUD overlay (contains keybind prompt and GUI)
 		ValorantRender_Draw(time);
 		return;
 	}
 
-	if (intermission != 0 && !ValorantEndScreen_IsActive())
+	if (intermission != 0 && !ValorantEndScreen_IsActive() && !ValorantMapVote_IsActive())
 		return;
 
-	// Render Valorant HUD overlay, scoreboard, and GUI menu within a single ImGui frame
+	// Render Valorant HUD overlay, scoreboard, map vote, and GUI menu within a single ImGui frame
 	ValorantRender_Draw(time);
 }
 
 int ValorantHUD_KeyEvent(int down, int keynum, const char *pszCurrentBinding)
 {
+	// -1. Post-EndScreen CS 1.6 3-Map Vote Overlay
+	if (ValorantMapVote_IsActive())
+	{
+		if (down)
+		{
+			bool isSlot1 = (keynum == '1' || keynum == 97) ||
+				(pszCurrentBinding && strstr(pszCurrentBinding, "slot1") && !strstr(pszCurrentBinding, "slot10"));
+			bool isSlot2 = (keynum == '2' || keynum == 98) ||
+				(pszCurrentBinding && strstr(pszCurrentBinding, "slot2"));
+			bool isSlot3 = (keynum == '3' || keynum == 99) ||
+				(pszCurrentBinding && strstr(pszCurrentBinding, "slot3"));
+
+			if (isSlot1) { ValorantMapVote_CastVote(0); return 1; }
+			if (isSlot2) { ValorantMapVote_CastVote(1); return 1; }
+			if (isSlot3) { ValorantMapVote_CastVote(2); return 1; }
+			if (keynum == 27 && ValorantMapVote_IsPreview())
+			{
+				ValorantMapVote_CancelPreview();
+				return 1;
+			}
+			// Swallow other gameplay keys while voting overlay is shown
+			if (keynum == '`' || keynum == '~' || keynum == 123)
+				return 0;
+			return 1;
+		}
+		return 1;
+	}
+
 	// 0. Handle TAB key and All-Time Scoreboard
 	if (vh_scoreboard && vh_scoreboard->value > 0.0f)
 	{

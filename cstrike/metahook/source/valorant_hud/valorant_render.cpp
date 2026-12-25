@@ -156,6 +156,19 @@ struct WeaponTexEntry
 static WeaponTexEntry g_WeaponTexCache[MAX_WEAPON_TEX];
 static int g_iWeaponTexCount = 0;
 
+struct MapPreviewTexEntry
+{
+	char name[64];
+	GLuint tex;
+	int width;
+	int height;
+	bool attempted;
+};
+
+#define MAX_MAP_PREVIEW_TEX 16
+static MapPreviewTexEntry g_MapPreviewCache[MAX_MAP_PREVIEW_TEX];
+static int g_iMapPreviewCount = 0;
+
 static void FreeHUDTextures(void)
 {
 	if (g_TexSakura) { glDeleteTextures(1, &g_TexSakura); g_TexSakura = 0; }
@@ -184,6 +197,16 @@ static void FreeHUDTextures(void)
 		}
 	}
 	g_iWeaponTexCount = 0;
+
+	for (int i = 0; i < g_iMapPreviewCount; i++)
+	{
+		if (g_MapPreviewCache[i].tex)
+		{
+			glDeleteTextures(1, &g_MapPreviewCache[i].tex);
+			g_MapPreviewCache[i].tex = 0;
+		}
+	}
+	g_iMapPreviewCount = 0;
 
 	g_bTexturesLoaded = false;
 }
@@ -4728,6 +4751,676 @@ static void DrawCS2EndScreen(ImDrawList* drawList, float screenW, float screenH,
 	}
 }
 
+static bool ResolveExeSubPath(const char* relPath, char* out, size_t outSize)
+{
+	char exePath[MAX_PATH] = { 0 };
+	DWORD len = GetModuleFileNameA(NULL, exePath, MAX_PATH);
+	if (len == 0 || len >= MAX_PATH)
+		return false;
+	char* lastSlash = strrchr(exePath, '\\');
+	if (!lastSlash) lastSlash = strrchr(exePath, '/');
+	if (!lastSlash) return false;
+	*lastSlash = '\0';
+	int n = snprintf(out, outSize, "%s\\%s", exePath, relPath);
+	return (n > 0 && (size_t)n < outSize);
+}
+
+static GLuint GetMapPreviewTexture(const char* mapName, int* outW, int* outH)
+{
+	if (outW) *outW = 0;
+	if (outH) *outH = 0;
+	if (!mapName || !mapName[0])
+		return 0;
+
+	for (int i = 0; i < g_iMapPreviewCount; i++)
+	{
+		if (stricmp(g_MapPreviewCache[i].name, mapName) == 0)
+		{
+			if (outW) *outW = g_MapPreviewCache[i].width;
+			if (outH) *outH = g_MapPreviewCache[i].height;
+			return g_MapPreviewCache[i].tex;
+		}
+	}
+
+	int w = 0, h = 0, ch = 0;
+	unsigned char* data = NULL;
+	char path[320];
+	char rel[256];
+
+	stbi_set_flip_vertically_on_load(false);
+
+	const char* mapExts[] = { "png", "jpg" };
+	for (int e = 0; e < 2 && !data; e++)
+	{
+		snprintf(path, sizeof(path), "cstrike/metahook/maps/%s.%s", mapName, mapExts[e]);
+		data = stbi_load(path, &w, &h, &ch, 4);
+		if (!data)
+		{
+			snprintf(path, sizeof(path), "metahook/maps/%s.%s", mapName, mapExts[e]);
+			data = stbi_load(path, &w, &h, &ch, 4);
+		}
+		if (!data)
+		{
+			snprintf(rel, sizeof(rel), "cstrike\\metahook\\maps\\%s.%s", mapName, mapExts[e]);
+			if (ResolveExeSubPath(rel, path, sizeof(path)))
+				data = stbi_load(path, &w, &h, &ch, 4);
+		}
+	}
+
+	const char* ovExts[] = { "bmp", "tga" };
+	for (int e = 0; e < 2 && !data; e++)
+	{
+		snprintf(path, sizeof(path), "cstrike/overviews/%s.%s", mapName, ovExts[e]);
+		data = stbi_load(path, &w, &h, &ch, 4);
+		if (!data)
+		{
+			snprintf(path, sizeof(path), "overviews/%s.%s", mapName, ovExts[e]);
+			data = stbi_load(path, &w, &h, &ch, 4);
+		}
+	}
+
+	GLuint tex = 0;
+	if (data && w > 0 && h > 0)
+	{
+		glGenTextures(1, &tex);
+		glBindTexture(GL_TEXTURE_2D, tex);
+		glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, 0x812F);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, 0x812F);
+		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, data);
+		glBindTexture(GL_TEXTURE_2D, 0);
+	}
+	if (data)
+		stbi_image_free(data);
+
+	int idx = -1;
+	if (g_iMapPreviewCount < MAX_MAP_PREVIEW_TEX)
+	{
+		idx = g_iMapPreviewCount++;
+	}
+	else
+	{
+		if (g_MapPreviewCache[0].tex)
+			glDeleteTextures(1, &g_MapPreviewCache[0].tex);
+		for (int i = 0; i < MAX_MAP_PREVIEW_TEX - 1; i++)
+			g_MapPreviewCache[i] = g_MapPreviewCache[i + 1];
+		idx = MAX_MAP_PREVIEW_TEX - 1;
+	}
+
+	strncpy(g_MapPreviewCache[idx].name, mapName, sizeof(g_MapPreviewCache[idx].name) - 1);
+	g_MapPreviewCache[idx].name[sizeof(g_MapPreviewCache[idx].name) - 1] = '\0';
+	g_MapPreviewCache[idx].tex = tex;
+	g_MapPreviewCache[idx].width = w;
+	g_MapPreviewCache[idx].height = h;
+	g_MapPreviewCache[idx].attempted = true;
+
+	if (outW) *outW = w;
+	if (outH) *outH = h;
+	return tex;
+}
+
+static void DrawCS16MapVoteKeycap(ImDrawList* dl, ImFont* font, float fontSz, float x0, float y0, float w, float h, const char* keyText, bool highlight, float s)
+{
+	DrawCS16BevelBox(dl, x0, y0, x0 + w, y0 + h, highlight ? IM_COL32(96, 86, 36, 255) : CS16Col::BgKeycap, !highlight, s);
+	if (highlight)
+		dl->AddRect(ImVec2(floorf(x0), floorf(y0)), ImVec2(floorf(x0 + w), floorf(y0 + h)), CS16Col::BorderGold, 0.0f, 0, 1.0f);
+	if (font && keyText)
+	{
+		ImVec2 sz = font->CalcTextSizeA(fontSz, FLT_MAX, 0.0f, keyText);
+		float tx = floorf(x0 + (w - sz.x) * 0.5f);
+		float ty = floorf(y0 + (h - sz.y) * 0.5f);
+		dl->AddText(font, fontSz, ImVec2(tx + 1.0f, ty + 1.0f), IM_COL32(14, 18, 12, 190), keyText);
+		dl->AddText(font, fontSz, ImVec2(tx, ty), highlight ? CS16Col::TextLocal : CS16Col::TextGold, keyText);
+	}
+}
+
+void DrawCS16MapVote(float screenW, float screenH, float curTime)
+{
+	if (!ValorantMapVote_IsActive())
+		return;
+
+	const ValorantMapVoteState& mv = g_HUDState.mapVote;
+	int count = mv.count;
+	if (count <= 0)
+		return;
+	if (count > MAPVOTE_MAX_MAPS)
+		count = MAPVOTE_MAX_MAPS;
+
+	ImDrawList* dl = ImGui::GetBackgroundDrawList();
+	float s = GetScoreboardScale(screenH);
+	float t = (s >= 1.45f) ? 2.0f : 1.0f;
+
+	float elapsed = curTime - mv.startTime;
+	if (elapsed < 0.0f) elapsed = 0.0f;
+	float dur = (mv.duration > 0.5f) ? mv.duration : 5.0f;
+	float remain = mv.revealing ? 0.0f : (dur - elapsed);
+	if (remain < 0.0f) remain = 0.0f;
+	float frac = (dur > 0.0f) ? (remain / dur) : 0.0f;
+	if (frac > 1.0f) frac = 1.0f;
+
+	// 1. Classic CS 1.6 backdrop darkening the live EndScreen behind the dialog
+	DrawScoreboardBackdrop(dl, screenW, screenH, s);
+
+	// 2. Scaled mouse input
+	ImVec2 mousePos = GetScaledMousePos(screenW, screenH);
+	bool mouseClicked = ImGui::IsMouseClicked(ImGuiMouseButton_Left);
+
+	ImFont* fTitle   = g_pFontSBTitle   ? g_pFontSBTitle   : (g_pFontCS2Title  ? g_pFontCS2Title  : g_pFontMediumBold);
+	ImFont* fTab     = g_pFontSBTab     ? g_pFontSBTab     : (g_pFontCS2Header ? g_pFontCS2Header : g_pFontSmall);
+	ImFont* fHeader  = g_pFontSBHeader  ? g_pFontSBHeader  : (g_pFontCS2Header ? g_pFontCS2Header : g_pFontTiny);
+	ImFont* fRowBold = g_pFontSBRowBold ? g_pFontSBRowBold : (g_pFontCS2Digits ? g_pFontCS2Digits : g_pFontMediumBold);
+	ImFont* fSmall   = g_pFontSBSmall   ? g_pFontSBSmall   : (g_pFontCS2Sub    ? g_pFontCS2Sub    : g_pFontSmall);
+
+	// 3. Large classic CS 1.6 olive dialog sizing (big, crystal-clear previews of all 3 maps)
+	float maxWinW = screenW - 44.0f * s;
+	if (maxWinW > screenW * 0.94f) maxWinW = screenW * 0.94f;
+	float panelW = floorf(1420.0f * s);
+	if (panelW > maxWinW) panelW = floorf(maxWinW);
+
+	float pad         = floorf(14.0f * s);
+	float bodyPad     = floorf(14.0f * s);
+	float titleH      = floorf(42.0f * s);
+	float cardGap     = floorf(16.0f * s);
+	float cardPad     = floorf(9.0f * s);
+	float cardHeaderH = floorf(36.0f * s);
+	float avatarTrayH = floorf(62.0f * s);
+	float footerH     = floorf(56.0f * s);
+	float bodyExtraH  = bodyPad * 2.0f + floorf(8.0f * s) + footerH;
+
+	float bodyW = panelW - pad * 2.0f;
+	float cardsAreaW = bodyW - bodyPad * 2.0f;
+	float cardW = floorf((cardsAreaW - cardGap * (float)(count - 1)) / (float)count);
+	if (cardW < floorf(180.0f * s)) cardW = floorf(180.0f * s);
+	float totalCardsW = cardW * (float)count + cardGap * (float)(count - 1);
+	float cardsStartX = floorf((screenW - totalCardsW) * 0.5f);
+
+	float previewW = cardW - cardPad * 2.0f;
+	float previewH = floorf(previewW * 0.625f); // Clean 16:10 crop target (works great for both 16:9 and 4:3 previews!)
+
+	float fixedCardH = cardPad + cardHeaderH + floorf(6.0f * s) + floorf(8.0f * s) + avatarTrayH + cardPad;
+	float maxPanelH = screenH - 52.0f * s;
+	float maxPreviewH = maxPanelH - titleH - pad - bodyExtraH - fixedCardH - floorf(10.0f * s);
+	if (maxPreviewH < floorf(110.0f * s)) maxPreviewH = floorf(110.0f * s);
+	if (previewH > maxPreviewH) previewH = floorf(maxPreviewH);
+
+	float cardH = fixedCardH + previewH;
+	float bodyH = bodyPad + cardH + floorf(14.0f * s) + floorf(2.0f * s) + footerH;
+	float panelH = titleH + pad * 0.35f + bodyH + pad;
+	panelH = floorf(panelH);
+
+	float panelX = floorf((screenW - panelW) * 0.5f);
+	float panelY = floorf((screenH - panelH) * 0.5f);
+
+	// 4. Outer drop shadow + CS 1.6 olive raised dialog frame
+	dl->AddRectFilled(
+		ImVec2(panelX + floorf(5.0f * s), panelY + floorf(6.0f * s)),
+		ImVec2(panelX + panelW + floorf(5.0f * s), panelY + panelH + floorf(6.0f * s)),
+		IM_COL32(0, 0, 0, 155));
+	dl->AddRect(
+		ImVec2(panelX - 1.0f, panelY - 1.0f),
+		ImVec2(panelX + panelW + 1.0f, panelY + panelH + 1.0f),
+		CS16Col::BorderOuter, 0.0f, 0, 1.0f);
+	DrawCS16BevelBox(dl, panelX, panelY, panelX + panelW, panelY + panelH, CS16Col::BgPanel, false, s);
+
+	// 5. Classic CS 1.6 Title Bar
+	dl->AddRectFilled(
+		ImVec2(panelX + t, panelY + t),
+		ImVec2(panelX + panelW - t, panelY + titleH),
+		CS16Col::BgTitle);
+
+	float iconSz = floorf(16.0f * s);
+	DrawCS16WindowIcon(dl, panelX + pad + 2.0f * s, panelY + (titleH - iconSz) * 0.5f, iconSz);
+
+	char titleBuf[128];
+	if (mv.revealing)
+		snprintf(titleBuf, sizeof(titleBuf), "%sСледующая карта выбрана", mv.preview ? "[ПРЕВЬЮ] " : "");
+	else
+		snprintf(titleBuf, sizeof(titleBuf), "%sГолосование за следующую карту", mv.preview ? "[ПРЕВЬЮ] " : "");
+
+	if (fTitle)
+	{
+		float tx = floorf(panelX + pad + iconSz + 10.0f * s);
+		float ty = floorf(panelY + (titleH - fTitle->FontSize) * 0.5f);
+		dl->AddText(fTitle, fTitle->FontSize, ImVec2(tx + 1.0f, ty + 1.0f), IM_COL32(18, 22, 14, 190), titleBuf);
+		dl->AddText(fTitle, fTitle->FontSize, ImVec2(tx, ty), mv.revealing ? CS16Col::TextGold : CS16Col::TextMain, titleBuf);
+	}
+
+	// Top-right close [X] button (preview mode only) or compact status badge
+	float rightCursorX = panelX + panelW - pad;
+	if (mv.preview)
+	{
+		float closeSz = floorf(23.0f * s);
+		ImVec2 closeMin(floorf(rightCursorX - closeSz), floorf(panelY + (titleH - closeSz) * 0.5f));
+		ImVec2 closeMax(closeMin.x + closeSz, closeMin.y + closeSz);
+		bool closeHovered = IsPointInRect(mousePos, closeMin, closeMax);
+		DrawCS16CloseButton(dl, closeMin, closeMax, closeHovered, s);
+		if (closeHovered && mouseClicked)
+		{
+			ValorantMapVote_CancelPreview();
+			return;
+		}
+		rightCursorX = closeMin.x - floorf(10.0f * s);
+	}
+
+	{
+		char badge[32];
+		if (mv.revealing)
+			snprintf(badge, sizeof(badge), "ВЫБРАНО");
+		else
+			snprintf(badge, sizeof(badge), "%d СЕК", (int)ceilf(remain));
+		if (fHeader)
+		{
+			ImVec2 bsz = fHeader->CalcTextSizeA(fHeader->FontSize, FLT_MAX, 0.0f, badge);
+			float bw = floorf(bsz.x + 18.0f * s);
+			float bh = floorf(24.0f * s);
+			float bx = floorf(rightCursorX - bw);
+			float by = floorf(panelY + (titleH - bh) * 0.5f);
+			DrawCS16BevelBox(dl, bx, by, bx + bw, by + bh, CS16Col::BgKeycap, true, s);
+			DrawTextCentered(dl, fHeader, fHeader->FontSize, bx + bw * 0.5f, by + (bh - bsz.y) * 0.5f,
+				(mv.revealing || remain <= 2.0f) ? CS16Col::TextGold : CS16Col::TextMain, badge);
+		}
+	}
+
+	// 6. Inner Raised Body Container
+	float bodyX = panelX + pad;
+	float bodyY = floorf(panelY + titleH + pad * 0.35f);
+	DrawCS16BevelBox(dl, bodyX, bodyY, bodyX + bodyW, bodyY + bodyH, CS16Col::BgPanel, false, s);
+
+	// Tooltip tracking for hovered voter avatar (drawn on top after all cards)
+	bool hasTooltip = false;
+	char tooltipText[64] = { 0 };
+	ImVec2 tooltipAnchor(0.0f, 0.0f);
+
+	cl_entity_t* pLocal = gEngfuncs.GetLocalPlayer ? gEngfuncs.GetLocalPlayer() : NULL;
+	int localId = pLocal ? pLocal->index : 0;
+
+	// 7. Draw 3 Large Map Preview Cards
+	float cardsY = floorf(bodyY + bodyPad);
+	for (int m = 0; m < count; m++)
+	{
+		float cx = floorf(cardsStartX + (float)m * (cardW + cardGap));
+		float cy = cardsY;
+		ImVec2 cMin(cx, cy);
+		ImVec2 cMax(cx + cardW, cy + cardH);
+
+		// Collect ONLY real connected human players who voted for this map
+		int voters[MAX_PLAYERS];
+		int voterCount = 0;
+		// Put local player first so their avatar is immediately obvious
+		if (localId >= 1 && localId < MAX_PLAYERS && mv.votes[localId] == m && !ValorantHUD_IsPlayerBot(localId))
+			voters[voterCount++] = localId;
+		for (int pid = 1; pid < MAX_PLAYERS; pid++)
+		{
+			if (pid == localId) continue;
+			if (mv.votes[pid] != m) continue;
+			if (ValorantHUD_IsPlayerBot(pid)) continue;
+			voters[voterCount++] = pid;
+		}
+
+		bool isMyVote = (mv.localChoice == m);
+		bool isWinner = (mv.revealing && mv.winnerIdx == m);
+		bool isLoser  = (mv.revealing && mv.winnerIdx != m);
+		bool isHovered = (!mv.revealing && IsPointInRect(mousePos, cMin, cMax));
+
+		if (isHovered && mouseClicked)
+		{
+			ValorantMapVote_CastVote(m);
+		}
+
+		ImU32 cardBg = isWinner  ? IM_COL32(114, 104, 42, 252) :
+		               isMyVote  ? IM_COL32( 92,  98, 56, 250) :
+		               isHovered ? CS16Col::BgBtnHover :
+		                           CS16Col::BgTabInactive;
+		DrawCS16BevelBox(dl, cMin.x, cMin.y, cMax.x, cMax.y, cardBg, false, s);
+
+		if (isWinner)
+		{
+			dl->AddRect(ImVec2(cMin.x - 1.0f, cMin.y - 1.0f), ImVec2(cMax.x + 1.0f, cMax.y + 1.0f),
+				CS16Col::BorderGold, 0.0f, 0, floorf(3.0f * s));
+		}
+		else if (isMyVote || isHovered)
+		{
+			dl->AddRect(ImVec2(cMin.x, cMin.y), ImVec2(cMax.x, cMax.y),
+				isMyVote ? CS16Col::BorderGold : CS16Col::BorderGoldSoft, 0.0f, 0, floorf(2.0f * s));
+		}
+
+		float innerX = cx + cardPad;
+		float innerW = previewW;
+
+		// 7a. Card Header: [1] Map Name ... Vote Count
+		float hdrY = cy + cardPad;
+		float keySz = floorf(26.0f * s);
+		char keyBuf[4];
+		snprintf(keyBuf, sizeof(keyBuf), "%d", m + 1);
+		DrawCS16MapVoteKeycap(dl, fRowBold, fRowBold ? fRowBold->FontSize : 15.0f * s,
+			innerX, hdrY + floorf((cardHeaderH - keySz) * 0.5f), keySz, keySz, keyBuf, isWinner || isMyVote, s);
+
+		// Vote count badge on right
+		float countBadgeW = floorf(34.0f * s);
+		float countBadgeH = floorf(24.0f * s);
+		float countBadgeX = floorf(innerX + innerW - countBadgeW);
+		float countBadgeY = floorf(hdrY + (cardHeaderH - countBadgeH) * 0.5f);
+		DrawCS16BevelBox(dl, countBadgeX, countBadgeY, countBadgeX + countBadgeW, countBadgeY + countBadgeH,
+			(voterCount > 0) ? IM_COL32(84, 78, 36, 255) : CS16Col::BgKeycap, true, s);
+		if (voterCount > 0)
+			dl->AddRect(ImVec2(countBadgeX, countBadgeY), ImVec2(countBadgeX + countBadgeW, countBadgeY + countBadgeH),
+				CS16Col::BorderGoldSoft, 0.0f, 0, 1.0f);
+		char cntBuf[16];
+		snprintf(cntBuf, sizeof(cntBuf), "%d", voterCount);
+		if (fHeader)
+		{
+			ImVec2 csz = fHeader->CalcTextSizeA(fHeader->FontSize, FLT_MAX, 0.0f, cntBuf);
+			DrawTextCentered(dl, fHeader, fHeader->FontSize, countBadgeX + countBadgeW * 0.5f,
+				countBadgeY + (countBadgeH - csz.y) * 0.5f,
+				(voterCount > 0) ? CS16Col::TextGold : CS16Col::TextDim, cntBuf);
+		}
+
+		// Map Name
+		if (fTab)
+		{
+			char dispMap[64];
+			strncpy(dispMap, mv.maps[m], sizeof(dispMap) - 1);
+			dispMap[sizeof(dispMap) - 1] = '\0';
+			float nameX = innerX + keySz + floorf(10.0f * s);
+			float nameMaxW = countBadgeX - nameX - floorf(8.0f * s);
+			TruncateTextUTF8(fTab, fTab->FontSize, dispMap, sizeof(dispMap), nameMaxW);
+			float nameY = floorf(hdrY + (cardHeaderH - fTab->FontSize) * 0.5f);
+			ImU32 nameCol = isWinner ? CS16Col::TextLocal : (isLoser ? CS16Col::TextDead : (isMyVote ? CS16Col::TextLocal : CS16Col::TextMain));
+			dl->AddText(fTab, fTab->FontSize, ImVec2(nameX + 1.0f, nameY + 1.0f), IM_COL32(16, 20, 12, 185), dispMap);
+			dl->AddText(fTab, fTab->FontSize, ImVec2(nameX, nameY), nameCol, dispMap);
+		}
+
+		// 7b. Large Map Preview Image (sunken bevel frame, aspect-preserving center-crop)
+		float pvX = innerX;
+		float pvY = hdrY + cardHeaderH + floorf(6.0f * s);
+		DrawCS16BevelBox(dl, pvX, pvY, pvX + innerW, pvY + previewH, IM_COL32(28, 33, 24, 255), true, s);
+
+		float imgX0 = pvX + t;
+		float imgY0 = pvY + t;
+		float imgX1 = pvX + innerW - t;
+		float imgY1 = pvY + previewH - t;
+		float imgBoxW = imgX1 - imgX0;
+		float imgBoxH = imgY1 - imgY0;
+
+		int texW = 0, texH = 0;
+		GLuint mapTex = GetMapPreviewTexture(mv.maps[m], &texW, &texH);
+		if (mapTex != 0 && texW > 0 && texH > 0)
+		{
+			float imgAspect = (float)texW / (float)texH;
+			float boxAspect = (imgBoxH > 0.0f) ? (imgBoxW / imgBoxH) : 1.6f;
+			ImVec2 uv0(0.0f, 0.0f), uv1(1.0f, 1.0f);
+			if (imgAspect > boxAspect)
+			{
+				float cropW = boxAspect / imgAspect;
+				uv0.x = (1.0f - cropW) * 0.5f;
+				uv1.x = 1.0f - uv0.x;
+			}
+			else if (imgAspect < boxAspect)
+			{
+				float cropH = imgAspect / boxAspect;
+				uv0.y = (1.0f - cropH) * 0.5f;
+				uv1.y = 1.0f - uv0.y;
+			}
+			ImU32 tint = isLoser ? IM_COL32(138, 142, 132, 255) :
+			             (isWinner || isMyVote || isHovered) ? IM_COL32(255, 255, 255, 255) :
+			                                                   IM_COL32(236, 238, 232, 255);
+			dl->AddImage((ImTextureID)(intptr_t)mapTex, ImVec2(imgX0, imgY0), ImVec2(imgX1, imgY1), uv0, uv1, tint);
+		}
+		else
+		{
+			// Classic CS 1.6 olive placeholder for maps without a preview PNG/JPG (e.g. de_svo)
+			dl->AddRectFilled(ImVec2(imgX0, imgY0), ImVec2(imgX1, imgY1), IM_COL32(44, 52, 39, 255));
+			float midX = (imgX0 + imgX1) * 0.5f;
+			float midY = (imgY0 + imgY1) * 0.5f;
+			dl->AddLine(ImVec2(imgX0 + 18.0f * s, midY), ImVec2(imgX1 - 18.0f * s, midY), IM_COL32(82, 92, 72, 90), 1.0f);
+			dl->AddLine(ImVec2(midX, imgY0 + 18.0f * s), ImVec2(midX, imgY1 - 18.0f * s), IM_COL32(82, 92, 72, 90), 1.0f);
+			if (fTitle)
+				DrawTextCentered(dl, fTitle, fTitle->FontSize, midX, midY - fTitle->FontSize * 0.85f, CS16Col::TextMain, mv.maps[m]);
+			if (fSmall)
+				DrawTextCentered(dl, fSmall, fSmall->FontSize, midX, midY + fSmall->FontSize * 0.45f, CS16Col::TextDim, "Нет превью");
+		}
+
+		// Dim veil over non-winning maps during winner reveal
+		if (isLoser)
+		{
+			dl->AddRectFilled(ImVec2(imgX0, imgY0), ImVec2(imgX1, imgY1), IM_COL32(14, 18, 12, 130));
+		}
+
+		// Subtle crisp bottom gradient inside preview for contrast
+		dl->AddRectFilledMultiColor(
+			ImVec2(imgX0, imgY1 - floorf(38.0f * s)), ImVec2(imgX1, imgY1),
+			IM_COL32(12, 16, 10, 0), IM_COL32(12, 16, 10, 0),
+			IM_COL32(12, 16, 10, 125), IM_COL32(12, 16, 10, 125));
+
+		// Status ribbon on preview
+		if (isWinner)
+		{
+			float ribH = floorf(34.0f * s);
+			float ribY0 = imgY1 - ribH;
+			dl->AddRectFilled(ImVec2(imgX0, ribY0), ImVec2(imgX1, imgY1), IM_COL32(38, 34, 14, 232));
+			dl->AddRectFilled(ImVec2(imgX0, ribY0), ImVec2(imgX1, ribY0 + floorf(2.0f * s)), CS16Col::BorderGold);
+			if (fTab)
+			{
+				const char* winText = "СЛЕДУЮЩАЯ КАРТА";
+				ImVec2 wsz = fTab->CalcTextSizeA(fTab->FontSize, FLT_MAX, 0.0f, winText);
+				DrawTextCentered(dl, fTab, fTab->FontSize, (imgX0 + imgX1) * 0.5f,
+					ribY0 + (ribH - wsz.y) * 0.5f, CS16Col::TextGold, winText);
+			}
+		}
+		else if (isMyVote && !mv.revealing && fHeader)
+		{
+			const char* myTag = "ВАШ ГОЛОС";
+			ImVec2 tsz = fHeader->CalcTextSizeA(fHeader->FontSize, FLT_MAX, 0.0f, myTag);
+			float tw = floorf(tsz.x + 16.0f * s);
+			float th = floorf(22.0f * s);
+			float tx0 = floorf(imgX1 - tw - 8.0f * s);
+			float ty0 = floorf(imgY1 - th - 8.0f * s);
+			dl->AddRectFilled(ImVec2(tx0, ty0), ImVec2(tx0 + tw, ty0 + th), IM_COL32(38, 35, 16, 230));
+			dl->AddRect(ImVec2(tx0, ty0), ImVec2(tx0 + tw, ty0 + th), CS16Col::BorderGold, 0.0f, 0, 1.0f);
+			DrawTextCentered(dl, fHeader, fHeader->FontSize, tx0 + tw * 0.5f,
+				ty0 + (th - tsz.y) * 0.5f, CS16Col::TextGold, myTag);
+		}
+		else if (isHovered && !mv.revealing)
+		{
+			dl->AddRect(ImVec2(imgX0, imgY0), ImVec2(imgX1, imgY1), CS16Col::BorderGold, 0.0f, 0, floorf(2.0f * s));
+		}
+
+		// 7c. Voter Avatars Tray right under the map preview (strictly real human players!)
+		float trayY = pvY + previewH + floorf(8.0f * s);
+		DrawCS16BevelBox(dl, innerX, trayY, innerX + innerW, trayY + avatarTrayH, CS16Col::BgColHeader, true, s);
+
+		if (voterCount == 0)
+		{
+			if (fSmall)
+			{
+				const char* noVotes = "Нет голосов";
+				ImVec2 nsz = fSmall->CalcTextSizeA(fSmall->FontSize, FLT_MAX, 0.0f, noVotes);
+				DrawTextCentered(dl, fSmall, fSmall->FontSize, innerX + innerW * 0.5f,
+					trayY + (avatarTrayH - nsz.y) * 0.5f, CS16Col::TextDim, noVotes);
+			}
+		}
+		else
+		{
+			float avPadX = floorf(10.0f * s);
+			float avGap = floorf(8.0f * s);
+			float avSz = floorf(42.0f * s);
+			float maxAvAreaW = innerW - avPadX * 2.0f;
+			int maxVisible = (int)((maxAvAreaW + avGap) / (avSz + avGap));
+			if (maxVisible < 1) maxVisible = 1;
+			if (voterCount > maxVisible)
+			{
+				avSz = floorf(34.0f * s);
+				avGap = floorf(6.0f * s);
+				maxVisible = (int)((maxAvAreaW + avGap) / (avSz + avGap));
+				if (maxVisible < 1) maxVisible = 1;
+			}
+			bool hasOverflow = (voterCount > maxVisible);
+			int drawCnt = hasOverflow ? (maxVisible - 1) : voterCount;
+			if (drawCnt < 1) drawCnt = 1;
+
+			float avY = floorf(trayY + (avatarTrayH - avSz) * 0.5f);
+			float avX = floorf(innerX + avPadX);
+
+			for (int vi = 0; vi < drawCnt; vi++)
+			{
+				int pid = voters[vi];
+				bool isLocalVoter = (pid == localId);
+				bool isBotDetected = false;
+				GLuint avTex = ValorantHUD_GetPlayerAvatar(pid, &isBotDetected);
+
+				hud_player_info_t pinfo;
+				memset(&pinfo, 0, sizeof(pinfo));
+				if (gEngfuncs.pfnGetPlayerInfo)
+					gEngfuncs.pfnGetPlayerInfo(pid, &pinfo);
+				const char* pName = (pinfo.name && pinfo.name[0]) ? pinfo.name : "Player";
+
+				ImVec2 aMin(avX, avY);
+				ImVec2 aMax(avX + avSz, avY + avSz);
+
+				// Shadow behind avatar tile
+				dl->AddRectFilled(ImVec2(aMin.x + 2.0f, aMin.y + 2.0f), ImVec2(aMax.x + 2.0f, aMax.y + 2.0f), IM_COL32(0, 0, 0, 110));
+
+				if (avTex != 0 && !isBotDetected)
+				{
+					dl->AddImage((ImTextureID)(intptr_t)avTex, aMin, aMax,
+						ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f), IM_COL32(255, 255, 255, 255));
+				}
+				else
+				{
+					// Fallback tile with first letter if Steam avatar is still loading
+					dl->AddRectFilled(aMin, aMax, isLocalVoter ? IM_COL32(104, 96, 42, 255) : CS16Col::BgBtn);
+					char initCh[2] = { (char)toupper((unsigned char)pName[0]), '\0' };
+					if (initCh[0] == '\0') initCh[0] = '?';
+					if (fRowBold)
+					{
+						ImVec2 isz = fRowBold->CalcTextSizeA(fRowBold->FontSize, FLT_MAX, 0.0f, initCh);
+						DrawTextCentered(dl, fRowBold, fRowBold->FontSize, avX + avSz * 0.5f,
+							avY + (avSz - isz.y) * 0.5f, isLocalVoter ? CS16Col::TextLocal : CS16Col::TextMain, initCh);
+					}
+				}
+
+				// Sharp classic CS 1.6 border around square avatar
+				dl->AddRect(aMin, aMax, isLocalVoter ? CS16Col::BorderGold : CS16Col::BorderBright, 0.0f, 0, isLocalVoter ? floorf(2.0f * s) : 1.0f);
+
+				if (IsPointInRect(mousePos, aMin, aMax))
+				{
+					hasTooltip = true;
+					snprintf(tooltipText, sizeof(tooltipText), "%s%s", pName, isLocalVoter ? " (вы)" : "");
+					tooltipAnchor = ImVec2(avX + avSz * 0.5f, avY - floorf(6.0f * s));
+				}
+
+				avX += avSz + avGap;
+			}
+
+			if (hasOverflow)
+			{
+				char moreBuf[16];
+				snprintf(moreBuf, sizeof(moreBuf), "+%d", voterCount - drawCnt);
+				ImVec2 mMin(avX, avY);
+				ImVec2 mMax(avX + avSz, avY + avSz);
+				DrawCS16BevelBox(dl, mMin.x, mMin.y, mMax.x, mMax.y, CS16Col::BgKeycap, false, s);
+				if (fHeader)
+				{
+					ImVec2 msz = fHeader->CalcTextSizeA(fHeader->FontSize, FLT_MAX, 0.0f, moreBuf);
+					DrawTextCentered(dl, fHeader, fHeader->FontSize, avX + avSz * 0.5f,
+						avY + (avSz - msz.y) * 0.5f, CS16Col::TextGold, moreBuf);
+				}
+			}
+		}
+	}
+
+	// 8. Etched Divider + Footer (Hint + CS 1.6 Gold Timer Bar)
+	float footLineY = cardsY + cardH + floorf(12.0f * s);
+	DrawCS16EtchedHLine(dl, bodyX + bodyPad, bodyX + bodyW - bodyPad, footLineY, s);
+
+	float footCenterY = footLineY + floorf(2.0f * s) + (bodyY + bodyH - (footLineY + floorf(2.0f * s))) * 0.5f;
+
+	char hintBuf[192];
+	if (mv.revealing)
+	{
+		const char* wName = mv.winnerMap[0] ? mv.winnerMap : ((mv.winnerIdx >= 0 && mv.winnerIdx < count) ? mv.maps[mv.winnerIdx] : "");
+		if (mv.preview)
+			snprintf(hintBuf, sizeof(hintBuf), "Победитель предпросмотра: %s", wName);
+		else
+			snprintf(hintBuf, sizeof(hintBuf), "Загрузка карты: %s...", wName);
+	}
+	else if (mv.localChoice >= 0 && mv.localChoice < count)
+	{
+		snprintf(hintBuf, sizeof(hintBuf), "Ваш выбор: %s  •  Нажмите другую карту или [1–%d], чтобы изменить", mv.maps[mv.localChoice], count);
+	}
+	else
+	{
+		snprintf(hintBuf, sizeof(hintBuf), "Кликните по карте или нажмите клавиши [1] [2] [3]");
+	}
+
+	float timerNumW = floorf(84.0f * s);
+	float barW = floorf(260.0f * s);
+	if (barW > bodyW * 0.30f) barW = floorf(bodyW * 0.30f);
+	float barH = floorf(20.0f * s);
+	float barRightX = bodyX + bodyW - bodyPad;
+	float timerNumX = barRightX;
+	float barX1 = barRightX - timerNumW - floorf(10.0f * s);
+	float barX0 = barX1 - barW;
+	float barY0 = floorf(footCenterY - barH * 0.5f);
+	float barY1 = barY0 + barH;
+
+	if (fSmall)
+	{
+		float maxHintW = barX0 - (bodyX + bodyPad) - floorf(16.0f * s);
+		TruncateTextUTF8(fSmall, fSmall->FontSize, hintBuf, sizeof(hintBuf), maxHintW);
+		dl->AddText(fSmall, fSmall->FontSize,
+			ImVec2(bodyX + bodyPad, floorf(footCenterY - fSmall->FontSize * 0.5f)),
+			mv.revealing ? CS16Col::TextGold : CS16Col::TextMuted, hintBuf);
+	}
+
+	// Recessed CS 1.6 Progress Bar
+	DrawCS16BevelBox(dl, barX0, barY0, barX1, barY1, CS16Col::BgKeycap, true, s);
+	float innerBarX0 = barX0 + t + 1.0f;
+	float innerBarY0 = barY0 + t + 1.0f;
+	float innerBarX1 = barX1 - t - 1.0f;
+	float innerBarY1 = barY1 - t - 1.0f;
+	float fillFrac = mv.revealing ? 1.0f : frac;
+	float fillW = floorf((innerBarX1 - innerBarX0) * fillFrac);
+	if (fillW > 1.0f)
+	{
+		ImU32 fillCol = mv.revealing ? IM_COL32(156, 228, 128, 255) :
+		                (remain <= 1.5f ? IM_COL32(232, 134, 88, 255) : CS16Col::BorderGold);
+		dl->AddRectFilled(ImVec2(innerBarX0, innerBarY0), ImVec2(innerBarX0 + fillW, innerBarY1), fillCol);
+		dl->AddRectFilled(ImVec2(innerBarX0, innerBarY0), ImVec2(innerBarX0 + fillW, innerBarY0 + floorf(2.0f * s)), IM_COL32(255, 255, 255, 70));
+	}
+
+	if (fRowBold)
+	{
+		char timeBuf[24];
+		if (mv.revealing)
+			snprintf(timeBuf, sizeof(timeBuf), "ГОТОВО");
+		else
+			snprintf(timeBuf, sizeof(timeBuf), "%.1f с", remain);
+		DrawTextRight(dl, fRowBold, fRowBold->FontSize, timerNumX,
+			floorf(footCenterY - fRowBold->FontSize * 0.5f),
+			mv.revealing ? CS16Col::TextKDGood : CS16Col::TextGold, timeBuf);
+	}
+
+	// 9. Draw hovered voter nickname tooltip cleanly on top
+	if (hasTooltip && fSmall)
+	{
+		ImVec2 tsz = fSmall->CalcTextSizeA(fSmall->FontSize, FLT_MAX, 0.0f, tooltipText);
+		float tw = floorf(tsz.x + 14.0f * s);
+		float th = floorf(tsz.y + 8.0f * s);
+		float tx0 = floorf(tooltipAnchor.x - tw * 0.5f);
+		float ty0 = floorf(tooltipAnchor.y - th);
+		if (tx0 < 8.0f) tx0 = 8.0f;
+		if (tx0 + tw > screenW - 8.0f) tx0 = screenW - 8.0f - tw;
+		if (ty0 < 8.0f) ty0 = 8.0f;
+		dl->AddRectFilled(ImVec2(tx0 + 2.0f, ty0 + 2.0f), ImVec2(tx0 + tw + 2.0f, ty0 + th + 2.0f), IM_COL32(0, 0, 0, 140));
+		DrawCS16BevelBox(dl, tx0, ty0, tx0 + tw, ty0 + th, CS16Col::BgTitle, false, s);
+		dl->AddRect(ImVec2(tx0, ty0), ImVec2(tx0 + tw, ty0 + th), CS16Col::BorderGoldSoft, 0.0f, 0, 1.0f);
+		dl->AddText(fSmall, fSmall->FontSize, ImVec2(floorf(tx0 + 7.0f * s), floorf(ty0 + 4.0f * s)), CS16Col::TextLocal, tooltipText);
+	}
+}
+
 void ValorantRender_Draw(float time)
 {
 	SCREENINFO scrinfo;
@@ -4822,7 +5515,7 @@ void ValorantRender_Draw(float time)
 	}
 
 	// 8. CS2 Match Scoreboard (when holding TAB)
-	if (g_bMatchScoreboardOpen && !g_bAllTimeScoreboardOpen)
+	if (g_bMatchScoreboardOpen && !g_bAllTimeScoreboardOpen && !ValorantMapVote_IsActive())
 	{
 		ImDrawList* drawList = ImGui::GetBackgroundDrawList();
 		float screenW = (float)scrinfo.iWidth;
@@ -4832,7 +5525,7 @@ void ValorantRender_Draw(float time)
 	}
 
 	// 9. CS 1.6 Classic All-Time Leaderboard (when double-tapped TAB)
-	if (g_bAllTimeScoreboardOpen)
+	if (g_bAllTimeScoreboardOpen && !ValorantMapVote_IsActive())
 	{
 		float screenW = (float)scrinfo.iWidth;
 		float screenH = (float)scrinfo.iHeight;
@@ -4842,6 +5535,15 @@ void ValorantRender_Draw(float time)
 	else
 	{
 		s_bAllTimeModalShowMatchTab = false;
+	}
+
+	// 10. CS 1.6 Classic Post-EndScreen 3-Map Vote Overlay (drawn directly over the live EndScreen)
+	if (ValorantMapVote_IsActive())
+	{
+		float screenW = (float)scrinfo.iWidth;
+		float screenH = (float)scrinfo.iHeight;
+		float curTime = gEngfuncs.GetClientTime();
+		DrawCS16MapVote(screenW, screenH, curTime);
 	}
 
 	// Render GUI settings menu (if open) within the active ImGui frame before ImGui::Render()

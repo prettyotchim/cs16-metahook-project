@@ -70,19 +70,29 @@ static HWND FindGameWindow(void)
 
 static LRESULT CALLBACK Valorant_WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
 {
-	bool bActiveModal = g_bMenuOpen || ValorantHUD_IsScoreboardCursorActive();
+	bool bActiveModal = g_bMenuOpen || ValorantHUD_IsScoreboardCursorActive() || ValorantMapVote_IsCursorActive();
 	if (bActiveModal)
 	{
 		ImGui_ImplWin32_WndProcHandler(hWnd, msg, wParam, lParam);
 
-		// Handle ESC to close menu or all-time scoreboard
+		// Handle ESC to close menu, all-time scoreboard, or preview map vote
 		if (msg == WM_KEYDOWN && wParam == VK_ESCAPE)
 		{
 			if (g_bMenuOpen)
 				ValorantGUI_Close();
 			if (ValorantHUD_IsAllTimeScoreboardOpen())
 				ValorantHUD_CloseAllTimeScoreboard();
+			if (ValorantMapVote_IsPreview())
+				ValorantMapVote_CancelPreview();
 			return 1;
+		}
+
+		// Handle direct 1/2/3 number keys for post-endscreen map vote (since WM_KEYDOWN is swallowed here)
+		if (msg == WM_KEYDOWN && !g_bMenuOpen && ValorantMapVote_IsCursorActive())
+		{
+			if (wParam == '1' || wParam == VK_NUMPAD1) { ValorantMapVote_CastVote(0); return 1; }
+			if (wParam == '2' || wParam == VK_NUMPAD2) { ValorantMapVote_CastVote(1); return 1; }
+			if (wParam == '3' || wParam == VK_NUMPAD3) { ValorantMapVote_CastVote(2); return 1; }
 		}
 
 		// Swallow game mouse and keyboard inputs

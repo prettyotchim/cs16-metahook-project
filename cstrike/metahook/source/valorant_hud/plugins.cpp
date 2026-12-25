@@ -260,7 +260,7 @@ int HUD_Key_Event(int down, int keynum, const char *pszCurrentBinding)
 
 void HUD_IN_MouseEvent(int mstate)
 {
-	if (ValorantGUI_IsOpen() || ValorantHUD_IsScoreboardCursorActive())
+	if (ValorantGUI_IsOpen() || ValorantHUD_IsScoreboardCursorActive() || ValorantMapVote_IsCursorActive())
 	{
 		ValorantHUD_MouseEvent(mstate);
 		return;
@@ -272,7 +272,7 @@ void HUD_IN_MouseEvent(int mstate)
 
 void HUD_IN_Accumulate(void)
 {
-	if (ValorantGUI_IsOpen() || ValorantHUD_IsScoreboardCursorActive())
+	if (ValorantGUI_IsOpen() || ValorantHUD_IsScoreboardCursorActive() || ValorantMapVote_IsCursorActive())
 	{
 		ValorantHUD_Accumulate();
 		return;
@@ -304,7 +304,7 @@ void HUD_CL_CreateMove(float frametime, struct usercmd_s *cmd, int active)
 		return;
 	}
 
-	if (ValorantGUI_IsOpen() || ValorantHUD_IsScoreboardCursorActive())
+	if (ValorantGUI_IsOpen() || ValorantHUD_IsScoreboardCursorActive() || ValorantMapVote_IsCursorActive())
 	{
 		// While menu/scoreboard is active, DO NOT run client.dll's CreateMove because
 		// client.dll IN_MouseMove calls SetCursorPos, locking cursor to screen center!

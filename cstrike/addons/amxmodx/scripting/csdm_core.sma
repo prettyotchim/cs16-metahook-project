@@ -27,7 +27,7 @@ new g_iSpawnCount = 0;
 new bool:g_bProtected[33];
 new bool:g_bHasCustomSpawns = false;
 
-#define MAX_MAPS 32
+#define MAX_MAPS 64
 new g_szVoteMaps[MAX_MAPS][32];
 new g_iVoteMapsCount = 0;
 new bool:g_bMapChanging = false;
@@ -66,12 +66,25 @@ new g_pCvarBotsPaused;
 new g_pCvarEndScreen;
 new g_pCvarEndScreenTime;
 new g_pCvarEndScreenActive;
+new g_pCvarMapVoteTime;
 
 // --- CS2 End-of-Match Top-5 Lineup ---
 #define TASK_ENDSCREEN_HOLD        777
 #define TASK_ENDSCREEN_END         778
 #define TASK_ENDSCREEN_CHANGELEVEL 779
+#define TASK_ENDSCREEN_VOTE        780
+#define TASK_ENDSCREEN_VOTE_FINISH 781
+#define TASK_ENDSCREEN_VOTE_END    782
 #define ENDSCREEN_MAX_SLOTS 5
+#define ENDVOTE_MAX_MAPS    3
+
+new bool:g_bEndVoteActive = false;
+new bool:g_bEndVoteRevealing = false;
+new bool:g_bEndVotePreview = false;
+new g_iEndVoteCount = 0;
+new g_szEndVoteMaps[ENDVOTE_MAX_MAPS][32];
+new g_iEndVoteChoice[33];
+new g_szTargetChangeMap[64];
 
 new bool:g_bEndScreenActive = false;
 new bool:g_bEndScreenPreview = false;
@@ -271,6 +284,7 @@ public plugin_init() {
     g_pCvarEndScreen = register_cvar("csdm_endscreen", "1");
     g_pCvarEndScreenTime = register_cvar("csdm_endscreen_time", "8.0");
     g_pCvarEndScreenActive = register_cvar("csdm_endscreen_active", "0");
+    g_pCvarMapVoteTime = register_cvar("csdm_mapvote_time", "5.0");
     set_pcvar_num(g_pCvarEndScreenActive, 0);
     g_pCvarVisualSpawns = register_cvar("csdm_visual_spawns", "1");
     g_pCvarSpawnGlow = register_cvar("csdm_spawn_glow", "0");
@@ -366,6 +380,11 @@ public plugin_init() {
     register_clcmd("say vote", "Cmd_SayVote");
     register_clcmd("say_team vote", "Cmd_SayVote");
     register_clcmd("vote", "Cmd_SayVote");
+    register_clcmd("csdm_mapvote", "Cmd_EndMapVote");
+    register_clcmd("csdm_mapvote_cancel", "Cmd_EndMapVoteCancel");
+    register_clcmd("say /testvote", "Cmd_TestEndMapVote");
+    register_clcmd("say_team /testvote", "Cmd_TestEndMapVote");
+    register_clcmd("amx_csdm_test_vote", "Cmd_TestEndMapVote");
     
     // Фикс для бесконечной смены команды (Only 1 team change is allowed)
     register_clcmd("chooseteam", "Cmd_TeamChange");
@@ -730,6 +749,7 @@ public client_putinserver(id) {
     g_bPlayerVoted[id] = false;
     g_flVoteMenuOpenTime[id] = 0.0;
     g_flMapsMenuOpenTime[id] = 0.0;
+    g_iEndVoteChoice[id] = -1;
     g_iM3SavedFlags[id] = 0;
     g_bPendingAutoClass[id] = false;
     
@@ -815,6 +835,10 @@ public client_disconnected(id) {
     g_bPlayerVoted[id] = false;
     g_flVoteMenuOpenTime[id] = 0.0;
     g_flMapsMenuOpenTime[id] = 0.0;
+    g_iEndVoteChoice[id] = -1;
+    if (g_bEndVoteActive && !g_bEndVoteRevealing) {
+        BroadcastEndMapVoteState();
+    }
     g_iM3SavedFlags[id] = 0;
     g_bPendingAutoClass[id] = false;
     for (new i = 1; i <= 32; i++) {
@@ -1234,11 +1258,6 @@ public OnPlayerSpawn_Post(id) {
         }
         EquipArmsRaceWeapon(id, false);
         ShowArmsRaceStatus(id, false);
-        
-        if (g_bVoteActive && !g_bPlayerVoted[id] && !is_user_bot(id)) {
-            remove_task(id + TASK_VOTE_REOPEN);
-            set_task(0.8, "Task_ShowVoteToPlayer", id + TASK_VOTE_REOPEN);
-        }
     } else {
         if (is_user_bot(id)) {
             // Ботам выдаем случайное оружие без снайперок и дробовика (AWP=2, Scout=3, M3=6)
@@ -2116,10 +2135,6 @@ public ShowEquipMenu(id) {
 public EquipMenu_Handler(id, menu, item) {
     if (item == MENU_EXIT || item == MENU_TIMEOUT) {
         menu_destroy(menu);
-        if (is_user_alive(id) && g_bVoteActive && !g_bPlayerVoted[id] && !is_user_bot(id)) {
-            remove_task(id + TASK_VOTE_REOPEN);
-            set_task(0.8, "Task_ShowVoteToPlayer", id + TASK_VOTE_REOPEN);
-        }
         return PLUGIN_HANDLED;
     }
     
@@ -2529,11 +2544,6 @@ public EquipPlayer(id) {
     
     wpnid = get_weaponid(g_szSecondaryEnts[sIdx]);
     if (wpnid) cs_set_user_bpammo(id, wpnid, 100);
-    
-    if (g_bVoteActive && !g_bPlayerVoted[id] && !is_user_bot(id)) {
-        remove_task(id + TASK_VOTE_REOPEN);
-        set_task(0.8, "Task_ShowVoteToPlayer", id + TASK_VOTE_REOPEN);
-    }
 }
 
 
@@ -3238,18 +3248,8 @@ public Task_CheckTimeleft() {
             }
         }
         
-        // За 60 секунд до конца карты запускаем голосование
-        if (timeleft <= 60 && !g_bVoteActive && !g_bVoteFinished) {
-            StartMapVote();
-        }
-        
-        // Если голосование активно и до конца осталось 20 секунд - подводим итоги
-        if (g_bVoteActive && timeleft <= 20) {
-            FinishMapVote();
-        }
-        
         // За 3 секунды до конца карты перехватываем смену ДО движкового mp_timelimit/nextmap.amxx,
-        // чтобы гарантированно запустить Top-5 EndScreen!
+        // чтобы гарантированно запустить Top-5 EndScreen и затем голосование за 3 карты!
         // ВАЖНО: НЕ выставляем g_bMapChanging = true до вызова SafeChangeLevel(), иначе SafeChangeLevel() выйдет сразу!
         if (timeleft <= 3 && !g_bMapChanging) {
             Ext_TriggerDmMapEnd();
@@ -3261,12 +3261,8 @@ public Ext_TriggerDmMapEnd() {
     if (g_bMapChanging)
         return 1;
 
-    // Не даем движковому mp_timelimit выстрелить SVC_INTERMISSION во время показа Top-5 EndScreen
+    // Не даем движковому mp_timelimit выстрелить SVC_INTERMISSION во время показа Top-5 EndScreen и голосования
     set_cvar_num("mp_timelimit", 0);
-
-    if (!g_bVoteFinished && g_bVoteActive) {
-        FinishMapVote();
-    }
     
     new nextMap[32];
     if (strlen(g_szWinningMap) > 0 && is_map_valid(g_szWinningMap)) {
@@ -3300,73 +3296,20 @@ public Ext_TriggerDmMapEnd() {
         }
     }
     
-    client_print(0, print_chat, "[CSDM] Время карты вышло! Следующая карта: %s", nextMap);
-    SafeChangeLevel(nextMap, true);
+    client_print(0, print_chat, "[CSDM] Время карты вышло! После итогов матча откроется голосование за следующую карту.");
+    SafeChangeLevel(nextMap, true, true);
     return 1;
 }
 
 // ----------------------------------------------------
-// МОДУЛЬ: Голосование за следующую карту (Map Vote)
+// МОДУЛЬ: Голосование за следующую карту (Legacy text menu disabled)
 // ----------------------------------------------------
 public StartMapVote() {
-    if (g_bVoteActive || g_bVoteFinished || g_iVoteMapsCount <= 0) return;
-    
-    g_bVoteActive = true;
-    g_bVoteFinished = false;
-    
-    new currentMap[32];
-    get_mapname(currentMap, charsmax(currentMap));
-    
-    new currentIdx = -1;
-    for (new i = 0; i < g_iVoteMapsCount; i++) {
-        if (equal(currentMap, g_szVoteMaps[i])) {
-            currentIdx = i;
-            break;
-        }
-    }
-    if (currentIdx == -1) currentIdx = 0;
-    
-    // Предлагаем следующие 10 карт по кругу
-    g_iVoteCandidateCount = 0;
-    new maxCandidates = min(MAX_VOTE_CANDIDATES, g_iVoteMapsCount - 1);
-    if (maxCandidates <= 0) maxCandidates = g_iVoteMapsCount;
-    
-    for (new i = 1; i <= maxCandidates; i++) {
-        new idx = (currentIdx + i) % g_iVoteMapsCount;
-        copy(g_szVoteCandidates[g_iVoteCandidateCount], 31, g_szVoteMaps[idx]);
-        g_iCandidateVotes[g_iVoteCandidateCount] = 0;
-        g_iVoteCandidateCount++;
-    }
-    
-    // Оповещаем игроков и открываем стартовое меню-подтверждение
-    for (new id = 1; id <= get_maxplayers(); id++) {
-        g_bPlayerVoted[id] = false;
-        g_flVoteMenuOpenTime[id] = 0.0;
-        g_flMapsMenuOpenTime[id] = 0.0;
-        
-        if (is_user_connected(id) && !is_user_bot(id)) {
-            client_cmd(id, "spk events/tutor_msg.wav");
-            client_print(id, print_chat, "[CSDM] Внимание! До смены карты 1 минута. Началось голосование за следующую карту!");
-            client_print(id, print_chat, "[CSDM] Нажмите [1] в меню подтверждения или напишите /vote в чат.");
-            ShowVoteConfirmMenu(id);
-        }
-    }
+    return;
 }
 
 public ShowVoteConfirmMenu(id) {
-    if (!is_user_connected(id) || is_user_bot(id) || !g_bVoteActive || g_bPlayerVoted[id])
-        return;
-        
-    g_flVoteMenuOpenTime[id] = get_gametime();
-    
-    new menu = menu_create("\y[CSDM] Голосование за следующую карту!^n\wПодтвердите участие (защита от мисклика):", "VoteConfirmMenu_Handler");
-    
-    menu_additem(menu, "\y[ Открыть список карт ]", "1");
-    menu_additem(menu, "\dСкрыть (открыть позже: /vote)", "0");
-    
-    menu_setprop(menu, MPROP_EXIT, MEXIT_ALL);
-    menu_setprop(menu, MPROP_EXITNAME, "Выход");
-    menu_display(id, menu, 0);
+    return;
 }
 
 public VoteConfirmMenu_Handler(id, menu, item) {
@@ -3395,35 +3338,7 @@ public VoteConfirmMenu_Handler(id, menu, item) {
 }
 
 public ShowVoteMapsMenu(id) {
-    if (!is_user_connected(id) || is_user_bot(id) || !g_bVoteActive || g_bPlayerVoted[id])
-        return;
-        
-    g_flMapsMenuOpenTime[id] = get_gametime();
-    
-    new szTitle[128];
-    formatex(szTitle, charsmax(szTitle), "\y[CSDM] Выберите карту (%d вариантов):^n\d(Голос нельзя изменить)", g_iVoteCandidateCount);
-    new menu = menu_create(szTitle, "VoteMapsMenu_Handler");
-    
-    for (new i = 0; i < g_iVoteCandidateCount; i++) {
-        new szItem[64], szData[4];
-        num_to_str(i, szData, charsmax(szData));
-        
-        if (g_iCandidateVotes[i] > 0) {
-            formatex(szItem, charsmax(szItem), "%s \y[%d %s]", g_szVoteCandidates[i], g_iCandidateVotes[i], 
-                (g_iCandidateVotes[i] == 1) ? "голос" : ((g_iCandidateVotes[i] < 5) ? "голоса" : "голосов"));
-        } else {
-            formatex(szItem, charsmax(szItem), "%s", g_szVoteCandidates[i]);
-        }
-        
-        menu_additem(menu, szItem, szData);
-    }
-    
-    menu_setprop(menu, MPROP_EXIT, MEXIT_ALL);
-    menu_setprop(menu, MPROP_BACKNAME, "Назад");
-    menu_setprop(menu, MPROP_NEXTNAME, "Далее");
-    menu_setprop(menu, MPROP_EXITNAME, "Выход");
-    
-    menu_display(id, menu, 0);
+    return;
 }
 
 public VoteMapsMenu_Handler(id, menu, item) {
@@ -3536,31 +3451,279 @@ public FinishMapVote() {
 public Cmd_SayVote(id) {
     if (!is_user_connected(id) || is_user_bot(id))
         return PLUGIN_HANDLED;
-        
-    if (!g_bVoteActive) {
-        if (g_bVoteFinished) {
-            client_print(id, print_chat, "[CSDM] Голосование уже завершено! Следующая карта: %s", g_szWinningMap);
-        } else {
-            new timeleft = GetTimeRemaining();
-            if (timeleft > 60) {
-                client_print(id, print_chat, "[CSDM] Голосование начнётся за 1 минуту до конца карты (осталось: %d:%02d).", timeleft / 60, timeleft % 60);
-            } else {
-                client_print(id, print_chat, "[CSDM] Голосование скоро начнётся.");
-            }
-        }
-        return PLUGIN_HANDLED;
+
+    new timeleft = GetTimeRemaining();
+    if (g_bEndVoteActive) {
+        client_print(id, print_chat, "[CSDM] Голосование уже открыто на экране!");
+    } else if (timeleft > 0) {
+        client_print(id, print_chat, "[CSDM] Голосование за 3 карты откроется в конце матча (осталось: %d:%02d).", timeleft / 60, timeleft % 60);
+    } else {
+        client_print(id, print_chat, "[CSDM] Голосование за 3 карты откроется после итогов матча.");
     }
-    
-    if (g_bPlayerVoted[id]) {
-        client_print(id, print_chat, "[CSDM] Вы уже отдали свой голос!");
-        return PLUGIN_HANDLED;
-    }
-    
-    ShowVoteMapsMenu(id);
     return PLUGIN_HANDLED;
 }
 
-new g_szTargetChangeMap[64];
+// ----------------------------------------------------
+// МОДУЛЬ: Post-EndScreen 3-Map Vote Overlay (MetaHook MVOT)
+// ----------------------------------------------------
+stock BroadcastEndMapVoteStop() {
+    for (new i = 1; i <= get_maxplayers(); i++) {
+        if (is_user_connected(i) && !is_user_bot(i)) {
+            SendEndScreenDirector(i, "MVOT:0");
+        }
+    }
+}
+
+stock BroadcastEndMapVoteStart(Float:dur, bool:isPreview) {
+    new pkt[180];
+    new pos = formatex(pkt, charsmax(pkt), "MVOT:1:%.1f:%d", dur, isPreview ? 1 : 0);
+    for (new m = 0; m < g_iEndVoteCount; m++) {
+        if (pos + 2 < charsmax(pkt)) {
+            pos += formatex(pkt[pos], charsmax(pkt) - pos, ":%s", g_szEndVoteMaps[m]);
+        }
+    }
+    for (new i = 1; i <= get_maxplayers(); i++) {
+        if (is_user_connected(i) && !is_user_bot(i)) {
+            SendEndScreenDirector(i, pkt);
+        }
+    }
+}
+
+stock BroadcastEndMapVoteState() {
+    new pkt[190];
+    new pos = formatex(pkt, charsmax(pkt), "MVOT:2:");
+    new bool:first = true;
+    new maxp = get_maxplayers();
+    for (new i = 1; i <= maxp; i++) {
+        if (!is_user_connected(i) || is_user_bot(i))
+            continue;
+        new choice = g_iEndVoteChoice[i];
+        if (choice < 0 || choice >= g_iEndVoteCount)
+            continue;
+        if (pos + 8 >= charsmax(pkt))
+            break;
+        if (!first) {
+            pkt[pos++] = ';';
+            pkt[pos] = 0;
+        }
+        pos += formatex(pkt[pos], charsmax(pkt) - pos, "%d=%d", i, choice);
+        first = false;
+    }
+    for (new i = 1; i <= maxp; i++) {
+        if (is_user_connected(i) && !is_user_bot(i)) {
+            SendEndScreenDirector(i, pkt);
+        }
+    }
+}
+
+stock BroadcastEndMapVoteWinner(winnerIdx, const mapName[]) {
+    new pkt[128];
+    formatex(pkt, charsmax(pkt), "MVOT:3:%d:%s", winnerIdx, mapName);
+    for (new i = 1; i <= get_maxplayers(); i++) {
+        if (is_user_connected(i) && !is_user_bot(i)) {
+            SendEndScreenDirector(i, pkt);
+        }
+    }
+}
+
+stock PickRandomVoteMaps(outMaps[ENDVOTE_MAX_MAPS][32]) {
+    new currentMap[32];
+    get_mapname(currentMap, charsmax(currentMap));
+
+    new candidates[MAX_MAPS];
+    new candCount = 0;
+
+    // 1. Gather unique valid maps from rotation pool, excluding current map first
+    for (new i = 0; i < g_iVoteMapsCount; i++) {
+        if (!is_map_valid(g_szVoteMaps[i]))
+            continue;
+        if (equali(g_szVoteMaps[i], currentMap))
+            continue;
+
+        new bool:dup = false;
+        for (new k = 0; k < candCount; k++) {
+            if (equali(g_szVoteMaps[candidates[k]], g_szVoteMaps[i])) {
+                dup = true;
+                break;
+            }
+        }
+        if (!dup) {
+            candidates[candCount++] = i;
+        }
+    }
+
+    // 2. If fewer than 3 alternatives exist, also allow current map if valid
+    if (candCount < ENDVOTE_MAX_MAPS && is_map_valid(currentMap)) {
+        for (new i = 0; i < g_iVoteMapsCount; i++) {
+            if (equali(g_szVoteMaps[i], currentMap)) {
+                candidates[candCount++] = i;
+                break;
+            }
+        }
+    }
+
+    // 3. Fisher-Yates shuffle for uniform random choice
+    for (new i = candCount - 1; i > 0; i--) {
+        new j = random_num(0, i);
+        new tmp = candidates[i];
+        candidates[i] = candidates[j];
+        candidates[j] = tmp;
+    }
+
+    new pick = (candCount < ENDVOTE_MAX_MAPS) ? candCount : ENDVOTE_MAX_MAPS;
+    for (new m = 0; m < pick; m++) {
+        copy(outMaps[m], 31, g_szVoteMaps[candidates[m]]);
+    }
+
+    if (pick == 0) {
+        copy(outMaps[0], 31, is_map_valid(currentMap) ? currentMap : "de_dust2");
+        pick = 1;
+    }
+    return pick;
+}
+
+public StartEndMapVote(bool:isPreview) {
+    if (g_bEndVoteActive)
+        return;
+
+    g_iEndVoteCount = PickRandomVoteMaps(g_szEndVoteMaps);
+    g_bEndVoteActive = true;
+    g_bEndVoteRevealing = false;
+    g_bEndVotePreview = isPreview;
+
+    new maxp = get_maxplayers();
+    for (new i = 1; i <= maxp; i++) {
+        g_iEndVoteChoice[i] = -1;
+        if (is_user_connected(i) && !is_user_bot(i)) {
+            show_menu(i, 0, "^n", 1);
+            client_cmd(i, "spk events/tutor_msg.wav");
+        }
+    }
+
+    new Float:voteDur = g_pCvarMapVoteTime ? get_pcvar_float(g_pCvarMapVoteTime) : 5.0;
+    if (voteDur < 2.0) voteDur = 5.0;
+
+    BroadcastEndMapVoteStart(voteDur, isPreview);
+
+    remove_task(TASK_ENDSCREEN_VOTE_FINISH);
+    remove_task(TASK_ENDSCREEN_VOTE_END);
+    set_task(voteDur, "Task_FinishEndMapVote", TASK_ENDSCREEN_VOTE_FINISH);
+}
+
+public Task_StartEndMapVote() {
+    StartEndMapVote(false);
+}
+
+public Cmd_EndMapVote(id) {
+    if (!g_bEndVoteActive || g_bEndVoteRevealing)
+        return PLUGIN_HANDLED;
+    if (!is_user_connected(id) || is_user_bot(id))
+        return PLUGIN_HANDLED;
+
+    new arg[8];
+    read_argv(1, arg, charsmax(arg));
+    trim(arg);
+    if (!arg[0])
+        return PLUGIN_HANDLED;
+
+    new slot = str_to_num(arg);
+    if (slot < 0 || slot >= g_iEndVoteCount)
+        return PLUGIN_HANDLED;
+
+    if (g_iEndVoteChoice[id] != slot) {
+        g_iEndVoteChoice[id] = slot;
+        client_cmd(id, "spk buttons/blip1.wav");
+        BroadcastEndMapVoteState();
+    }
+    return PLUGIN_HANDLED;
+}
+
+public Cmd_EndMapVoteCancel(id) {
+    if (!g_bEndVoteActive || !g_bEndVotePreview)
+        return PLUGIN_HANDLED;
+    if (!is_user_connected(id) || is_user_bot(id))
+        return PLUGIN_HANDLED;
+
+    remove_task(TASK_ENDSCREEN_VOTE_FINISH);
+    remove_task(TASK_ENDSCREEN_VOTE_END);
+    g_bEndVoteActive = false;
+    g_bEndVoteRevealing = false;
+    g_bEndVotePreview = false;
+    BroadcastEndMapVoteStop();
+    return PLUGIN_HANDLED;
+}
+
+public Task_FinishEndMapVote() {
+    if (!g_bEndVoteActive || g_bEndVoteRevealing)
+        return;
+
+    new votes[ENDVOTE_MAX_MAPS];
+    new maxp = get_maxplayers();
+    for (new i = 1; i <= maxp; i++) {
+        if (!is_user_connected(i) || is_user_bot(i))
+            continue;
+        new choice = g_iEndVoteChoice[i];
+        if (choice >= 0 && choice < g_iEndVoteCount) {
+            votes[choice]++;
+        }
+    }
+
+    new maxVotes = 0;
+    for (new m = 0; m < g_iEndVoteCount; m++) {
+        if (votes[m] > maxVotes) {
+            maxVotes = votes[m];
+        }
+    }
+
+    new tied[ENDVOTE_MAX_MAPS];
+    new tiedCount = 0;
+    for (new m = 0; m < g_iEndVoteCount; m++) {
+        if (votes[m] == maxVotes) {
+            tied[tiedCount++] = m;
+        }
+    }
+
+    new winnerIdx = (tiedCount > 0) ? tied[random_num(0, tiedCount - 1)] : 0;
+    g_bEndVoteRevealing = true;
+
+    new winnerMap[32];
+    copy(winnerMap, charsmax(winnerMap), g_szEndVoteMaps[winnerIdx]);
+    BroadcastEndMapVoteWinner(winnerIdx, winnerMap);
+    client_cmd(0, "spk events/tutor_msg.wav");
+
+    if (maxVotes > 0) {
+        if (tiedCount > 1) {
+            client_print(0, print_chat, "[CSDM] Ничья (%d) — случайно выбрана карта: %s", maxVotes, winnerMap);
+        } else {
+            client_print(0, print_chat, "[CSDM] По итогам голосования выбрана карта: %s (голосов: %d)", winnerMap, maxVotes);
+        }
+    } else {
+        client_print(0, print_chat, "[CSDM] Голосов нет — случайно выбрана карта: %s", winnerMap);
+    }
+
+    if (g_bEndVotePreview) {
+        remove_task(TASK_ENDSCREEN_VOTE_END);
+        set_task(2.0, "Task_StopEndMapVotePreview", TASK_ENDSCREEN_VOTE_END);
+    } else {
+        copy(g_szTargetChangeMap, charsmax(g_szTargetChangeMap), winnerMap);
+        remove_task(TASK_ENDSCREEN_CHANGELEVEL);
+        set_task(1.5, "Task_ExecuteChangelevel", TASK_ENDSCREEN_CHANGELEVEL);
+    }
+}
+
+public Task_StopEndMapVotePreview() {
+    g_bEndVoteActive = false;
+    g_bEndVoteRevealing = false;
+    g_bEndVotePreview = false;
+    BroadcastEndMapVoteStop();
+}
+
+public Cmd_TestEndMapVote(id) {
+    if (g_bMapChanging || g_bEndVoteActive)
+        return PLUGIN_HANDLED;
+    StartEndMapVote(true);
+    return PLUGIN_HANDLED;
+}
 
 stock SendEndScreenDirector(id, const packet[]) {
     if (!is_user_connected(id) || is_user_bot(id))
@@ -4031,6 +4194,9 @@ public StartEndScreen(const nextMap[], Float:duration, bool:isPreview) {
 
     for (new i = 1; i <= maxp; i++) {
         if (is_user_connected(i) && !is_user_bot(i)) {
+            if (!isPreview) {
+                show_menu(i, 0, "^n", 1);
+            }
             SendEndScreenDirector(i, pkt);
         }
     }
@@ -4129,11 +4295,11 @@ public Ext_StartEndScreenChangeLevel(const mapName[]) {
     if (get_pcvar_num(g_pCvarEndScreen) <= 0 || g_bEndScreenActive) {
         return 0;
     }
-    SafeChangeLevel(mapName, true);
+    SafeChangeLevel(mapName, true, false);
     return 1;
 }
 
-stock SafeChangeLevel(const mapName[], bool:showEndScreen = true) {
+stock SafeChangeLevel(const mapName[], bool:showEndScreen = true, bool:doMapVote = false) {
     if (g_bMapChanging) return;
     g_bMapChanging = true;
     
@@ -4150,6 +4316,36 @@ stock SafeChangeLevel(const mapName[], bool:showEndScreen = true) {
     // 2. Отменяем все активные таски воскрешения игроков и ботов
     for (new i = 1; i <= get_maxplayers(); i++) {
         remove_task(i);
+    }
+
+    if (doMapVote) {
+        remove_task(TASK_ENDSCREEN_VOTE);
+        remove_task(TASK_ENDSCREEN_VOTE_FINISH);
+        remove_task(TASK_ENDSCREEN_VOTE_END);
+        remove_task(TASK_ENDSCREEN_CHANGELEVEL);
+        if (g_bEndVoteActive) {
+            g_bEndVoteActive = false;
+            g_bEndVoteRevealing = false;
+            g_bEndVotePreview = false;
+            BroadcastEndMapVoteStop();
+        }
+
+        if (showEndScreen && get_pcvar_num(g_pCvarEndScreen) > 0 && !g_bEndScreenActive) {
+            new Float:dur = get_pcvar_float(g_pCvarEndScreenTime);
+            if (dur < 3.0) dur = 8.0;
+            StartEndScreen(g_szTargetChangeMap, dur, false);
+            set_task(dur, "Task_StartEndMapVote", TASK_ENDSCREEN_VOTE);
+            return;
+        }
+
+        if (g_bEndScreenActive) {
+            remove_task(TASK_ENDSCREEN_END);
+            remove_task(TASK_ENDSCREEN_HOLD);
+            g_bEndScreenPreview = false;
+            set_cvar_num("mp_timelimit", 0);
+        }
+        set_task(0.2, "Task_StartEndMapVote", TASK_ENDSCREEN_VOTE);
+        return;
     }
     
     if (showEndScreen && get_pcvar_num(g_pCvarEndScreen) > 0 && !g_bEndScreenActive) {

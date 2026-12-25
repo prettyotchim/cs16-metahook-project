@@ -147,6 +147,22 @@ struct ValorantSnowballState
 };
 
 #define ENDSCREEN_MAX_SLOTS 5
+#define MAPVOTE_MAX_MAPS    3
+
+struct ValorantMapVoteState
+{
+	bool active;
+	bool revealing;
+	bool preview;
+	float startTime;
+	float duration;
+	int count;
+	char maps[MAPVOTE_MAX_MAPS][64];
+	int votes[MAX_PLAYERS]; // -1 = not voted, 0..2 = map slot
+	int localChoice;        // -1 = not voted, 0..2 = map slot
+	int winnerIdx;          // -1 = pending, 0..2 = winner slot
+	char winnerMap[64];
+};
 
 struct ValorantEndScreenSlot
 {
@@ -219,6 +235,9 @@ struct ValorantHUDState
 
 	// CS2 End-of-Match Top-5 lineup state (ENDM)
 	ValorantEndScreenState endScreen;
+
+	// Classic CS 1.6 Post-EndScreen 3-Map Vote overlay state (MVOT)
+	ValorantMapVoteState mapVote;
 };
 
 extern ValorantHUDState g_HUDState;
@@ -298,6 +317,13 @@ void ValorantEndScreen_GetSlotFacingYaw(int slotIdx, float &outYaw);
 void ValorantEndScreen_GetSlotFeetWorld(int slotIdx, float outFeet[3]);
 void ValorantEndScreen_ApplyBoneEmote(int slotIdx, void *pHdrVoid, float (*boneMat)[3][4]);
 void ValorantEndScreen_ResetDebugLog(void);
+
+bool ValorantMapVote_IsActive(void);
+bool ValorantMapVote_IsCursorActive(void);
+bool ValorantMapVote_IsPreview(void);
+void ValorantMapVote_CastVote(int slot);
+void ValorantMapVote_CancelPreview(void);
+void ValorantMapVote_Close(void);
 
 bool ValorantHUD_IsPlayerBot(int playerIndex);
 void ValorantHUD_AddKillNotice(const char* killer, const char* victim, const char* weapon, int killerId, int victimId, int kTeam, int vTeam, bool isHs, bool isLocal, int streak, int isKillerBot = -1, int isVictimBot = -1);

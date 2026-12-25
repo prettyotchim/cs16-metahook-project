@@ -22,4 +22,5 @@ void ValorantRender_DismissKeybindPrompt(void);
 
 void DrawCS2MatchScoreboard(ImDrawList* drawList, float screenW, float screenH, float scale, float curTime);
 void DrawCS2AllTimeScoreboard(float screenW, float screenH, float scale, float curTime);
+void DrawCS16MapVote(float screenW, float screenH, float curTime);
 
