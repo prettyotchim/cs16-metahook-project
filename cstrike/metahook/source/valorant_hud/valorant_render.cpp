@@ -1662,6 +1662,60 @@ static void DrawModeStatusPills(ImDrawList* drawList, float screenW, float scree
 
 		curY += pillH + 6.0f * scale;
 	}
+
+	// 5. FLYING SCOUTSMAN DM PILL
+	if (g_HUDState.scoutsman.active)
+	{
+		ImU32 accentCol = g_HUDState.scoutsman.ffa
+			? IM_COL32(90, 205, 255, 245)
+			: IM_COL32(255, 195, 75, 245);
+
+		char modeStr[24];
+		char scoreStr[32];
+		char plStr[24];
+		char gravStr[24];
+
+		if (g_HUDState.scoutsman.ffa)
+		{
+			snprintf(modeStr, sizeof(modeStr), "SCOUT FFA");
+			snprintf(scoreStr, sizeof(scoreStr), "FRAGS %d", g_HUDState.scoutsman.myFrags);
+		}
+		else
+		{
+			snprintf(modeStr, sizeof(modeStr), "SCOUT TDM");
+			snprintf(scoreStr, sizeof(scoreStr), "CT %d:%d T", g_HUDState.scoutsman.scoreCT, g_HUDState.scoutsman.scoreT);
+		}
+		snprintf(plStr, sizeof(plStr), "%d PL", g_HUDState.scoutsman.players);
+		snprintf(gravStr, sizeof(gravStr), "G %d", g_HUDState.scoutsman.gravity);
+
+		ImVec2 szM = fHead->CalcTextSizeA(fHead->FontSize, FLT_MAX, 0.0f, modeStr);
+		ImVec2 szS = fHead->CalcTextSizeA(fHead->FontSize, FLT_MAX, 0.0f, scoreStr);
+		ImVec2 szP = fSub->CalcTextSizeA(fSub->FontSize, FLT_MAX, 0.0f, plStr);
+		ImVec2 szG = fSub->CalcTextSizeA(fSub->FontSize, FLT_MAX, 0.0f, gravStr);
+
+		float padX = 12.0f * scale;
+		float gap = 12.0f * scale;
+		float pillW = padX * 2.0f + szM.x + szS.x + szP.x + szG.x + gap * 3.0f;
+		float pillH = 28.0f * scale;
+		float pillX = cx - pillW * 0.5f;
+
+		DrawModePillFrame(drawList, pillX, curY, pillW, pillH, scale, accentCol, IM_COL32(255, 255, 255, 42));
+
+		float xPos = pillX + padX;
+		float textY = curY + (pillH - szM.y) * 0.5f;
+		drawList->AddText(fHead, fHead->FontSize, ImVec2(xPos, textY), accentCol, modeStr);
+		xPos += szM.x + gap;
+
+		drawList->AddText(fHead, fHead->FontSize, ImVec2(xPos, textY), IM_COL32(240, 245, 255, 245), scoreStr);
+		xPos += szS.x + gap;
+
+		drawList->AddText(fSub, fSub->FontSize, ImVec2(xPos, curY + (pillH - szP.y) * 0.5f), IM_COL32(210, 222, 238, 235), plStr);
+		xPos += szP.x + gap;
+
+		drawList->AddText(fSub, fSub->FontSize, ImVec2(xPos, curY + (pillH - szG.y) * 0.5f), IM_COL32(190, 215, 240, 225), gravStr);
+
+		curY += pillH + 6.0f * scale;
+	}
 }
 
 // 7. Dynamic Keybinds Prompt on Server Join (MetaHook ImGui Card)

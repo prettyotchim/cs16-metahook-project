@@ -87,7 +87,7 @@ static float g_flCurrentScale = 1.0f;
 static float g_flLastRenderTime = 0.0f;
 static float g_flFps = 0.0f;
 static int g_iActiveTab = 0; // 0..9
-static int s_iMapLaunchMode = 0; // 0=DM, 1=Retake, 2=Escalation
+static int s_iMapLaunchMode = 0; // 0=DM, 1=Retake, 2=Escalation, 3=Scoutsman
 
 static bool g_bWaitingForBind = false;
 static bool s_bWaitingForTPKey = false;

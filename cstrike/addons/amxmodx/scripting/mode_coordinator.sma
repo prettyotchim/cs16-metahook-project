@@ -11,7 +11,8 @@
 enum {
 	MODE_DM = 0,
 	MODE_RETAKE = 1,
-	MODE_ESCALATION = 2
+	MODE_ESCALATION = 2,
+	MODE_SCOUTSMAN = 3
 };
 
 #define MAX_MODE_MAPS 32
@@ -24,6 +25,10 @@ enum {
 new g_pCvarGameMode;
 new g_pCvarAbilitiesEnable;
 new g_pCvarAbilitiesRoundReset;
+new g_pCvarDmTimelimit;
+new g_pCvarRetakeTimelimit;
+new g_pCvarEscaTimelimit;
+new g_pCvarSmTimelimit;
 new g_iAppliedMode = -1;
 new bool:g_bInitialized = false;
 
@@ -32,6 +37,8 @@ new g_szRetakeMaps[MAX_MODE_MAPS][32];
 new g_iRetakeMapCount = 0;
 new g_szEscalationMaps[MAX_MODE_MAPS][32];
 new g_iEscalationMapCount = 0;
+new g_szScoutsmanMaps[MAX_MODE_MAPS][32];
+new g_iScoutsmanMapCount = 0;
 
 new Float:g_flMapStartTime = 0.0;
 new g_szPlannedNextMap[32];
@@ -48,11 +55,18 @@ public plugin_init()
 	g_pCvarGameMode = register_cvar("amx_gamemode", "0");
 	g_pCvarAbilitiesEnable = register_cvar("amx_abilities_enable", "1");
 	g_pCvarAbilitiesRoundReset = register_cvar("amx_abilities_round_reset", "1");
+	g_pCvarDmTimelimit = register_cvar("dm_timelimit", "10");
+	g_pCvarRetakeTimelimit = register_cvar("retake_timelimit", "10");
+	g_pCvarEscaTimelimit = register_cvar("esca_timelimit", "10");
+	g_pCvarSmTimelimit = register_cvar("sm_timelimit", "10");
+
+	LoadModeTimelimits();
 
 	register_clcmd("amx_set_gamemode", "Cmd_SetGameMode");
 	register_srvcmd("amx_set_gamemode", "Cmd_SrvSetGameMode");
 	register_clcmd("amx_set_abilities_round_reset", "Cmd_SetRoundReset");
 	register_srvcmd("amx_set_abilities_round_reset", "Cmd_SrvSetRoundReset");
+	register_concmd("amx_set_mode_timelimit", "Cmd_SetModeTimelimit");
 
 	// Observe manual map changes from Master Menu / chat so we never override an explicit choice
 	register_clcmd("amx_csdm_change_map", "Cmd_ObserveManualMapChange");
@@ -114,9 +128,11 @@ public Event_Intermission()
 {
 	if (g_bModeMapChanging || g_bManualMapChange)
 		return;
+	if (cvar_exists("csdm_endscreen_active") && get_cvar_num("csdm_endscreen_active") > 0)
+		return;
 
-	new mode = clamp(get_pcvar_num(g_pCvarGameMode), MODE_DM, MODE_ESCALATION);
-	if (mode != MODE_RETAKE && mode != MODE_ESCALATION)
+	new mode = clamp(get_pcvar_num(g_pCvarGameMode), MODE_DM, MODE_SCOUTSMAN);
+	if (mode != MODE_RETAKE && mode != MODE_ESCALATION && mode != MODE_SCOUTSMAN)
 		return;
 
 	new szNext[32];
@@ -134,8 +150,8 @@ public Event_Intermission()
 
 public Message_RoundTime(msg_id, msg_dest, msg_entity)
 {
-	new mode = clamp(get_pcvar_num(g_pCvarGameMode), MODE_DM, MODE_ESCALATION);
-	if (mode != MODE_RETAKE && mode != MODE_ESCALATION)
+	new mode = clamp(get_pcvar_num(g_pCvarGameMode), MODE_DM, MODE_SCOUTSMAN);
+	if (mode != MODE_RETAKE && mode != MODE_ESCALATION && mode != MODE_SCOUTSMAN)
 		return PLUGIN_CONTINUE;
 
 	if (get_cvar_float("mp_timelimit") > 0.0)
@@ -167,7 +183,7 @@ public Cmd_SrvSetRoundReset()
 
 public plugin_cfg()
 {
-	new mode = clamp(get_pcvar_num(g_pCvarGameMode), MODE_DM, MODE_ESCALATION);
+	new mode = clamp(get_pcvar_num(g_pCvarGameMode), MODE_DM, MODE_SCOUTSMAN);
 	set_pcvar_num(g_pCvarGameMode, mode);
 	ApplyModeSettings(mode, false);
 
@@ -178,7 +194,7 @@ public plugin_cfg()
 public Task_PostMapSync()
 {
 	g_bInitialized = true;
-	new mode = clamp(get_pcvar_num(g_pCvarGameMode), MODE_DM, MODE_ESCALATION);
+	new mode = clamp(get_pcvar_num(g_pCvarGameMode), MODE_DM, MODE_SCOUTSMAN);
 	ApplyModeSettings(mode, false);
 }
 
@@ -187,7 +203,7 @@ public Task_WatchGameMode()
 	if (!g_bInitialized)
 		return;
 
-	new mode = clamp(get_pcvar_num(g_pCvarGameMode), MODE_DM, MODE_ESCALATION);
+	new mode = clamp(get_pcvar_num(g_pCvarGameMode), MODE_DM, MODE_SCOUTSMAN);
 	if (mode != get_pcvar_num(g_pCvarGameMode))
 		set_pcvar_num(g_pCvarGameMode, mode);
 
@@ -197,13 +213,150 @@ public Task_WatchGameMode()
 	}
 }
 
+stock GetModeTimelimitCvar(mode)
+{
+	switch (mode)
+	{
+		case MODE_DM: return g_pCvarDmTimelimit;
+		case MODE_RETAKE: return g_pCvarRetakeTimelimit;
+		case MODE_ESCALATION: return g_pCvarEscaTimelimit;
+		case MODE_SCOUTSMAN: return g_pCvarSmTimelimit;
+	}
+	return g_pCvarDmTimelimit;
+}
+
+stock GetModeTimelimit(mode)
+{
+	new pcvar = GetModeTimelimitCvar(mode);
+	return pcvar ? clamp(get_pcvar_num(pcvar), 5, 10) : 10;
+}
+
+stock LoadModeTimelimits()
+{
+	new szCfgDir[64], szFile[128];
+	get_localinfo("amxx_configsdir", szCfgDir, charsmax(szCfgDir));
+	formatex(szFile, charsmax(szFile), "%s/mode_timelimits.cfg", szCfgDir);
+	if (!file_exists(szFile))
+		return;
+
+	new fp = fopen(szFile, "rt");
+	if (!fp)
+		return;
+
+	new line[128], key[32], val[16];
+	while (!feof(fp))
+	{
+		line[0] = 0;
+		fgets(fp, line, charsmax(line));
+		trim(line);
+		if (!line[0] || line[0] == ';' || line[0] == '#' || line[0] == '/')
+			continue;
+
+		key[0] = 0;
+		val[0] = 0;
+		parse(line, key, charsmax(key), val, charsmax(val));
+		if (!key[0] || !val[0])
+			continue;
+
+		new mins = clamp(str_to_num(val), 5, 10);
+		if (equali(key, "dm_timelimit")) set_pcvar_num(g_pCvarDmTimelimit, mins);
+		else if (equali(key, "retake_timelimit")) set_pcvar_num(g_pCvarRetakeTimelimit, mins);
+		else if (equali(key, "esca_timelimit")) set_pcvar_num(g_pCvarEscaTimelimit, mins);
+		else if (equali(key, "sm_timelimit")) set_pcvar_num(g_pCvarSmTimelimit, mins);
+	}
+	fclose(fp);
+}
+
+stock SaveModeTimelimits()
+{
+	new szCfgDir[64], szFile[128];
+	get_localinfo("amxx_configsdir", szCfgDir, charsmax(szCfgDir));
+	formatex(szFile, charsmax(szFile), "%s/mode_timelimits.cfg", szCfgDir);
+
+	new fp = fopen(szFile, "wt");
+	if (!fp)
+		return;
+
+	fprintf(fp, "dm_timelimit %d^n", GetModeTimelimit(MODE_DM));
+	fprintf(fp, "retake_timelimit %d^n", GetModeTimelimit(MODE_RETAKE));
+	fprintf(fp, "esca_timelimit %d^n", GetModeTimelimit(MODE_ESCALATION));
+	fprintf(fp, "sm_timelimit %d^n", GetModeTimelimit(MODE_SCOUTSMAN));
+	fclose(fp);
+}
+
+public Cmd_SetModeTimelimit(id)
+{
+	new argMode[16], argMins[16];
+	read_argv(1, argMode, charsmax(argMode));
+	read_argv(2, argMins, charsmax(argMins));
+	trim(argMode);
+	trim(argMins);
+
+	if (!argMode[0] || !argMins[0])
+	{
+		if (id > 0)
+		{
+			console_print(id, "[Mode] Timelimits: DM=%d, Retake=%d, Escalation=%d, Scoutsman=%d (5..10 min)",
+				GetModeTimelimit(MODE_DM), GetModeTimelimit(MODE_RETAKE),
+				GetModeTimelimit(MODE_ESCALATION), GetModeTimelimit(MODE_SCOUTSMAN));
+		}
+		else
+		{
+			server_print("[Mode] Timelimits: DM=%d, Retake=%d, Escalation=%d, Scoutsman=%d (5..10 min)",
+				GetModeTimelimit(MODE_DM), GetModeTimelimit(MODE_RETAKE),
+				GetModeTimelimit(MODE_ESCALATION), GetModeTimelimit(MODE_SCOUTSMAN));
+		}
+		return PLUGIN_HANDLED;
+	}
+
+	new mode = clamp(str_to_num(argMode), MODE_DM, MODE_SCOUTSMAN);
+	new mins = clamp(str_to_num(argMins), 5, 10);
+	new pcvar = GetModeTimelimitCvar(mode);
+	new oldMins = GetModeTimelimit(mode);
+
+	set_pcvar_num(pcvar, mins);
+	SaveModeTimelimits();
+
+	new curMode = clamp(get_pcvar_num(g_pCvarGameMode), MODE_DM, MODE_SCOUTSMAN);
+	if (mode == curMode)
+	{
+		set_cvar_num("mp_timelimit", mins);
+		new tl = GetModeTimeRemaining();
+		if (tl > 0)
+		{
+			message_begin(MSG_ALL, get_user_msgid("RoundTime"));
+			write_short(tl);
+			message_end();
+		}
+	}
+
+	if (mins != oldMins)
+	{
+		new const modeNames[][] = { "DM", "Retake", "Escalation", "Scoutsman" };
+		if (id > 0 && is_user_connected(id))
+		{
+			new szName[32];
+			get_user_name(id, szName, charsmax(szName));
+			client_print(0, print_chat, "[MODE] %s изменил длительность %s на %d мин.", szName, modeNames[mode], mins);
+		}
+		else
+		{
+			client_print(0, print_chat, "[MODE] Длительность %s изменена на %d мин.", modeNames[mode], mins);
+		}
+	}
+
+	return PLUGIN_HANDLED;
+}
+
 public Task_ModeMapRotation()
 {
 	if (g_bModeMapChanging || g_bManualMapChange)
 		return;
+	if (cvar_exists("csdm_endscreen_active") && get_cvar_num("csdm_endscreen_active") > 0)
+		return;
 
-	new mode = clamp(get_pcvar_num(g_pCvarGameMode), MODE_DM, MODE_ESCALATION);
-	if (mode != MODE_RETAKE && mode != MODE_ESCALATION)
+	new mode = clamp(get_pcvar_num(g_pCvarGameMode), MODE_DM, MODE_SCOUTSMAN);
+	if (mode != MODE_RETAKE && mode != MODE_ESCALATION && mode != MODE_SCOUTSMAN)
 		return;
 
 	// Keep GoldSrc's 9-minute round limit from prematurely ending Retake/Escalation rounds
@@ -268,10 +421,22 @@ stock SafeModeChangeLevel(mode, const nextMap[])
 
 	if (mode == MODE_ESCALATION)
 		client_print(0, print_chat, "[Escalation] Время карты вышло! Следующая арена: %s", nextMap);
+	else if (mode == MODE_SCOUTSMAN)
+		client_print(0, print_chat, "[Scoutsman] Время карты вышло! Следующая карта: %s", nextMap);
 	else
 		client_print(0, print_chat, "[Retake] Время карты вышло! Следующая карта: %s", nextMap);
 
 	server_print("[ModeCoordinator] Mode %d timelimit expired -> rotating strictly to %s", mode, nextMap);
+
+	// Prefer unified CS2 Top-5 EndScreen + changelevel handled by csdm_core.amxx
+	if (callfunc_begin("Ext_StartEndScreenChangeLevel", "csdm_core.amxx") == 1)
+	{
+		callfunc_push_str(nextMap);
+		if (callfunc_end() == 1)
+		{
+			return;
+		}
+	}
 
 	message_begin(MSG_ALL, SVC_INTERMISSION);
 	message_end();
@@ -298,11 +463,11 @@ public Cmd_SetGameMode(id)
 	trim(arg);
 	if (!arg[0])
 	{
-		console_print(id, "[Mode] Current amx_gamemode = %d (0=DM, 1=Retake, 2=Escalation)", get_pcvar_num(g_pCvarGameMode));
+		console_print(id, "[Mode] Current amx_gamemode = %d (0=DM, 1=Retake, 2=Escalation, 3=Scoutsman)", get_pcvar_num(g_pCvarGameMode));
 		return PLUGIN_HANDLED;
 	}
 
-	new newMode = clamp(str_to_num(arg), MODE_DM, MODE_ESCALATION);
+	new newMode = clamp(str_to_num(arg), MODE_DM, MODE_SCOUTSMAN);
 	ApplyModeSettings(newMode, true);
 	return PLUGIN_HANDLED;
 }
@@ -314,11 +479,11 @@ public Cmd_SrvSetGameMode()
 	trim(arg);
 	if (!arg[0])
 	{
-		server_print("[Mode] Current amx_gamemode = %d (0=DM, 1=Retake, 2=Escalation)", get_pcvar_num(g_pCvarGameMode));
+		server_print("[Mode] Current amx_gamemode = %d (0=DM, 1=Retake, 2=Escalation, 3=Scoutsman)", get_pcvar_num(g_pCvarGameMode));
 		return PLUGIN_HANDLED;
 	}
 
-	new newMode = clamp(str_to_num(arg), MODE_DM, MODE_ESCALATION);
+	new newMode = clamp(str_to_num(arg), MODE_DM, MODE_SCOUTSMAN);
 	ApplyModeSettings(newMode, true);
 	return PLUGIN_HANDLED;
 }
@@ -336,6 +501,7 @@ stock ApplyModeSettings(newMode, bool:bIsSwitch)
 		case MODE_DM: abilitiesOn = 1;
 		case MODE_RETAKE: abilitiesOn = (cvar_exists("retake_abilities") && get_cvar_num("retake_abilities") > 0) ? 1 : 0;
 		case MODE_ESCALATION: abilitiesOn = 0;
+		case MODE_SCOUTSMAN: abilitiesOn = 0;
 	}
 	set_pcvar_num(g_pCvarAbilitiesEnable, abilitiesOn);
 
@@ -348,6 +514,10 @@ stock ApplyModeSettings(newMode, bool:bIsSwitch)
 		{
 			BroadcastDirectorPacket("ESCA:0:0:0:0:0:0");
 			BroadcastDirectorPacket("ESCB:0:0");
+		}
+		if (newMode != MODE_SCOUTSMAN)
+		{
+			BroadcastDirectorPacket("SCOT:0:0:0:0:0:800:0");
 		}
 
 		BroadcastDirectorPacket("DMKP:0.00:0");
@@ -367,9 +537,10 @@ stock ApplyModeSettings(newMode, bool:bIsSwitch)
 			set_cvar_num("mp_freezetime", 0);
 			set_cvar_num("mp_autoteambalance", 0);
 			set_cvar_num("mp_limitteams", 0);
-			set_cvar_num("mp_timelimit", 10);
+			set_cvar_num("mp_timelimit", GetModeTimelimit(MODE_DM));
 
 			server_cmd("yb_csdm_mode %d", bFFA ? 2 : 1);
+			server_cmd("yb_tkpunish 1");
 			server_cmd("yb_ignore_objectives 1");
 			server_cmd("yb_autovacate 1");
 			server_cmd("yb_join_team any");
@@ -402,10 +573,10 @@ stock ApplyModeSettings(newMode, bool:bIsSwitch)
 			set_cvar_num("mp_limitteams", 0);
 			server_cmd("mp_autoteambalance 0");
 			server_cmd("mp_limitteams 0");
-			if (get_cvar_num("mp_timelimit") <= 0)
-				set_cvar_num("mp_timelimit", 10);
+			set_cvar_num("mp_timelimit", GetModeTimelimit(MODE_RETAKE));
 
 			server_cmd("yb_csdm_mode 1");
+			server_cmd("yb_tkpunish 1");
 			server_cmd("yb_ignore_objectives 1");
 			server_cmd("yb_quota_mode normal");
 			server_cmd("yb_autovacate 0");
@@ -425,10 +596,10 @@ stock ApplyModeSettings(newMode, bool:bIsSwitch)
 			set_cvar_num("mp_limitteams", 0);
 			server_cmd("mp_autoteambalance 0");
 			server_cmd("mp_limitteams 0");
-			if (get_cvar_num("mp_timelimit") <= 0)
-				set_cvar_num("mp_timelimit", 10);
+			set_cvar_num("mp_timelimit", GetModeTimelimit(MODE_ESCALATION));
 
 			server_cmd("yb_csdm_mode 1");
+			server_cmd("yb_tkpunish 1");
 			server_cmd("yb_ignore_objectives 1");
 			server_cmd("yb_quota_mode normal");
 			server_cmd("yb_autovacate 0");
@@ -439,11 +610,41 @@ stock ApplyModeSettings(newMode, bool:bIsSwitch)
 
 			SyncModeNextMap(MODE_ESCALATION);
 		}
+		case MODE_SCOUTSMAN:
+		{
+			new bScoutFFA = cvar_exists("sm_ffa") ? ((get_cvar_num("sm_ffa") > 0) ? 1 : 0) : 1;
+			set_cvar_num("mp_freeforall", bScoutFFA);
+			if (cvar_exists("mp_friendlyfire"))
+				set_cvar_num("mp_friendlyfire", 0);
+			set_cvar_num("mp_round_infinite", 1);
+			set_cvar_num("mp_freezetime", 0);
+			set_cvar_num("mp_autoteambalance", 0);
+			set_cvar_num("mp_limitteams", 0);
+			server_cmd("mp_autoteambalance 0");
+			server_cmd("mp_limitteams 0");
+			set_cvar_num("mp_timelimit", GetModeTimelimit(MODE_SCOUTSMAN));
+
+			if (cvar_exists("yb_csdm_mode"))
+				set_cvar_num("yb_csdm_mode", bScoutFFA ? 2 : 1);
+			if (cvar_exists("yb_tkpunish"))
+				set_cvar_num("yb_tkpunish", 0);
+			server_cmd("yb_csdm_mode %d", bScoutFFA ? 2 : 1);
+			server_cmd("yb_tkpunish 0");
+			server_cmd("yb_ignore_objectives 1");
+			server_cmd("yb_quota_mode normal");
+			server_cmd("yb_autovacate 0");
+			server_cmd("yb_join_team any");
+			server_cmd("yb_camping_allowed 0");
+			server_cmd("yb_walking_allowed 0");
+			server_cmd("yb_preferred_personality ^"rusher^"");
+
+			SyncModeNextMap(MODE_SCOUTSMAN);
+		}
 	}
 
 	if (bIsSwitch)
 	{
-		new const modeNames[][] = { "Deathmatch", "Solo Fast Retake", "Escalation" };
+		new const modeNames[][] = { "Deathmatch", "Solo Fast Retake", "Escalation", "Flying Scoutsman" };
 		server_print("[ModeCoordinator] Switched to %s (amx_gamemode=%d, abilities=%d)", modeNames[newMode], newMode, abilitiesOn);
 		client_print(0, print_chat, "[MODE] Active mode: %s", modeNames[newMode]);
 	}
@@ -498,6 +699,7 @@ stock LoadModeMapPools()
 {
 	g_iRetakeMapCount = 0;
 	g_iEscalationMapCount = 0;
+	g_iScoutsmanMapCount = 0;
 
 	// 1. Dynamically discover all configured Retake maps from addons/amxmodx/configs/retake/*.cfg
 	new szCfgDir[64], szRetakeDir[128], szFile[64];
@@ -570,7 +772,31 @@ stock LoadModeMapPools()
 	}
 	SortMapPool(g_szEscalationMaps, g_iEscalationMapCount);
 
-	server_print("[ModeCoordinator] Loaded mode pools: Retake=%d maps, Escalation=%d arenas", g_iRetakeMapCount, g_iEscalationMapCount);
+	// 3. Dynamically discover all Flying Scoutsman maps from addons/amxmodx/configs/scoutsman/*.cfg
+	new szScoutDir[128];
+	formatex(szScoutDir, charsmax(szScoutDir), "%s/scoutsman", szCfgDir);
+	dirH = open_dir(szScoutDir, szFile, charsmax(szFile));
+	if (dirH)
+	{
+		do
+		{
+			new len = strlen(szFile);
+			if (len > 4 && equali(szFile[len - 4], ".cfg"))
+			{
+				new szMap[32];
+				copy(szMap, min(charsmax(szMap), len - 4), szFile);
+				if (is_map_valid(szMap) && !IsMapInModePool(MODE_SCOUTSMAN, szMap) && g_iScoutsmanMapCount < MAX_MODE_MAPS)
+				{
+					copy(g_szScoutsmanMaps[g_iScoutsmanMapCount++], 31, szMap);
+				}
+			}
+		}
+		while (next_file(dirH, szFile, charsmax(szFile)));
+		close_dir(dirH);
+	}
+	SortMapPool(g_szScoutsmanMaps, g_iScoutsmanMapCount);
+
+	server_print("[ModeCoordinator] Loaded mode pools: Retake=%d maps, Escalation=%d arenas, Scoutsman=%d maps", g_iRetakeMapCount, g_iEscalationMapCount, g_iScoutsmanMapCount);
 }
 
 stock bool:IsMapInModePool(mode, const szMap[])
@@ -588,6 +814,14 @@ stock bool:IsMapInModePool(mode, const szMap[])
 		for (new i = 0; i < g_iEscalationMapCount; i++)
 		{
 			if (equali(g_szEscalationMaps[i], szMap))
+				return true;
+		}
+	}
+	else if (mode == MODE_SCOUTSMAN)
+	{
+		for (new i = 0; i < g_iScoutsmanMapCount; i++)
+		{
+			if (equali(g_szScoutsmanMaps[i], szMap))
 				return true;
 		}
 	}
@@ -632,6 +866,23 @@ stock bool:PickNextModeMap(mode, szOut[], maxLen)
 			}
 		}
 		copy(szOut, maxLen, g_szEscalationMaps[nextIdx]);
+		return true;
+	}
+	else if (mode == MODE_SCOUTSMAN)
+	{
+		if (g_iScoutsmanMapCount <= 0)
+			return false;
+
+		new nextIdx = 0;
+		for (new i = 0; i < g_iScoutsmanMapCount; i++)
+		{
+			if (equali(g_szScoutsmanMaps[i], curMap))
+			{
+				nextIdx = (i + 1) % g_iScoutsmanMapCount;
+				break;
+			}
+		}
+		copy(szOut, maxLen, g_szScoutsmanMaps[nextIdx]);
 		return true;
 	}
 

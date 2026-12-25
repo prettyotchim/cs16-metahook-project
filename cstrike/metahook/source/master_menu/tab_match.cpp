@@ -43,14 +43,15 @@ void DrawTab_Match(float scale, int* pMapLaunchMode)
     {
         if (Tac_BeginModuleCard("MatchGameModeCard", Loc("Режим игры", "Game Mode")))
         {
-            int curMode = ImClamp(GetCVarInt("amx_gamemode", 0), 0, 2);
-            const char* modeNames[3] = {
-                "Deathmatch",
-                "Solo Fast Retake",
-                Loc("Эскалация", "Escalation")
+            int curMode = ImClamp(GetCVarInt("amx_gamemode", 0), 0, 3);
+            const char* modeNames[4] = {
+                "DM",
+                "Retake",
+                Loc("Эскалация", "Escalation"),
+                Loc("Снайперы", "Scoutsman")
             };
 
-            if (Tac_Segmented("GameModeSeg", &curMode, modeNames, 3, 28.0f))
+            if (Tac_Segmented("GameModeSeg", &curMode, modeNames, 4, 28.0f))
             {
                 SetCVarInt("amx_gamemode", curMode);
                 if (pMapLaunchMode)
@@ -58,7 +59,7 @@ void DrawTab_Match(float scale, int* pMapLaunchMode)
 
                 MasterMenu_SendWeaponsSync();
 
-                char cmd[64];
+                char cmd[128];
                 snprintf(cmd, sizeof(cmd), "amx_set_gamemode %d", curMode);
                 ExecCmd(cmd);
 
@@ -69,9 +70,44 @@ void DrawTab_Match(float scale, int* pMapLaunchMode)
                     snprintf(cmd, sizeof(cmd), "esca_set_spawn_box %d %.2f", bEscaBox ? 1 : 0, escaDur);
                     ExecCmd(cmd);
                 }
+                else if (curMode == 3)
+                {
+                    int smGrav = ImClamp(GetCVarInt("sm_gravity", 230), 100, 800);
+                    int smAir = ImClamp(GetCVarInt("sm_airaccel", 477), 10, 2000);
+                    int smAirAcc = GetCVarBool("sm_air_accuracy", true) ? 1 : 0;
+                    int smBots = ImClamp(GetCVarInt("sm_bot_count", 6), 0, 12);
+                    int smFair = ImClamp(GetCVarInt("sm_bot_fairness", 1), 0, 3);
+                    int smFFA = GetCVarBool("sm_ffa", true) ? 1 : 0;
+                    snprintf(cmd, sizeof(cmd), "scoutsman_set_config %d %d %d %d %d %d", smGrav, smAir, smAirAcc, smBots, smFair, smFFA);
+                    ExecCmd(cmd);
+                }
             }
 
-            if (curMode == 1) // Solo Fast Retake
+            auto DrawModeDurationSlider = [&](int modeIdx, const char* cvarName)
+            {
+                int tl = ImClamp(GetCVarInt(cvarName, 10), 5, 10);
+                int prevTl = tl;
+                if (Tac_SliderInt(Loc("Длительность матча", "Match Duration"), &tl, 5, 10, Loc("%d мин", "%d min")))
+                {
+                    if (tl != prevTl)
+                    {
+                        SetCVarInt(cvarName, tl);
+                        char cmd[64];
+                        snprintf(cmd, sizeof(cmd), "amx_set_mode_timelimit %d %d", modeIdx, tl);
+                        ExecCmd(cmd);
+                    }
+                }
+            };
+
+            if (curMode == 0) // Deathmatch
+            {
+                ImGui::Spacing();
+                ImGui::Separator();
+                ImGui::Spacing();
+
+                DrawModeDurationSlider(0, "dm_timelimit");
+            }
+            else if (curMode == 1) // Solo Fast Retake
             {
                 ImGui::Spacing();
                 ImGui::Separator();
@@ -105,6 +141,8 @@ void DrawTab_Match(float scale, int* pMapLaunchMode)
                     SetCVarInt("retake_c4_time", rC4);
                     SendRetakeConfig();
                 }
+
+                DrawModeDurationSlider(1, "retake_timelimit");
             }
             else if (curMode == 2) // Escalation
             {
@@ -136,6 +174,8 @@ void DrawTab_Match(float scale, int* pMapLaunchMode)
                 }
                 if (!bEscaBox) ImGui::EndDisabled();
 
+                DrawModeDurationSlider(2, "esca_timelimit");
+
                 ImGui::Spacing();
 
                 static const char* const s_EscaMaps[4] = { "gauntlet_arena", "gauntlet_aqueduct", "gauntlet_foundry", "aim_training_outside" };
@@ -145,6 +185,77 @@ void DrawTab_Match(float scale, int* pMapLaunchMode)
                 {
                     LaunchModeMap(2, s_EscaMaps[escaPick]);
                 }
+            }
+            else if (curMode == 3) // Flying Scoutsman
+            {
+                ImGui::Spacing();
+                ImGui::Separator();
+                ImGui::Spacing();
+
+                int smGrav = ImClamp(GetCVarInt("sm_gravity", 230), 100, 800);
+                int smAir = ImClamp(GetCVarInt("sm_airaccel", 477), 10, 2000);
+                bool bAirAcc = GetCVarBool("sm_air_accuracy", true);
+                int smBots = ImClamp(GetCVarInt("sm_bot_count", 6), 0, 12);
+                int smFair = ImClamp(GetCVarInt("sm_bot_fairness", 1), 0, 3);
+                int smFFA = GetCVarBool("sm_ffa", true) ? 1 : 0;
+
+                auto SendScoutsmanConfig = [&]()
+                {
+                    char cmd[128];
+                    snprintf(cmd, sizeof(cmd), "scoutsman_set_config %d %d %d %d %d %d",
+                        smGrav, smAir, bAirAcc ? 1 : 0, smBots, smFair, smFFA);
+                    ExecCmd(cmd);
+                };
+
+                const char* smTeams[2] = {
+                    Loc("Командный DM", "Team DM"),
+                    Loc("Каждый сам за себя", "Free-For-All")
+                };
+                if (Tac_Segmented("ScoutsmanFFASeg", &smFFA, smTeams, 2, 26.0f))
+                {
+                    SetCVarBool("sm_ffa", smFFA != 0);
+                    SendScoutsmanConfig();
+                }
+
+                ImGui::Spacing();
+
+                if (Tac_Toggle(Loc("Точность в воздухе (игрокам)", "Mid-Air Accuracy (Humans)"), &bAirAcc))
+                {
+                    SetCVarBool("sm_air_accuracy", bAirAcc);
+                    SendScoutsmanConfig();
+                }
+
+                if (Tac_SliderInt(Loc("Гравитация", "Gravity"), &smGrav, 100, 800, "%d"))
+                {
+                    SetCVarInt("sm_gravity", smGrav);
+                    SendScoutsmanConfig();
+                }
+
+                if (Tac_SliderInt(Loc("Контроль в воздухе", "Air Accelerate"), &smAir, 10, 2000, "%d"))
+                {
+                    SetCVarInt("sm_airaccel", smAir);
+                    SendScoutsmanConfig();
+                }
+
+                if (Tac_SliderInt(Loc("Количество ботов", "Bot Count"), &smBots, 0, 12, "%d"))
+                {
+                    SetCVarInt("sm_bot_count", smBots);
+                    SendScoutsmanConfig();
+                }
+
+                const char* fairModes[4] = {
+                    Loc("Лёгкий (чиловый)", "Easy (Chill)"),
+                    Loc("Сбалансированный", "Balanced"),
+                    Loc("Жёсткий (без аимбота)", "Tough (Fair Aim)"),
+                    Loc("Классический YaPB", "Classic YaPB")
+                };
+                if (Tac_Combo(Loc("Баланс ботов", "Bot Fairness"), &smFair, fairModes, 4))
+                {
+                    SetCVarInt("sm_bot_fairness", smFair);
+                    SendScoutsmanConfig();
+                }
+
+                DrawModeDurationSlider(3, "sm_timelimit");
             }
 
             ImGui::Spacing();
@@ -184,6 +295,17 @@ void DrawTab_Match(float scale, int* pMapLaunchMode)
             if (Tac_PresetGrid("QuickEscaGrid", &escaPick, s_QuickEscaLabels, 4, 2, 28.0f) && escaPick >= 0 && escaPick < 4)
             {
                 LaunchModeMap(2, s_QuickEscaMaps[escaPick]);
+            }
+
+            ImGui::Spacing();
+
+            ImGui::TextColored(p.InkSoft, "%s", Loc("Перелётные снайперы:", "Flying Scoutsman:"));
+            static const char* const s_QuickScoutMaps[6] = { "go_dizzy", "de_lake_csgo", "de_safehouse_csgo", "scoutzknivez_oasis", "cs_office", "cs_assault" };
+            static const char* const s_QuickScoutLabels[6] = { "Dizzy", "Lake", "Safehouse", "Oasis", "Office", "Assault" };
+            int scoutPick = -1;
+            if (Tac_PresetGrid("QuickScoutGrid", &scoutPick, s_QuickScoutLabels, 6, 3, 28.0f) && scoutPick >= 0 && scoutPick < 6)
+            {
+                LaunchModeMap(3, s_QuickScoutMaps[scoutPick]);
             }
         }
         Tac_EndModuleCard();

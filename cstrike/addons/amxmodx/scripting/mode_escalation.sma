@@ -1121,9 +1121,14 @@ stock bool:PickHumanPerimeterSpawn(Float:vOutPos[3], CsTeams:playerTeam = CS_TEA
 	return true;
 }
 
+stock bool:IsEndScreenActive()
+{
+	return (cvar_exists("csdm_endscreen_active") && get_cvar_num("csdm_endscreen_active") > 0);
+}
+
 public Task_StartNextWave()
 {
-	if (!g_bModeActive || !IsModeActive())
+	if (!g_bModeActive || !IsModeActive() || IsEndScreenActive())
 		return;
 	g_iWave++;
 	StartEscalationWave();
@@ -1131,13 +1136,16 @@ public Task_StartNextWave()
 
 public Task_DeathReset()
 {
-	if (!g_bModeActive || !IsModeActive())
+	if (!g_bModeActive || !IsModeActive() || IsEndScreenActive())
 		return;
 	ResetToWaveOne();
 }
 
 stock StartEscalationWave()
 {
+	if (IsEndScreenActive())
+		return;
+
 	g_iState = ESCA_FIGHTING;
 	g_flWaveStartTime = get_gametime();
 	g_bWaveSpawnsReady = false;
@@ -1426,7 +1434,7 @@ stock Float:AngleDiffDeg(Float:a, Float:b)
 
 public OnPlayerSpawn_Post(id)
 {
-	if (!g_bModeActive || !is_user_alive(id))
+	if (!g_bModeActive || IsEndScreenActive() || !is_user_alive(id))
 		return;
 
 	set_pev(id, pev_maxspeed, 250.0);

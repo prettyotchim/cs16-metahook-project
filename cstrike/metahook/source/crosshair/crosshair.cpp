@@ -316,7 +316,9 @@ void Crosshair_DirectorMessage(int iSize, void *pbuf)
 				memcmp(data + i, "VIPB:", 5) == 0 ||
 				memcmp(data + i, "RETK:", 5) == 0 ||
 				memcmp(data + i, "ESCA:", 5) == 0 ||
-				memcmp(data + i, "ESCB:", 5) == 0)
+				memcmp(data + i, "ESCB:", 5) == 0 ||
+				memcmp(data + i, "SCOT:", 5) == 0 ||
+				memcmp(data + i, "ENDM:", 5) == 0)
 				return;
 		}
 

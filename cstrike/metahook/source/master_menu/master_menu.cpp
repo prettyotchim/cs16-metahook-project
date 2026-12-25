@@ -481,6 +481,16 @@ static const CVarConfigDef s_CVarConfigTable[] = {
     { "CSDM", "retake_c4_time", "retake_c4_time", "25" },
     { "CSDM", "esca_spawn_box", "esca_spawn_box", "0" },
     { "CSDM", "esca_spawn_box_dur", "esca_spawn_box_dur", "1.2" },
+    { "CSDM", "sm_gravity", "sm_gravity", "230" },
+    { "CSDM", "sm_airaccel", "sm_airaccel", "477" },
+    { "CSDM", "sm_air_accuracy", "sm_air_accuracy", "1" },
+    { "CSDM", "sm_bot_count", "sm_bot_count", "6" },
+    { "CSDM", "sm_bot_fairness", "sm_bot_fairness", "1" },
+    { "CSDM", "sm_ffa", "sm_ffa", "1" },
+    { "CSDM", "dm_timelimit", "dm_timelimit", "10" },
+    { "CSDM", "retake_timelimit", "retake_timelimit", "10" },
+    { "CSDM", "esca_timelimit", "esca_timelimit", "10" },
+    { "CSDM", "sm_timelimit", "sm_timelimit", "10" },
     { "CSDM", "abilities_round_reset", "amx_abilities_round_reset", "1" },
 
     // [Security]
@@ -1287,6 +1297,22 @@ static void MasterMenu_SyncServerSettings(void)
     snprintf(cmd, sizeof(cmd), "csdm_set_gungame_cfg %d %d %d %d 1\n", ggOn, ggMask, ggRifleKills, ggSniperKills);
     gEngfuncs.pfnClientCmd(cmd);
     snprintf(cmd, sizeof(cmd), "esca_set_spawn_box %d %.2f\n", escaBox, escaBoxDur);
+    gEngfuncs.pfnClientCmd(cmd);
+    int smGrav = (int)(GetCVF("sm_gravity", 230.0f) + 0.5f);
+    if (smGrav < 100) smGrav = 100;
+    if (smGrav > 800) smGrav = 800;
+    int smAir = (int)(GetCVF("sm_airaccel", 477.0f) + 0.5f);
+    if (smAir < 10) smAir = 10;
+    if (smAir > 2000) smAir = 2000;
+    int smAirAcc = (GetCVF("sm_air_accuracy", 1.0f) > 0.0f) ? 1 : 0;
+    int smBots = (int)(GetCVF("sm_bot_count", 6.0f) + 0.5f);
+    if (smBots < 0) smBots = 0;
+    if (smBots > 12) smBots = 12;
+    int smFair = (int)(GetCVF("sm_bot_fairness", 1.0f) + 0.5f);
+    if (smFair < 0) smFair = 0;
+    if (smFair > 3) smFair = 3;
+    int smFFA = (GetCVF("sm_ffa", 1.0f) > 0.0f) ? 1 : 0;
+    snprintf(cmd, sizeof(cmd), "scoutsman_set_config %d %d %d %d %d %d\n", smGrav, smAir, smAirAcc, smBots, smFair, smFFA);
     gEngfuncs.pfnClientCmd(cmd);
     snprintf(cmd, sizeof(cmd), "dm_set_killpulse %d %.2f\n", kp, kpDur);
     gEngfuncs.pfnClientCmd(cmd);

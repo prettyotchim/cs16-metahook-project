@@ -65,10 +65,12 @@ new g_pCvarHsRefill;
 new g_pCvarBotsPaused;
 new g_pCvarEndScreen;
 new g_pCvarEndScreenTime;
+new g_pCvarEndScreenActive;
 
 // --- CS2 End-of-Match Top-5 Lineup ---
-#define TASK_ENDSCREEN_HOLD 777
-#define TASK_ENDSCREEN_END  778
+#define TASK_ENDSCREEN_HOLD        777
+#define TASK_ENDSCREEN_END         778
+#define TASK_ENDSCREEN_CHANGELEVEL 779
 #define ENDSCREEN_MAX_SLOTS 5
 
 new bool:g_bEndScreenActive = false;
@@ -268,6 +270,8 @@ public plugin_init() {
     g_pCvarBotsPaused = register_cvar("amx_bots_paused", "0");
     g_pCvarEndScreen = register_cvar("csdm_endscreen", "1");
     g_pCvarEndScreenTime = register_cvar("csdm_endscreen_time", "8.0");
+    g_pCvarEndScreenActive = register_cvar("csdm_endscreen_active", "0");
+    set_pcvar_num(g_pCvarEndScreenActive, 0);
     g_pCvarVisualSpawns = register_cvar("csdm_visual_spawns", "1");
     g_pCvarSpawnGlow = register_cvar("csdm_spawn_glow", "0");
     g_pCvarDamageIndicator = register_cvar("csdm_damage_indicator", "1");
@@ -428,7 +432,8 @@ public plugin_cfg() {
     
     // Настраиваем сервер для CSDM только в режиме Deathmatch (amx_gamemode == 0)
     if (GetGameMode() == 0) {
-        set_cvar_num("mp_timelimit", 10);
+        new dmTL = GetDmTimelimit();
+        set_cvar_num("mp_timelimit", dmTL);
         set_cvar_num("mp_roundtime", 9);
         set_cvar_num("mp_freezetime", 0);
         set_cvar_num("mp_buytime", 0);
@@ -443,7 +448,7 @@ public plugin_cfg() {
         if (cvar_exists("mp_ammodrop")) set_cvar_num("mp_ammodrop", 0);
         
         server_cmd("mp_roundtime 9");
-        server_cmd("mp_timelimit 10");
+        server_cmd("mp_timelimit %d", dmTL);
         server_cmd("mp_freezetime 0");
         server_cmd("mp_buytime 0");
         server_cmd("mp_freeforall 1");
@@ -590,9 +595,10 @@ public Task_CleanMap() {
         server_cmd("yb_quota 9");
     }
     
-    // Гарантируем 10 минут лимита на карте даже если серверные конфиги пытались перезаписать его
-    if (get_cvar_num("mp_timelimit") != 10) {
-        set_cvar_num("mp_timelimit", 10);
+    // Гарантируем лимит карты из настройки dm_timelimit (5..10 мин), даже если конфиги перезаписали его
+    new dmTL = GetDmTimelimit();
+    if (get_cvar_num("mp_timelimit") != dmTL) {
+        set_cvar_num("mp_timelimit", dmTL);
     }
 
     // Принудительно выставляем игрокам таймер раунда на оставшееся время карты (10:00)
@@ -644,6 +650,9 @@ public Fwd_SetModel_Pre(ent, const model[]) {
 // МОДУЛЬ: Респавн (Respawn)
 // ----------------------------------------------------
 public plugin_end() {
+    if (g_pCvarEndScreenActive) {
+        set_pcvar_num(g_pCvarEndScreenActive, 0);
+    }
     if (g_bEndScreenActive && cvar_exists("yb_freeze_bots")) {
         set_cvar_num("yb_freeze_bots", g_bEndScreenWasBotFreeze ? 1 : 0);
     }
@@ -3155,6 +3164,13 @@ public OnM3PrimaryAttack_Post(weapon) {
     set_pev(id, pev_punchangle, punch);
 }
 
+stock GetDmTimelimit() {
+    if (cvar_exists("dm_timelimit")) {
+        return clamp(get_cvar_num("dm_timelimit"), 5, 10);
+    }
+    return 10;
+}
+
 stock GetTimeRemaining() {
     new timelimit = get_cvar_num("mp_timelimit");
     if (timelimit <= 0) return -1;
@@ -3232,10 +3248,11 @@ public Task_CheckTimeleft() {
             FinishMapVote();
         }
         
-        if (timeleft <= 0 && !g_bMapChanging) {
-            g_bMapChanging = true;
-            
-            if (!g_bVoteFinished) {
+        // За 3 секунды до конца карты перехватываем смену ДО движкового mp_timelimit/nextmap.amxx,
+        // чтобы гарантированно запустить Top-5 EndScreen!
+        // ВАЖНО: НЕ выставляем g_bMapChanging = true до вызова SafeChangeLevel(), иначе SafeChangeLevel() выйдет сразу!
+        if (timeleft <= 3 && !g_bMapChanging) {
+            if (!g_bVoteFinished && g_bVoteActive) {
                 FinishMapVote();
             }
             
@@ -3878,6 +3895,9 @@ public StartEndScreen(const nextMap[], Float:duration, bool:isPreview) {
 
     g_bEndScreenActive = true;
     g_bEndScreenPreview = isPreview;
+    if (g_pCvarEndScreenActive) {
+        set_pcvar_num(g_pCvarEndScreenActive, 1);
+    }
     copy(g_szEndScreenNextMap, charsmax(g_szEndScreenNextMap), nextMap);
 
     // Freeze YaPB bot AI so bots stop aiming/shooting/crouching during the lineup
@@ -4010,6 +4030,9 @@ public StopEndScreenPreview() {
 
     g_bEndScreenActive = false;
     g_bEndScreenPreview = false;
+    if (g_pCvarEndScreenActive) {
+        set_pcvar_num(g_pCvarEndScreenActive, 0);
+    }
     remove_task(TASK_ENDSCREEN_HOLD);
     remove_task(TASK_ENDSCREEN_END);
 
@@ -4083,6 +4106,17 @@ public Cmd_EndScreenPreview(id) {
     return PLUGIN_HANDLED;
 }
 
+public Ext_StartEndScreenChangeLevel(const mapName[]) {
+    if (g_bMapChanging) {
+        return 1;
+    }
+    if (get_pcvar_num(g_pCvarEndScreen) <= 0 || g_bEndScreenActive) {
+        return 0;
+    }
+    SafeChangeLevel(mapName, true);
+    return 1;
+}
+
 stock SafeChangeLevel(const mapName[], bool:showEndScreen = true) {
     if (g_bMapChanging) return;
     g_bMapChanging = true;
@@ -4107,7 +4141,8 @@ stock SafeChangeLevel(const mapName[], bool:showEndScreen = true) {
         if (dur < 3.0) dur = 8.0;
         client_print(0, print_chat, "[CSDM] Конец матча! Смена карты на %s через %.0f сек...", g_szTargetChangeMap, dur);
         StartEndScreen(g_szTargetChangeMap, dur, false);
-        set_task(dur, "Task_ExecuteChangelevel");
+        remove_task(TASK_ENDSCREEN_CHANGELEVEL);
+        set_task(dur, "Task_ExecuteChangelevel", TASK_ENDSCREEN_CHANGELEVEL);
         return;
     }
     
@@ -4119,7 +4154,8 @@ stock SafeChangeLevel(const mapName[], bool:showEndScreen = true) {
     message_end();
     
     // 5. Даем 3 секунды на плавное завершение сетевых пакетов и меняем карту через движковый engine_changelevel
-    set_task(3.0, "Task_ExecuteChangelevel");
+    remove_task(TASK_ENDSCREEN_CHANGELEVEL);
+    set_task(3.0, "Task_ExecuteChangelevel", TASK_ENDSCREEN_CHANGELEVEL);
 }
 
 public Task_ExecuteChangelevel() {

@@ -94,6 +94,18 @@ struct ValorantEscalationState
 	float lastUpdateTime;
 };
 
+struct ValorantScoutsmanState
+{
+	bool active;
+	bool ffa;
+	int scoreCT;
+	int scoreT;
+	int myFrags;
+	int gravity;
+	int players;
+	float lastUpdateTime;
+};
+
 #define ENDSCREEN_MAX_SLOTS 5
 
 struct ValorantEndScreenSlot
@@ -158,10 +170,11 @@ struct ValorantHUDState
 	// Combat report upon death
 	ValorantCombatReport combatReport;
 
-	// Mode & DM Upgrade HUD states (VIPB, RETK, ESCA)
+	// Mode & DM Upgrade HUD states (VIPB, RETK, ESCA, SCOT)
 	ValorantVipBountyState vipBounty;
 	ValorantRetakeState retake;
 	ValorantEscalationState escalation;
+	ValorantScoutsmanState scoutsman;
 
 	// CS2 End-of-Match Top-5 lineup state (ENDM)
 	ValorantEndScreenState endScreen;

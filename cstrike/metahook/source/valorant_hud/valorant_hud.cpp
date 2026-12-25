@@ -948,6 +948,7 @@ static void ValorantHUD_ClearModeStates(void)
 	memset(&g_HUDState.vipBounty, 0, sizeof(g_HUDState.vipBounty));
 	memset(&g_HUDState.retake, 0, sizeof(g_HUDState.retake));
 	memset(&g_HUDState.escalation, 0, sizeof(g_HUDState.escalation));
+	memset(&g_HUDState.scoutsman, 0, sizeof(g_HUDState.scoutsman));
 	memset(&g_HUDState.endScreen, 0, sizeof(g_HUDState.endScreen));
 }
 
@@ -959,8 +960,16 @@ bool ValorantEndScreen_IsActive(void)
 		return false;
 
 	float curTime = gEngfuncs.GetClientTime();
+	// For real map changes, keep holding the endscreen camera far past duration so slow
+	// server/map transitions never snap back to a frozen 1st-person weapon camera.
+	// Preview mode still auto-expires shortly after duration as a safety net.
+	bool isPreview = (g_HUDState.endScreen.nextMap[0] != '\0' &&
+	                  _stricmp(g_HUDState.endScreen.nextMap, "PREVIEW") == 0);
+	float maxHold = isPreview
+		? (g_HUDState.endScreen.duration + 2.0f)
+		: (g_HUDState.endScreen.duration + 20.0f);
 	if (g_HUDState.endScreen.duration > 0.0f &&
-	    curTime - g_HUDState.endScreen.startTime > g_HUDState.endScreen.duration + 2.0f)
+	    curTime - g_HUDState.endScreen.startTime > maxHold)
 	{
 		g_HUDState.endScreen.active = false;
 		return false;
@@ -1132,9 +1141,10 @@ void ValorantHUD_DirectorMessage(int iSize, void *pbuf)
 			bool isVipb = (data[i] == 'V' && data[i+1] == 'I' && data[i+2] == 'P' && data[i+3] == 'B');
 			bool isRetk = (data[i] == 'R' && data[i+1] == 'E' && data[i+2] == 'T' && data[i+3] == 'K');
 			bool isEsca = (data[i] == 'E' && data[i+1] == 'S' && data[i+2] == 'C' && data[i+3] == 'A');
+			bool isScot = (data[i] == 'S' && data[i+1] == 'C' && data[i+2] == 'O' && data[i+3] == 'T');
 			bool isEndm = (data[i] == 'E' && data[i+1] == 'N' && data[i+2] == 'D' && data[i+3] == 'M');
 
-			if (!isVrep && !isVipb && !isRetk && !isEsca && !isEndm)
+			if (!isVrep && !isVipb && !isRetk && !isEsca && !isScot && !isEndm)
 				continue;
 
 			int remain = iSize - (i + 5);
@@ -1230,6 +1240,24 @@ void ValorantHUD_DirectorMessage(int iSize, void *pbuf)
 					g_HUDState.escalation.bestStreak = atoi(fields[4]);
 					g_HUDState.escalation.state = atoi(fields[5]);
 					g_HUDState.escalation.lastUpdateTime = curTime;
+				}
+			}
+			else if (isScot)
+			{
+				// SCOT:<active>:<ffa>:<scoreCT>:<scoreT>:<myFrags>:<gravity>:<players>
+				const char* fields[8] = { 0 };
+				int n = SplitColonFields(payload, fields, 8);
+				if (n >= 7)
+				{
+					int active = atoi(fields[0]);
+					g_HUDState.scoutsman.active = (active != 0);
+					g_HUDState.scoutsman.ffa = (atoi(fields[1]) != 0);
+					g_HUDState.scoutsman.scoreCT = atoi(fields[2]);
+					g_HUDState.scoutsman.scoreT = atoi(fields[3]);
+					g_HUDState.scoutsman.myFrags = atoi(fields[4]);
+					g_HUDState.scoutsman.gravity = atoi(fields[5]);
+					g_HUDState.scoutsman.players = atoi(fields[6]);
+					g_HUDState.scoutsman.lastUpdateTime = curTime;
 				}
 			}
 			else if (isEndm)

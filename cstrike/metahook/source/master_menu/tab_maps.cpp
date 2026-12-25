@@ -30,6 +30,7 @@ static std::vector<MasterMapItem> s_RotationMaps;
 static std::vector<MasterMapItem> s_InstalledMaps;
 static std::vector<MasterMapItem> s_RetakeMaps;
 static std::vector<MasterMapItem> s_EscalationMaps;
+static std::vector<MasterMapItem> s_ScoutsmanMaps;
 static std::vector<MasterMapItem> s_WinterMaps;
 static bool s_bWinterTab = false;
 static bool s_MapsScanned = false;
@@ -232,6 +233,7 @@ static void MasterMenu_ScanModeMaps(void)
 {
     s_RetakeMaps.clear();
     s_EscalationMaps.clear();
+    s_ScoutsmanMaps.clear();
 
     auto HasInstalledBSP = [&](const std::string& name, bool& outInRot) -> bool {
         outInRot = false;
@@ -279,6 +281,7 @@ static void MasterMenu_ScanModeMaps(void)
     };
 
     ScanCfgFolder("cstrike/addons/amxmodx/configs/retake/*.cfg", s_RetakeMaps);
+    ScanCfgFolder("cstrike/addons/amxmodx/configs/scoutsman/*.cfg", s_ScoutsmanMaps);
 
     auto AddUniqueEsca = [&](const std::string& mapname, bool inRot) {
         for (const auto& existing : s_EscalationMaps)
@@ -459,6 +462,14 @@ static void MasterMenu_AddMapToRotation(const std::string& mapName)
             break;
         }
     }
+    for (auto& sm : s_ScoutsmanMaps)
+    {
+        if (stricmp(sm.name.c_str(), mapName.c_str()) == 0)
+        {
+            sm.inRotation = true;
+            break;
+        }
+    }
     MasterMenu_RebuildWinterMaps();
     CancelMapDrag();
 
@@ -507,6 +518,14 @@ static void MasterMenu_RemoveMapFromRotation(const std::string& mapName)
             break;
         }
     }
+    for (auto& sm : s_ScoutsmanMaps)
+    {
+        if (stricmp(sm.name.c_str(), mapName.c_str()) == 0)
+        {
+            sm.inRotation = false;
+            break;
+        }
+    }
     MasterMenu_RebuildWinterMaps();
     CancelMapDrag();
 
@@ -547,7 +566,7 @@ void DrawTab_Maps(float scale, int* pMapLaunchMode)
     if (!monoBold) monoBold = boldFont;
 
     int launchMode = pMapLaunchMode ? *pMapLaunchMode : 0;
-    if (launchMode < 0 || launchMode > 2)
+    if (launchMode < 0 || launchMode > 3)
         launchMode = 0;
 
     // -------------------------------------------------------------------------
@@ -575,16 +594,16 @@ void DrawTab_Maps(float scale, int* pMapLaunchMode)
 
         ImGui::SameLine(0.0f, 10.0f * scale);
 
-        float modeSegW = ImClamp(availW * 0.44f, 340.0f * scale, 410.0f * scale);
-        int activeView = s_bWinterTab ? 3 : launchMode;
+        float modeSegW = ImClamp(availW * 0.50f, 380.0f * scale, 470.0f * scale);
+        int activeView = s_bWinterTab ? 4 : launchMode;
         ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
         if (ImGui::BeginChild("MapModeSegWrap", ImVec2(modeSegW, barH), false, ImGuiWindowFlags_NoScrollbar))
         {
-            const char* modeTabs[4] = { "DM", "Retake", "Escalation", Loc("Зимние", "Winter") };
-            if (Tac_Segmented("MapModeSeg", &activeView, modeTabs, 4, 26.0f))
+            const char* modeTabs[5] = { "DM", "Retake", "Escalation", "Scouts", Loc("Зимние", "Winter") };
+            if (Tac_Segmented("MapModeSeg", &activeView, modeTabs, 5, 26.0f))
             {
-                if (activeView == 3)
+                if (activeView == 4)
                 {
                     s_bWinterTab = true;
                 }
@@ -615,6 +634,8 @@ void DrawTab_Maps(float scale, int* pMapLaunchMode)
             pActiveModeMaps = &s_RetakeMaps;
         else if (launchMode == 2)
             pActiveModeMaps = &s_EscalationMaps;
+        else if (launchMode == 3)
+            pActiveModeMaps = &s_ScoutsmanMaps;
 
         ImGui::SameLine(0.0f, 10.0f * scale);
         ImGui::AlignTextToFramePadding();
@@ -712,9 +733,9 @@ void DrawTab_Maps(float scale, int* pMapLaunchMode)
             }
 
             // Status badge in top-right corner of thumbnail
-            bool isModeDedicatedTab = (!s_bWinterTab && (launchMode == 1 || launchMode == 2));
+            bool isModeDedicatedTab = (!s_bWinterTab && (launchMode == 1 || launchMode == 2 || launchMode == 3));
             const char* badgeTxt = isModeDedicatedTab
-                ? ((launchMode == 1) ? "Retake" : "Escalation")
+                ? ((launchMode == 1) ? "Retake" : ((launchMode == 2) ? "Escalation" : "Scouts"))
                 : (inRotation ? Loc("В ротации", "In Rotation") : Loc("На ПК", "On PC"));
             float badgeFontSize = ImMin(monoBold->FontSize, 11.0f * scale);
             ImVec2 badgeTxtSz = monoBold->CalcTextSizeA(badgeFontSize, FLT_MAX, 0.0f, badgeTxt);
@@ -860,7 +881,7 @@ void DrawTab_Maps(float scale, int* pMapLaunchMode)
             }
 
             // Row 2: Action Button in footer (suppressed during active drag)
-            bool isModeDedicatedTab = (!s_bWinterTab && (launchMode == 1 || launchMode == 2));
+            bool isModeDedicatedTab = (!s_bWinterTab && (launchMode == 1 || launchMode == 2 || launchMode == 3));
             float btnMarginX = 6.0f * scale;
             float btnW = ImMax(1.0f, cardW - btnMarginX * 2.0f);
             float btnH = 24.0f * scale;
@@ -881,7 +902,7 @@ void DrawTab_Maps(float scale, int* pMapLaunchMode)
                 if (ImGui::IsItemHovered() && !s_DragActive)
                 {
                     ImGui::SetTooltip(Loc("Запустить карту \"%s\" в режиме %s", "Launch \"%s\" in %s mode"),
-                                      mapName, (launchMode == 1) ? "Retake" : "Escalation");
+                                      mapName, (launchMode == 1) ? "Retake" : ((launchMode == 2) ? "Escalation" : "Scoutsman"));
                 }
             }
             else if (!inRotation)
@@ -952,9 +973,10 @@ void DrawTab_Maps(float scale, int* pMapLaunchMode)
                 s_bWinterTab       ? s_WinterMaps :
                 (launchMode == 1)  ? s_RetakeMaps :
                 (launchMode == 2)  ? s_EscalationMaps :
+                (launchMode == 3)  ? s_ScoutsmanMaps :
                                      s_RotationMaps;
 
-            int curViewId = s_bWinterTab ? 3 : launchMode;
+            int curViewId = s_bWinterTab ? 4 : launchMode;
             bool allowDragReorder = (s_bWinterTab || launchMode == 0);
 
             if (curViewId != s_LastViewId || fabsf(cardW - s_LastCardW) > 1.0f)

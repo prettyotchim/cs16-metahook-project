@@ -808,9 +808,14 @@ public Task_RetakeThink()
 	SendRetakeHUD(1);
 }
 
+stock bool:IsEndScreenActive()
+{
+	return (cvar_exists("csdm_endscreen_active") && get_cvar_num("csdm_endscreen_active") > 0);
+}
+
 public Task_StartRound()
 {
-	if (!g_bModeActive || !IsModeActive())
+	if (!g_bModeActive || !IsModeActive() || IsEndScreenActive())
 		return;
 
 	if (!HasHumanInTeam())
@@ -824,6 +829,9 @@ public Task_StartRound()
 
 stock StartRetakeRound()
 {
+	if (IsEndScreenActive())
+		return;
+
 	// Pick next site (alternate A <-> B)
 	new nextSite = (g_iCurrentSite == 0) ? 1 : 0;
 	if (!g_bSiteValid[nextSite])
@@ -1068,7 +1076,7 @@ stock EquipRetakeLoadout(id, bool:isBot)
 
 public OnPlayerSpawn_Post(id)
 {
-	if (!g_bModeActive || !is_user_alive(id))
+	if (!g_bModeActive || IsEndScreenActive() || !is_user_alive(id))
 		return;
 
 	set_pev(id, pev_maxspeed, 250.0);
