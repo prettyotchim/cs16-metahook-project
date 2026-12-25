@@ -44,18 +44,19 @@ void DrawTab_Match(float scale, int* pMapLaunchMode)
         if (Tac_BeginModuleCard("MatchGameModeCard", Loc("Режим игры", "Game Mode")))
         {
             int curMode = ImClamp(GetCVarInt("amx_gamemode", 0), 0, 4);
-            const char* modeNames[5] = {
+            int segMode = (curMode >= 0 && curMode <= 3) ? curMode : -1;
+            const char* modeNames[4] = {
                 "DM",
                 "Retake",
                 Loc("Эскалация", "Escalation"),
-                Loc("Снайперы", "Scoutsman"),
-                Loc("Снежки", "Snow")
+                Loc("Снайперы", "Scoutsman")
             };
 
-            if (Tac_Segmented("GameModeSeg", &curMode, modeNames, 5, 28.0f))
+            if (Tac_Segmented("GameModeSeg", &segMode, modeNames, 4, 28.0f) && segMode >= 0 && segMode <= 3)
             {
+                curMode = segMode;
                 SetCVarInt("amx_gamemode", curMode);
-                if (pMapLaunchMode && curMode <= 3)
+                if (pMapLaunchMode)
                     *pMapLaunchMode = curMode;
 
                 MasterMenu_SendWeaponsSync();
@@ -257,18 +258,6 @@ void DrawTab_Match(float scale, int* pMapLaunchMode)
                 }
 
                 DrawModeDurationSlider(3, "sm_timelimit");
-            }
-            else if (curMode == 4) // Winter Snowball Fight
-            {
-                ImGui::Spacing();
-                ImGui::Separator();
-                ImGui::Spacing();
-
-                ImGui::TextColored(p.InkSoft, "%s",
-                    Loc("Новогодний режим «Снежки на Дасте» активен.\nВсе настройки и запуск: Карты -> Зимние -> Снежки.",
-                        "Winter Snowball Fight mode is active.\nConfigure & launch in: Maps -> Winter -> Snowballs."));
-                ImGui::Spacing();
-                DrawModeDurationSlider(4, "snow_timelimit");
             }
 
             ImGui::Spacing();

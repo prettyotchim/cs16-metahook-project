@@ -506,7 +506,6 @@ static const CVarConfigDef s_CVarConfigTable[] = {
     { "CSDM", "retake_timelimit", "retake_timelimit", "10" },
     { "CSDM", "esca_timelimit", "esca_timelimit", "10" },
     { "CSDM", "sm_timelimit", "sm_timelimit", "10" },
-    { "CSDM", "snow_timelimit", "snow_timelimit", "10" },
     { "CSDM", "abilities_round_reset", "amx_abilities_round_reset", "1" },
 
     // [Security]

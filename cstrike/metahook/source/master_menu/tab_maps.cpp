@@ -541,18 +541,6 @@ static void MasterMenu_RemoveMapFromRotation(const std::string& mapName)
     s_flMapFeedbackTime = ImGui::GetTime();
 }
 
-static bool IsMapInstalledLocal(const char* mapName)
-{
-    if (!mapName || !mapName[0])
-        return false;
-    for (const auto& inst : s_InstalledMaps)
-    {
-        if (stricmp(inst.name.c_str(), mapName) == 0)
-            return true;
-    }
-    return false;
-}
-
 static void SendSnowballConfigCmd(void)
 {
     int snFFA     = GetCVarBool("snow_ffa", false) ? 1 : 0;
@@ -636,7 +624,7 @@ static void DrawWinterSnowballSubTab(float scale, int* pMapLaunchMode)
     bool bActive = (GetCVarInt("amx_gamemode", 0) == 4);
 
     // -------------------------------------------------------------------------
-    // COLUMN 1: Launch, Quick Dust Maps, Holiday Actions, Controls
+    // COLUMN 1: Launch, Holiday Actions, Controls
     // -------------------------------------------------------------------------
     ImGui::BeginChild("WinterSnowCol1", ImVec2(col1W, availH), false, ImGuiWindowFlags_NoScrollbar);
     {
@@ -674,48 +662,6 @@ static void DrawWinterSnowballSubTab(float scale, int* pMapLaunchMode)
                     SetCVarInt("amx_gamemode", 0);
                     ExecCmd("amx_set_gamemode 0");
                 }
-            }
-
-            ImGui::Spacing();
-            ImGui::Separator();
-            ImGui::Spacing();
-
-            ImGui::TextColored(p.InkSoft, "%s", Loc("Быстрый выбор карты:", "Quick Map Launch:"));
-            ImGui::Spacing();
-
-            struct SnowMapChoice { const char* bsp; const char* ru; const char* en; };
-            static const SnowMapChoice s_SnowMaps[6] = {
-                { "de_dust2_2x2_xmas",   "Dust2 2x2 Xmas", "Dust2 2x2 Xmas" },
-                { "de_dust2_snow",       "Dust2 Snow",     "Dust2 Snow"     },
-                { "de_dust2",            "Dust2",          "Dust2"          },
-                { "css_miragewinter_go", "Mirage Winter",  "Mirage Winter"  },
-                { "css_nuke_winter",     "Nuke Winter",    "Nuke Winter"    },
-                { "de_fort_winter",      "Fort Winter",    "Fort Winter"    }
-            };
-
-            float gridGap = 6.0f * scale;
-            float cellW = floorf((btnRowW - gridGap * 2.0f) / 3.0f);
-            float cellH = 28.0f * scale;
-            for (int i = 0; i < 6; ++i)
-            {
-                bool installed = IsMapInstalledLocal(s_SnowMaps[i].bsp);
-                if (!installed) ImGui::BeginDisabled();
-                if (Tac_Button(Loc(s_SnowMaps[i].ru, s_SnowMaps[i].en), ImVec2(cellW, cellH), TAC_BTN_SECONDARY) && installed)
-                {
-                    LaunchSnowballMode(s_SnowMaps[i].bsp, pMapLaunchMode);
-                }
-                if (!installed) ImGui::EndDisabled();
-                if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-                {
-                    if (installed)
-                        ImGui::SetTooltip(Loc("Запустить снежки на \"%s\"", "Launch Snowball Fight on \"%s\""), s_SnowMaps[i].bsp);
-                    else
-                        ImGui::SetTooltip(Loc("Карта \"%s\" не установлена", "Map \"%s\" is not installed"), s_SnowMaps[i].bsp);
-                }
-                if (i % 3 != 2)
-                    ImGui::SameLine(0.0f, gridGap);
-                else if (i == 2)
-                    ImGui::Dummy(ImVec2(1.0f, 2.0f * scale));
             }
         }
         Tac_EndModuleCard();
@@ -824,20 +770,6 @@ static void DrawWinterSnowballSubTab(float scale, int* pMapLaunchMode)
             {
                 SetCVarInt("snow_bot_count", bots);
                 changed = true;
-            }
-
-            int tl = ImClamp(GetCVarInt("snow_timelimit", 10), 5, 10);
-            int prevTl = tl;
-            if (Tac_SliderInt(Loc("Длительность матча", "Match Duration"), &tl, 5, 10, Loc("%d мин", "%d min")))
-            {
-                if (tl != prevTl)
-                {
-                    SetCVarInt("snow_timelimit", tl);
-                    char cmd[64];
-                    snprintf(cmd, sizeof(cmd), "amx_set_mode_timelimit 4 %d", tl);
-                    ExecCmd(cmd);
-                    MasterMenu_MarkDirty(true);
-                }
             }
 
             int dmg = ImClamp(GetCVarInt("snow_damage", 35), 15, 100);

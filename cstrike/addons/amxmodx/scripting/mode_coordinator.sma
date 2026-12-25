@@ -17,6 +17,7 @@ enum {
 };
 
 #define MAX_MODE_MAPS 32
+#define SNOWBALL_TIMELIMIT 60
 #define TASK_WATCH_MODE      7101
 #define TASK_POST_MAP_SYNC   7102
 #define TASK_RESPAWN_DM      7103
@@ -61,7 +62,7 @@ public plugin_init()
 	g_pCvarRetakeTimelimit = register_cvar("retake_timelimit", "10");
 	g_pCvarEscaTimelimit = register_cvar("esca_timelimit", "10");
 	g_pCvarSmTimelimit = register_cvar("sm_timelimit", "10");
-	g_pCvarSnowTimelimit = register_cvar("snow_timelimit", "10");
+	g_pCvarSnowTimelimit = register_cvar("snow_timelimit", "60");
 
 	LoadModeTimelimits();
 
@@ -79,10 +80,10 @@ public plugin_init()
 	// Reset all abilities on every new round when enabled
 	register_event("HLTV", "Event_NewRound", "a", "1=0", "2=0");
 
-	// Safety net: intercept SVC_INTERMISSION (event 30) in Retake/Escalation so nextmap.amxx never loads a DM map
+	// Safety net: intercept SVC_INTERMISSION (event 30) in non-DM modes so nextmap.amxx never loads a DM map
 	register_event("30", "Event_Intermission", "a");
 
-	// Keep top HUD timer synced with map timelimit in Retake & Escalation
+	// Keep top HUD timer synced with map timelimit in non-DM modes
 	register_message(get_user_msgid("RoundTime"), "Message_RoundTime");
 
 	g_flMapStartTime = get_gametime();
@@ -90,7 +91,7 @@ public plugin_init()
 
 	// Poll for direct RCON cvar changes (e.g. `amx_gamemode 2`)
 	set_task(0.5, "Task_WatchGameMode", TASK_WATCH_MODE, _, _, "b");
-	// Mode-locked timelimit & nextmap enforcement for Retake & Escalation
+	// Mode-locked timelimit & nextmap enforcement for Retake, Escalation, Scoutsman & Snowball
 	set_task(1.0, "Task_ModeMapRotation", TASK_MODE_ROTATION, _, _, "b");
 }
 
@@ -135,7 +136,7 @@ public Event_Intermission()
 		return;
 
 	new mode = clamp(get_pcvar_num(g_pCvarGameMode), MODE_DM, MODE_SNOWBALL);
-	if (mode != MODE_RETAKE && mode != MODE_ESCALATION && mode != MODE_SCOUTSMAN)
+	if (mode != MODE_RETAKE && mode != MODE_ESCALATION && mode != MODE_SCOUTSMAN && mode != MODE_SNOWBALL)
 		return;
 
 	new szNext[32];
@@ -154,7 +155,7 @@ public Event_Intermission()
 public Message_RoundTime(msg_id, msg_dest, msg_entity)
 {
 	new mode = clamp(get_pcvar_num(g_pCvarGameMode), MODE_DM, MODE_SNOWBALL);
-	if (mode != MODE_RETAKE && mode != MODE_ESCALATION && mode != MODE_SCOUTSMAN)
+	if (mode != MODE_RETAKE && mode != MODE_ESCALATION && mode != MODE_SCOUTSMAN && mode != MODE_SNOWBALL)
 		return PLUGIN_CONTINUE;
 
 	if (get_cvar_float("mp_timelimit") > 0.0)
@@ -231,6 +232,8 @@ stock GetModeTimelimitCvar(mode)
 
 stock GetModeTimelimit(mode)
 {
+	if (mode == MODE_SNOWBALL)
+		return SNOWBALL_TIMELIMIT;
 	new pcvar = GetModeTimelimitCvar(mode);
 	return pcvar ? clamp(get_pcvar_num(pcvar), 5, 10) : 10;
 }
@@ -267,7 +270,6 @@ stock LoadModeTimelimits()
 		else if (equali(key, "retake_timelimit")) set_pcvar_num(g_pCvarRetakeTimelimit, mins);
 		else if (equali(key, "esca_timelimit")) set_pcvar_num(g_pCvarEscaTimelimit, mins);
 		else if (equali(key, "sm_timelimit")) set_pcvar_num(g_pCvarSmTimelimit, mins);
-		else if (equali(key, "snow_timelimit")) set_pcvar_num(g_pCvarSnowTimelimit, mins);
 	}
 	fclose(fp);
 }
@@ -286,7 +288,6 @@ stock SaveModeTimelimits()
 	fprintf(fp, "retake_timelimit %d^n", GetModeTimelimit(MODE_RETAKE));
 	fprintf(fp, "esca_timelimit %d^n", GetModeTimelimit(MODE_ESCALATION));
 	fprintf(fp, "sm_timelimit %d^n", GetModeTimelimit(MODE_SCOUTSMAN));
-	fprintf(fp, "snow_timelimit %d^n", GetModeTimelimit(MODE_SNOWBALL));
 	fclose(fp);
 }
 
@@ -316,6 +317,14 @@ public Cmd_SetModeTimelimit(id)
 	}
 
 	new mode = clamp(str_to_num(argMode), MODE_DM, MODE_SNOWBALL);
+	if (mode == MODE_SNOWBALL)
+	{
+		if (id > 0)
+			console_print(id, "[Mode] Snowball uses a fixed %d-minute timer on the current map.", SNOWBALL_TIMELIMIT);
+		else
+			server_print("[Mode] Snowball uses a fixed %d-minute timer on the current map.", SNOWBALL_TIMELIMIT);
+		return PLUGIN_HANDLED;
+	}
 	new mins = clamp(str_to_num(argMins), 5, 10);
 	new pcvar = GetModeTimelimitCvar(mode);
 	new oldMins = GetModeTimelimit(mode);
@@ -386,16 +395,18 @@ public Task_ModeMapRotation()
 		return;
 
 	new mode = clamp(get_pcvar_num(g_pCvarGameMode), MODE_DM, MODE_SNOWBALL);
-	if (mode != MODE_RETAKE && mode != MODE_ESCALATION && mode != MODE_SCOUTSMAN)
+	if (mode != MODE_RETAKE && mode != MODE_ESCALATION && mode != MODE_SCOUTSMAN && mode != MODE_SNOWBALL)
 		return;
 
-	// Keep GoldSrc's 9-minute round limit from prematurely ending Retake/Escalation rounds
+	// Keep GoldSrc's 9-minute round limit from prematurely ending mode rounds
 	set_gamerules_int("CHalfLifeMultiplay", "m_iRoundTime", 99999);
 	set_gamerules_int("CHalfLifeMultiplay", "m_iRoundTimeSecs", 99999);
 	if (get_cvar_num("mp_autoteambalance") != 0)
 		set_cvar_num("mp_autoteambalance", 0);
 	if (get_cvar_num("mp_limitteams") != 0)
 		set_cvar_num("mp_limitteams", 0);
+	if (mode == MODE_SNOWBALL && get_cvar_num("mp_timelimit") != SNOWBALL_TIMELIMIT)
+		set_cvar_num("mp_timelimit", SNOWBALL_TIMELIMIT);
 
 	// Continuously lock amx_nextmap to a valid map from this mode's pool
 	if (!g_szPlannedNextMap[0] || !IsMapInModePool(mode, g_szPlannedNextMap))
@@ -453,6 +464,8 @@ stock SafeModeChangeLevel(mode, const nextMap[])
 		client_print(0, print_chat, "[Escalation] Время карты вышло! Следующая арена: %s", nextMap);
 	else if (mode == MODE_SCOUTSMAN)
 		client_print(0, print_chat, "[Scoutsman] Время карты вышло! Следующая карта: %s", nextMap);
+	else if (mode == MODE_SNOWBALL)
+		client_print(0, print_chat, "[Снежки] Время карты вышло! Перезапуск карты: %s", nextMap);
 	else
 		client_print(0, print_chat, "[Retake] Время карты вышло! Следующая карта: %s", nextMap);
 
@@ -539,6 +552,9 @@ stock ApplyModeSettings(newMode, bool:bIsSwitch)
 	// 2. Clean transient mode HUD packets & cooldowns on mode transition
 	if (bIsSwitch)
 	{
+		if (oldMode != -1 && newMode != oldMode)
+			g_szPlannedNextMap[0] = 0;
+
 		if (newMode != MODE_RETAKE)
 			BroadcastDirectorPacket("RETK:0:A:0:0.0:0:0:0:0.0:0.0:0.0");
 		if (newMode != MODE_ESCALATION)
@@ -683,6 +699,7 @@ stock ApplyModeSettings(newMode, bool:bIsSwitch)
 			set_cvar_num("mp_limitteams", 0);
 			server_cmd("mp_autoteambalance 0");
 			server_cmd("mp_limitteams 0");
+			set_pcvar_num(g_pCvarSnowTimelimit, SNOWBALL_TIMELIMIT);
 			set_cvar_num("mp_timelimit", GetModeTimelimit(MODE_SNOWBALL));
 			server_cmd("yb_csdm_mode %d", bSnowFFA ? 2 : 1);
 			server_cmd("yb_tkpunish 0");
@@ -695,6 +712,8 @@ stock ApplyModeSettings(newMode, bool:bIsSwitch)
 			server_cmd("yb_camping_allowed 0");
 			server_cmd("yb_walking_allowed 0");
 			server_cmd("yb_preferred_personality ^"rusher^"");
+
+			SyncModeNextMap(MODE_SNOWBALL);
 		}
 	}
 
@@ -881,6 +900,12 @@ stock bool:IsMapInModePool(mode, const szMap[])
 				return true;
 		}
 	}
+	else if (mode == MODE_SNOWBALL)
+	{
+		new curMap[32];
+		get_mapname(curMap, charsmax(curMap));
+		return equali(curMap, szMap) != 0;
+	}
 	return false;
 }
 
@@ -940,6 +965,11 @@ stock bool:PickNextModeMap(mode, szOut[], maxLen)
 		}
 		copy(szOut, maxLen, g_szScoutsmanMaps[nextIdx]);
 		return true;
+	}
+	else if (mode == MODE_SNOWBALL)
+	{
+		copy(szOut, maxLen, curMap);
+		return (szOut[0] != 0 && is_map_valid(szOut));
 	}
 
 	return false;
