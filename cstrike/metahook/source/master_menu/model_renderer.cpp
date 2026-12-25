@@ -22,7 +22,11 @@ typedef unsigned char byte;
 #define GL_COLOR_ATTACHMENT0 0x8CE0
 #define GL_DEPTH_ATTACHMENT 0x8D00
 #define GL_FRAMEBUFFER_COMPLETE 0x8CD5
+#define GL_READ_FRAMEBUFFER 0x8CA8
+#define GL_DRAW_FRAMEBUFFER 0x8CA9
 #define GL_FRAMEBUFFER_BINDING 0x8CA6
+#define GL_DRAW_FRAMEBUFFER_BINDING 0x8CA6
+#define GL_READ_FRAMEBUFFER_BINDING 0x8CAA
 #define GL_RENDERBUFFER_BINDING 0x8D57
 #define GL_DEPTH_COMPONENT 0x1902
 #define GL_DEPTH_COMPONENT16 0x81A5
@@ -358,8 +362,10 @@ static bool EnsureFBO(int targetW, int targetH)
 
 	GLint lastTex = 0;
 	glGetIntegerv(GL_TEXTURE_BINDING_2D, &lastTex);
-	GLint lastFBO = 0;
-	glGetIntegerv(GL_FRAMEBUFFER_BINDING, &lastFBO);
+	GLint lastDrawFBO = 0;
+	GLint lastReadFBO = 0;
+	glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &lastDrawFBO);
+	glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &lastReadFBO);
 	GLint lastRBO = 0;
 	glGetIntegerv(GL_RENDERBUFFER_BINDING, &lastRBO);
 
@@ -432,7 +438,8 @@ static bool EnsureFBO(int targetW, int targetH)
 	}
 
 	// Restore original bindings
-	pglBindFramebuffer(GL_FRAMEBUFFER, (GLuint)lastFBO);
+	pglBindFramebuffer(GL_DRAW_FRAMEBUFFER, (GLuint)lastDrawFBO);
+	pglBindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint)lastReadFBO);
 	if (pglBindRenderbuffer) pglBindRenderbuffer(GL_RENDERBUFFER, (GLuint)lastRBO);
 	glBindTexture(GL_TEXTURE_2D, (GLuint)lastTex);
 
@@ -1010,8 +1017,10 @@ GLuint ModelRenderer_RenderModel(const std::string& mdlPath, float yaw, float pi
 	glPushAttrib(GL_ALL_ATTRIB_BITS);
 	glPushClientAttrib(GL_CLIENT_ALL_ATTRIB_BITS);
 
-	GLint lastFBO = 0;
-	glGetIntegerv(GL_FRAMEBUFFER_BINDING, &lastFBO);
+	GLint lastDrawFBO = 0;
+	GLint lastReadFBO = 0;
+	glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &lastDrawFBO);
+	glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &lastReadFBO);
 
 	GLint lastProg = 0;
 	glGetIntegerv(GL_CURRENT_PROGRAM, &lastProg);
@@ -1249,7 +1258,8 @@ GLuint ModelRenderer_RenderModel(const std::string& mdlPath, float yaw, float pi
 	glMatrixMode(GL_PROJECTION);
 	glPopMatrix();
 
-	pglBindFramebuffer(GL_FRAMEBUFFER, (GLuint)lastFBO);
+	pglBindFramebuffer(GL_DRAW_FRAMEBUFFER, (GLuint)lastDrawFBO);
+	pglBindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint)lastReadFBO);
 
 	if (pglBindBuffer && lastElemBuf != 0)
 	{
