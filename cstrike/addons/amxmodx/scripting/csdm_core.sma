@@ -3252,46 +3252,57 @@ public Task_CheckTimeleft() {
         // чтобы гарантированно запустить Top-5 EndScreen!
         // ВАЖНО: НЕ выставляем g_bMapChanging = true до вызова SafeChangeLevel(), иначе SafeChangeLevel() выйдет сразу!
         if (timeleft <= 3 && !g_bMapChanging) {
-            if (!g_bVoteFinished && g_bVoteActive) {
-                FinishMapVote();
-            }
-            
-            new nextMap[32];
-            if (strlen(g_szWinningMap) > 0 && is_map_valid(g_szWinningMap)) {
-                copy(nextMap, charsmax(nextMap), g_szWinningMap);
-            } else {
-                new currentMap[32];
-                get_mapname(currentMap, charsmax(currentMap));
-                
-                new nextIndex = 0;
-                for (new i = 0; i < g_iVoteMapsCount; i++) {
-                    if (equal(currentMap, g_szVoteMaps[i])) {
-                        nextIndex = (i + 1) % g_iVoteMapsCount;
-                        break;
-                    }
-                }
-                
-                // Проверяем валидность карты из списка
-                if (g_iVoteMapsCount > 0 && is_map_valid(g_szVoteMaps[nextIndex])) {
-                    copy(nextMap, charsmax(nextMap), g_szVoteMaps[nextIndex]);
-                } else {
-                    // Fallback на любую валидную карту из списка
-                    for (new i = 0; i < g_iVoteMapsCount; i++) {
-                        if (is_map_valid(g_szVoteMaps[i])) {
-                            copy(nextMap, charsmax(nextMap), g_szVoteMaps[i]);
-                            break;
-                        }
-                    }
-                    if (strlen(nextMap) == 0) {
-                        copy(nextMap, charsmax(nextMap), "de_dust2");
-                    }
-                }
-            }
-            
-            client_print(0, print_chat, "[CSDM] Время карты вышло! Следующая карта: %s", nextMap);
-            SafeChangeLevel(nextMap, true);
+            Ext_TriggerDmMapEnd();
         }
     }
+}
+
+public Ext_TriggerDmMapEnd() {
+    if (g_bMapChanging)
+        return 1;
+
+    // Не даем движковому mp_timelimit выстрелить SVC_INTERMISSION во время показа Top-5 EndScreen
+    set_cvar_num("mp_timelimit", 0);
+
+    if (!g_bVoteFinished && g_bVoteActive) {
+        FinishMapVote();
+    }
+    
+    new nextMap[32];
+    if (strlen(g_szWinningMap) > 0 && is_map_valid(g_szWinningMap)) {
+        copy(nextMap, charsmax(nextMap), g_szWinningMap);
+    } else {
+        new currentMap[32];
+        get_mapname(currentMap, charsmax(currentMap));
+        
+        new nextIndex = 0;
+        for (new i = 0; i < g_iVoteMapsCount; i++) {
+            if (equal(currentMap, g_szVoteMaps[i])) {
+                nextIndex = (i + 1) % g_iVoteMapsCount;
+                break;
+            }
+        }
+        
+        // Проверяем валидность карты из списка
+        if (g_iVoteMapsCount > 0 && is_map_valid(g_szVoteMaps[nextIndex])) {
+            copy(nextMap, charsmax(nextMap), g_szVoteMaps[nextIndex]);
+        } else {
+            // Fallback на любую валидную карту из списка
+            for (new i = 0; i < g_iVoteMapsCount; i++) {
+                if (is_map_valid(g_szVoteMaps[i])) {
+                    copy(nextMap, charsmax(nextMap), g_szVoteMaps[i]);
+                    break;
+                }
+            }
+            if (strlen(nextMap) == 0) {
+                copy(nextMap, charsmax(nextMap), "de_dust2");
+            }
+        }
+    }
+    
+    client_print(0, print_chat, "[CSDM] Время карты вышло! Следующая карта: %s", nextMap);
+    SafeChangeLevel(nextMap, true);
+    return 1;
 }
 
 // ----------------------------------------------------
@@ -3897,6 +3908,11 @@ public StartEndScreen(const nextMap[], Float:duration, bool:isPreview) {
     g_bEndScreenPreview = isPreview;
     if (g_pCvarEndScreenActive) {
         set_pcvar_num(g_pCvarEndScreenActive, 1);
+    }
+    // Disable engine mp_timelimit during real Top-5 EndScreen so ReGameDLL never fires SVC_INTERMISSION
+    // (which opens the default VGUI2 scoreboard over our lineup). Next map restores mp_timelimit from config.
+    if (!isPreview) {
+        set_cvar_num("mp_timelimit", 0);
     }
     copy(g_szEndScreenNextMap, charsmax(g_szEndScreenNextMap), nextMap);
 

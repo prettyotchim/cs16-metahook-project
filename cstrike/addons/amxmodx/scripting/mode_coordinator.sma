@@ -318,15 +318,39 @@ public Cmd_SetModeTimelimit(id)
 	SaveModeTimelimits();
 
 	new curMode = clamp(get_pcvar_num(g_pCvarGameMode), MODE_DM, MODE_SCOUTSMAN);
-	if (mode == curMode)
+	if (mode == curMode && !(cvar_exists("csdm_endscreen_active") && get_cvar_num("csdm_endscreen_active") > 0))
 	{
-		set_cvar_num("mp_timelimit", mins);
-		new tl = GetModeTimeRemaining();
-		if (tl > 0)
+		new Float:flElapsed = get_gametime() - g_flMapStartTime;
+		new tlNew = floatround((float(mins) * 60.0) - flElapsed, floatround_floor);
+		if (tlNew <= 3)
 		{
-			message_begin(MSG_ALL, get_user_msgid("RoundTime"));
-			write_short(tl);
-			message_end();
+			// Prevent engine mp_timelimit from firing SVC_INTERMISSION immediately before our EndScreen starts
+			set_cvar_num("mp_timelimit", 0);
+			if (mode == MODE_DM)
+			{
+				if (callfunc_begin("Ext_TriggerDmMapEnd", "csdm_core.amxx") == 1)
+				{
+					callfunc_end();
+				}
+			}
+			else
+			{
+				if (!g_szPlannedNextMap[0] || !IsMapInModePool(mode, g_szPlannedNextMap))
+					PickNextModeMap(mode, g_szPlannedNextMap, charsmax(g_szPlannedNextMap));
+				if (g_szPlannedNextMap[0])
+					SafeModeChangeLevel(mode, g_szPlannedNextMap);
+			}
+		}
+		else
+		{
+			set_cvar_num("mp_timelimit", mins);
+			new tl = GetModeTimeRemaining();
+			if (tl > 0)
+			{
+				message_begin(MSG_ALL, get_user_msgid("RoundTime"));
+				write_short(tl);
+				message_end();
+			}
 		}
 	}
 

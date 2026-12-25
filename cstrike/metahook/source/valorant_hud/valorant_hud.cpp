@@ -1693,7 +1693,7 @@ void ValorantHUD_Redraw(float time, int intermission)
 		return;
 	}
 
-	if (intermission != 0)
+	if (intermission != 0 && !ValorantEndScreen_IsActive())
 		return;
 
 	// Render Valorant HUD overlay, scoreboard, and GUI menu within a single ImGui frame

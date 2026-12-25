@@ -174,11 +174,23 @@ int HUD_Redraw(float time, int intermission)
 	bool bHideDef = (vh_hide_default && vh_hide_default->value > 0.0f);
 	bool bMenuOverride = (vh_menu_override && vh_menu_override->value > 0.0f);
 
-	if (ValorantEndScreen_IsActive())
+	bool bEndScreen = ValorantEndScreen_IsActive();
+	static bool s_bHidIntermissionScores = false;
+	if (bEndScreen)
 	{
 		if (hud_draw) hud_draw->value = 0.0f;
+		if (intermission != 0 && !s_bHidIntermissionScores)
+		{
+			s_bHidIntermissionScores = true;
+			if (gEngfuncs.pfnClientCmd)
+				gEngfuncs.pfnClientCmd("-showscores\n");
+		}
 	}
-	else if (bCustomHud && bHideDef)
+	else
+	{
+		s_bHidIntermissionScores = false;
+	}
+	if (!bEndScreen && bCustomHud && bHideDef)
 	{
 		bool bIsScoped = (g_HUDState.fov > 0.0f && g_HUDState.fov < 85.0f);
 
@@ -204,7 +216,7 @@ int HUD_Redraw(float time, int intermission)
 		}
 	}
 
-	int result = gExportfuncs.HUD_Redraw(time, intermission);
+	int result = gExportfuncs.HUD_Redraw(time, bEndScreen ? 0 : intermission);
 
 	if (hud_draw)
 		hud_draw->value = origHudDraw;
