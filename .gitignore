@@ -87,10 +87,8 @@ cstrike/dlls/*
 cstrike/fonts/*
 !cstrike/fonts/*.ttf
 
-# Custom VGUI color scheme (resource/background/*.tga is vanilla Steam)
-!cstrike/resource/
-cstrike/resource/*
-!cstrike/resource/TrackerScheme.res
+# Keep VGUI color scheme & menu background vanilla Steam (not tracked in Git)
+cstrike/resource/
 
 # MetaHookSv plugins, runtime libs, configs, UI assets, emotes.bin & sources
 !cstrike/metahook/

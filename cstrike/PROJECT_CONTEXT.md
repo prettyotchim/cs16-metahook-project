@@ -12,8 +12,8 @@
   - Архив **`cs16-assets-v1.zip`** (`749` файлов, `256.93 МБ`, SHA256 `b4a1ae9b49add6f73912c944b7572edf178218424ce5a5ae8938917b282356c1`).
   - Внутри: 29 карт из `cstrike/mapcycle.txt` + 3 арены Escalation (`gauntlet_arena`, `gauntlet_aqueduct`, `gauntlet_foundry`), замыкание их зависимостей по `tools/bsp_deps.py` (WAD, модели, спрайты, звуки, skyboxes, overviews), `cstrike/models/custom_skins/`, кастомные модели игроков (`asuka`, `asuka_white`, `sas`, `vatb`).
 - **Allowlist `.gitignore` (`*` по умолчанию):**
-  - В Git (~107 МБ, ~800 файлов): скрипты/лаунчеры, `metahook.exe`, `SDL2.dll`, `SDL3.dll`, `extras/csldr/client.dll`, `rehlds_server/` (только 11 файлов ядра без `.mdmp` и junction!), `server_docker/` (без `overlay/` и `data/*`), `tools/bsp_deps.py`, `cstrike/dlls/mp.dll`, `cstrike/fonts/*.ttf`, `cstrike/resource/TrackerScheme.res`, `cstrike/metahook/` (плагины, исходники, `FreeImage.dll`, `dlls/`, `gamedata/`, `configs/`, `emotes.bin`, PNG для 29 карт + 3 арен Escalation), `cstrike/addons/{metamod,amxmodx,yapb}` (бинарники, модули, конфиги, `.amxx`, `.sma`, `amxxpc.exe`/`amxxpc32.dll`, 29+3 `.graph`).
-  - Вне Git (локальные / игнорируемые): ванильные файлы Steam HL25 (`hl.exe`, `hw.dll`, `steam_api.dll`, `valve/`, `platform/`, `cstrike_hd/`, `resource/background/*.tga`), `cstrike/config.cfg`, `cstrike/addons/amxmodx/data/vault/*`, `cstrike/metahook/valorant/stats_alltime.json`, `cstrike/metahook/emotes_src/*.dae` (исходники анимаций; в игре используется только `emotes.bin`), `server_ip.txt`, логи, дампы, `*_local.dll`, `*.o`, `*.bmp`, `*.ztmp`, `.agent/`, `.agents/`.
+  - В Git (~107 МБ, ~800 файлов): скрипты/лаунчеры, `metahook.exe`, `SDL2.dll`, `SDL3.dll`, `extras/csldr/client.dll`, `rehlds_server/` (только 11 файлов ядра без `.mdmp` и junction!), `server_docker/` (без `overlay/` и `data/*`), `tools/bsp_deps.py`, `cstrike/dlls/mp.dll`, `cstrike/fonts/*.ttf`, `cstrike/metahook/` (плагины, исходники, `FreeImage.dll`, `dlls/`, `gamedata/`, `configs/`, `emotes.bin`, PNG для 29 карт + 3 арен Escalation), `cstrike/addons/{metamod,amxmodx,yapb}` (бинарники, модули, конфиги, `.amxx`, `.sma`, `amxxpc.exe`/`amxxpc32.dll`, 29+3 `.graph`).
+  - Вне Git (локальные / игнорируемые): ванильные файлы Steam HL25 (`hl.exe`, `hw.dll`, `steam_api.dll`, `valve/`, `platform/`, `cstrike_hd/`, `cstrike/resource/` включая `TrackerScheme.res` и `background/*.tga`), `cstrike/config.cfg`, `cstrike/addons/amxmodx/data/vault/*`, `cstrike/metahook/valorant/stats_alltime.json`, `cstrike/metahook/emotes_src/*.dae` (исходники анимаций; в игре используется только `emotes.bin`), `server_ip.txt`, логи, дампы, `*_local.dll`, `*.o`, `*.bmp`, `*.ztmp`, `.agent/`, `.agents/`.
   - **ULTRAKILL полностью исключён из GitHub и отключён** в основных конфигах (`plugins.lst`, `metamod/plugins.ini`, `amxmodx/configs/plugins.ini`, `userconfig.cfg`, `csdm_user.cfg`).
 - **`.gitattributes`:** `*.sh` строго `LF`, `*.bat` / `*.vbs` строго `CRLF` (защищает Linux-скрипты и Windows UTF-8 `.bat` от поломок).
 
@@ -51,7 +51,7 @@
 | `cstrike/addons/` | `metamod/` (`metamod.dll`), `amxmodx/` (`amxmodx_mm.dll`, 13 модулей `.dll`, `.amxx`, `.sma`, `include/`, `amxxpc.exe` + `amxxpc32.dll`, `configs/`, `data/lang/`, `data/GeoIP.dat`, `assets/`), `yapb/` (`yapb.dll`, `conf/`, 30+3 `.graph`) |
 | `cstrike/dlls/mp.dll` | ReGameDLL (вместо ванильного `mp.dll`) |
 | `cstrike/fonts/` | 8 шрифтов `segoe*.ttf` (ImGui / кириллица / Proton) |
-| `cstrike/resource/TrackerScheme.res` | Кастомная цветовая схема VGUI (`resource/background/*.tga` — ваниль Steam) |
+| `cstrike/resource/` | Вне Git (ванильные `TrackerScheme.res` и `resource/background/*.tga` из Steam) |
 
 ---
 
