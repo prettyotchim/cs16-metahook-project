@@ -1112,26 +1112,8 @@ bool SpecXRayGUI_IsOpen(void)
 
 void SpecXRayGUI_Open(void)
 {
-	if (g_bMenuOpen)
-		return;
-
-	// Release any active game movement / attack buttons so opening menu doesn't leave them latched
-	gEngfuncs.pfnClientCmd("-attack; -attack2; -forward; -back; -moveright; -moveleft\n");
-
-	g_bMenuOpen = true;
-	SpecXRayGUI_SyncCVarsToUI();
-
-	if (gEngfuncs.pfnSetMouseEnable)
-	{
-		gEngfuncs.pfnSetMouseEnable(1);
-	}
-	ClipCursor(NULL);
-
-	if (g_pImGuiContext)
-		ImGui::SetCurrentContext(g_pImGuiContext);
-
-	ImGuiIO& io = ImGui::GetIO();
-	io.MouseDrawCursor = true;
+	// Legacy standalone menu disabled — all settings live in Master Menu (L).
+	g_bMenuOpen = false;
 }
 
 void SpecXRayGUI_Close(void)
@@ -1164,10 +1146,8 @@ void SpecXRayGUI_Close(void)
 
 void SpecXRayGUI_Toggle(void)
 {
-	if (g_bMenuOpen)
-		SpecXRayGUI_Close();
-	else
-		SpecXRayGUI_Open();
+	// Legacy standalone menu disabled — all settings live in Master Menu (L).
+	g_bMenuOpen = false;
 }
 
 void Cmd_SpecXRay_Menu_Toggle(void)
@@ -1178,22 +1158,10 @@ void Cmd_SpecXRay_Menu_Toggle(void)
 
 int SpecXRayGUI_KeyEvent(int down, int keynum, const char *pszCurrentBinding)
 {
-	if (g_bMenuOpen)
-	{
-		// 27 = K_ESCAPE
-		if (keynum == 27)
-		{
-			if (down)
-			{
-				SpecXRayGUI_Close();
-			}
-			return 1;
-		}
-
-		// Block all other game keys while menu is open
-		return 1;
-	}
-
+	// Legacy standalone menu disabled — never intercept keys.
+	(void)down;
+	(void)keynum;
+	(void)pszCurrentBinding;
 	return 0;
 }
 

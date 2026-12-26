@@ -100,14 +100,7 @@ static LRESULT CALLBACK Frametime_WndProc(HWND hWnd, UINT msg, WPARAM wParam, LP
 	}
 	else
 	{
-		if (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN)
-		{
-			if (wParam == VK_F6)
-			{
-				Frametime_ToggleMenu();
-				return 0;
-			}
-		}
+		// Legacy standalone menu disabled — do not intercept F6.
 	}
 
 	if (g_pfnOrigWndProc && g_pfnOrigWndProc != (WNDPROC)Frametime_WndProc)
@@ -296,44 +289,16 @@ bool Frametime_IsMenuOpen(void)
 
 void Frametime_ToggleMenu(void)
 {
-	g_bMenuOpen = !g_bMenuOpen;
-	if (gEngfuncs.pfnSetMouseEnable)
-		gEngfuncs.pfnSetMouseEnable(g_bMenuOpen ? 1 : 0);
-
-	ClipCursor(NULL);
-
-	if (g_pImGuiContext)
-	{
-		ImGui::SetCurrentContext(g_pImGuiContext);
-		ImGuiIO& io = ImGui::GetIO();
-		io.MouseDrawCursor = g_bMenuOpen;
-	}
+	// Legacy standalone menu disabled — all settings live in Master Menu (L).
+	g_bMenuOpen = false;
 }
 
 int Frametime_KeyEvent(int down, int keynum, const char *pszCurrentBinding)
 {
-	if (keynum == 140) // K_F6
-	{
-		if (down)
-		{
-			Frametime_ToggleMenu();
-		}
-		return 1;
-	}
-
-	if (g_bMenuOpen)
-	{
-		if (keynum == 27) // K_ESCAPE
-		{
-			if (down)
-			{
-				Frametime_ToggleMenu();
-			}
-			return 1;
-		}
-		return 1;
-	}
-
+	// Legacy standalone menu disabled — never intercept keys.
+	(void)down;
+	(void)keynum;
+	(void)pszCurrentBinding;
 	return 0;
 }
 

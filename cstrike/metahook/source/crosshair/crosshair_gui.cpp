@@ -1474,23 +1474,8 @@ bool CrosshairGUI_IsOpen(void)
 
 void CrosshairGUI_Open(void)
 {
-	if (g_bMenuOpen)
-		return;
-
-	// Release any active game movement / attack buttons so opening menu doesn't leave them latched
-	gEngfuncs.pfnClientCmd("-attack; -attack2; -forward; -back; -moveright; -moveleft\n");
-
-	g_bMenuOpen = true;
-	CrosshairGUI_SyncCVarsToUI();
-
-	if (gEngfuncs.pfnSetMouseEnable)
-	{
-		gEngfuncs.pfnSetMouseEnable(1);
-	}
-	ClipCursor(NULL);
-
-	ImGuiIO& io = ImGui::GetIO();
-	io.MouseDrawCursor = true;
+	// Legacy standalone menu disabled — all settings live in Master Menu (L).
+	g_bMenuOpen = false;
 }
 
 void CrosshairGUI_Close(void)
@@ -1519,10 +1504,8 @@ void CrosshairGUI_Close(void)
 
 void CrosshairGUI_Toggle(void)
 {
-	if (g_bMenuOpen)
-		CrosshairGUI_Close();
-	else
-		CrosshairGUI_Open();
+	// Legacy standalone menu disabled — all settings live in Master Menu (L).
+	g_bMenuOpen = false;
 }
 
 typedef void* (*CreateInterfaceFn_t)(const char *pName, int *pReturnCode);
@@ -1624,33 +1607,11 @@ static int GoldSrcKeynumToVK(int keynum)
 // Input Hook implementations
 int CrosshairGUI_KeyEvent(int down, int keynum, const char *pszCurrentBinding)
 {
-	int vk = GoldSrcKeynumToVK(keynum);
-	if (CheckMenuHotkey(vk))
-	{
-		if (down)
-		{
-			CrosshairGUI_Toggle();
-		}
-		return 1; // handled
-	}
-
-	if (g_bMenuOpen)
-	{
-		// 27 = K_ESCAPE
-		if (keynum == 27)
-		{
-			if (down)
-			{
-				CrosshairGUI_Close();
-			}
-			return 1; // handled, don't bring up Main Menu
-		}
-
-		// Swallow all other keys when menu is open so game actions don't trigger
-		return 1;
-	}
-
-	return 0; // Not handled, pass to game
+	// Legacy standalone menu disabled — never intercept keys.
+	(void)down;
+	(void)keynum;
+	(void)pszCurrentBinding;
+	return 0;
 }
 
 void CrosshairGUI_MouseEvent(int mstate)

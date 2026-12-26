@@ -260,23 +260,8 @@ bool MapMenuGUI_IsOpen(void)
 
 void MapMenuGUI_Open(void)
 {
-	if (g_bMenuOpen)
-		return;
-
-	MapMenuGUI_EnsureInitialized();
-	g_bMenuOpen = true;
-
-	if (gEngfuncs.pfnSetMouseEnable)
-	{
-		gEngfuncs.pfnSetMouseEnable(1);
-	}
-	ClipCursor(NULL);
-
-	if (g_pImGuiContext)
-	{
-		ImGui::SetCurrentContext(g_pImGuiContext);
-		ImGui::GetIO().MouseDrawCursor = true;
-	}
+	// Legacy standalone menu disabled — all settings live in Master Menu (L).
+	g_bMenuOpen = false;
 }
 
 void MapMenuGUI_Close(void)
@@ -301,10 +286,8 @@ void MapMenuGUI_Close(void)
 
 void MapMenuGUI_Toggle(void)
 {
-	if (g_bMenuOpen)
-		MapMenuGUI_Close();
-	else
-		MapMenuGUI_Open();
+	// Legacy standalone menu disabled — all settings live in Master Menu (L).
+	g_bMenuOpen = false;
 }
 
 void MapMenuGUI_MouseEvent(int mstate)

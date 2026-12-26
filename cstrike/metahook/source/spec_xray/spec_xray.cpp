@@ -855,9 +855,8 @@ bool SpecXRay_IsPlayerBot(int playerIndex)
 		if (val && val[0] != '\0' && (val[0] == '1' || !stricmp(val, "true") || !stricmp(val, "yes")))
 			return true;
 
-		val = gEngfuncs.PlayerInfo_ValueForKey(playerIndex, "*sid");
-		if (val && val[0] != '\0')
-			return true;
+		// Note: Do NOT treat "*sid" as a bot marker — ReHLDS engine_i486.so sets "*sid"
+		// for authenticated real Steam players too.
 
 		val = gEngfuncs.PlayerInfo_ValueForKey(playerIndex, "bot");
 		if (val && val[0] != '\0' && (val[0] == '1' || !stricmp(val, "true") || !stricmp(val, "yes")))

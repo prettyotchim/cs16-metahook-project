@@ -641,10 +641,8 @@ bool ValorantHUD_IsPlayerBot(int playerIndex)
 		if (val && val[0] != '\0' && (val[0] == '1' || !stricmp(val, "true") || !stricmp(val, "yes")))
 			return true;
 
-		// "*sid" is set by YaPB when fake Steam IDs are assigned to bots
-		val = gEngfuncs.PlayerInfo_ValueForKey(playerIndex, "*sid");
-		if (val && val[0] != '\0')
-			return true;
+		// Note: Do NOT treat "*sid" as a bot marker — ReHLDS engine_i486.so sets "*sid"
+		// for authenticated real Steam players too. Fake YaPB SteamIDs are caught by Check 4.
 
 		// "bot" key used by various bot mods
 		val = gEngfuncs.PlayerInfo_ValueForKey(playerIndex, "bot");
@@ -1731,7 +1729,7 @@ void ValorantHUD_Init(void)
 	vh_dm_timer = RegisterCVar("vh_dm_timer", "1", FCVAR_ARCHIVE);
 	vh_endscreen = RegisterCVar("vh_endscreen", "1", FCVAR_ARCHIVE);
 
-	vh_menu_key = RegisterCVar("vh_menu_key", "117", FCVAR_ARCHIVE); // VK_F6 = 117
+	vh_menu_key = RegisterCVar("vh_menu_key", "0", FCVAR_ARCHIVE); // 0 = disabled (managed by master_menu)
 	vh_debug = RegisterCVar("vh_debug", "0", 0);
 
 	ValorantStats_Init();

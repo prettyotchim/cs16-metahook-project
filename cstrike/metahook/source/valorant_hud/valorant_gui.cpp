@@ -208,8 +208,8 @@ void ValorantGUI_Shutdown(void)
 
 void ValorantGUI_Open(void)
 {
-	g_bMenuOpen = true;
-	gEngfuncs.pfnClientCmd("-attack; -attack2; -forward; -back; -moveright; -moveleft\nhideconsole\n");
+	// Legacy standalone menu disabled — all settings live in Master Menu (L).
+	g_bMenuOpen = false;
 }
 
 void ValorantGUI_Close(void)
@@ -229,23 +229,11 @@ bool ValorantGUI_IsOpen(void)
 
 int ValorantGUI_KeyEvent(int down, int keynum, const char *pszCurrentBinding)
 {
-	int hotkey = vh_menu_key ? (int)vh_menu_key->value : 117; // VK_F6
-	if (down && (keynum == hotkey || keynum == VK_F6 || keynum == VK_INSERT))
-	{
-		if (g_bMenuOpen)
-			ValorantGUI_Close();
-		else
-			ValorantGUI_Open();
-		return 1;
-	}
-
-	if (g_bMenuOpen && down && keynum == 27) // Escape
-	{
-		ValorantGUI_Close();
-		return 1;
-	}
-
-	return g_bMenuOpen ? 1 : 0;
+	// Legacy standalone menu disabled — never intercept keys.
+	(void)down;
+	(void)keynum;
+	(void)pszCurrentBinding;
+	return 0;
 }
 
 void ValorantGUI_MouseEvent(int mstate)

@@ -907,7 +907,8 @@ bool MapMenu_IsOpen(void)
 
 void MapMenu_Open(void)
 {
-	MapMenuGUI_Open();
+	// Legacy standalone menu disabled — all settings live in Master Menu (L).
+	return;
 }
 
 void MapMenu_Close(void)
@@ -917,70 +918,16 @@ void MapMenu_Close(void)
 
 void MapMenu_Toggle(void)
 {
-	MapMenuGUI_Toggle();
+	// Legacy standalone menu disabled — all settings live in Master Menu (L).
+	return;
 }
 
 int MapMenu_KeyEvent(int down, int keynum, const char *pszCurrentBinding)
 {
-	if (!down)
-		return 0;
-
-	// If waiting for key bind
-	if (g_bWaitingForKeyBind && MapMenu_IsOpen())
-	{
-		if (keynum == 27) // ESC cancels
-		{
-			g_bWaitingForKeyBind = false;
-			return 1;
-		}
-
-		char keyStr[32] = { 0 };
-		if (keynum >= 'a' && keynum <= 'z')
-		{
-			snprintf(keyStr, sizeof(keyStr), "%c", (char)keynum);
-		}
-		else if (keynum >= '0' && keynum <= '9')
-		{
-			snprintf(keyStr, sizeof(keyStr), "%c", (char)keynum);
-		}
-		else if (keynum >= 135 && keynum <= 146) // F1..F12
-		{
-			snprintf(keyStr, sizeof(keyStr), "f%d", keynum - 134);
-		}
-		else
-		{
-			switch (keynum)
-			{
-			case 9:  snprintf(keyStr, sizeof(keyStr), "tab"); break;
-			case 32: snprintf(keyStr, sizeof(keyStr), "space"); break;
-			case 147: snprintf(keyStr, sizeof(keyStr), "ins"); break;
-			case 148: snprintf(keyStr, sizeof(keyStr), "del"); break;
-			case 149: snprintf(keyStr, sizeof(keyStr), "pgdn"); break;
-			case 150: snprintf(keyStr, sizeof(keyStr), "pgup"); break;
-			case 151: snprintf(keyStr, sizeof(keyStr), "home"); break;
-			case 152: snprintf(keyStr, sizeof(keyStr), "end"); break;
-			default: snprintf(keyStr, sizeof(keyStr), "k%d", keynum); break;
-			}
-		}
-
-		if (strlen(keyStr) > 0)
-		{
-			MapMenu_SetKeyBind(keyStr);
-			g_bWaitingForKeyBind = false;
-			return 1;
-		}
-	}
-
-	if (MapMenu_IsOpen())
-	{
-		if (keynum == 27) // ESC closes
-		{
-			MapMenu_Close();
-			return 1;
-		}
-		return 1; // Block game actions while open
-	}
-
+	// Legacy standalone menu disabled — never intercept keys.
+	(void)down;
+	(void)keynum;
+	(void)pszCurrentBinding;
 	return 0;
 }
 
