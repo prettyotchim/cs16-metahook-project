@@ -194,6 +194,8 @@ cstrike/addons/amxmodx/scripting/ultrakill_*.sma
 !cstrike/addons/amxmodx/data/
 cstrike/addons/amxmodx/data/*
 !cstrike/addons/amxmodx/data/GeoIP.dat
+!cstrike/addons/amxmodx/data/gamedata/
+!cstrike/addons/amxmodx/data/gamedata/**
 !cstrike/addons/amxmodx/data/lang/
 !cstrike/addons/amxmodx/data/lang/**
 
