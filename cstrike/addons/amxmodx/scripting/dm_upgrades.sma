@@ -193,7 +193,7 @@ stock ClearKillPulse(id)
 		return;
 
 	SetPulse(id, 0.0);
-	SendDirectorMsg(id, "DMKP:0.00:0", true);
+	SendDirectorMsg(id, "DMKP:0.00:0", false);
 }
 
 stock ClearBountyForPlayer(id, bool:sendClear)
@@ -211,7 +211,7 @@ stock ClearBountyForPlayer(id, bool:sendClear)
 	{
 		new pkt[64];
 		formatex(pkt, charsmax(pkt), "VIPB:0:0:0.00:0:%d:14.00", g_iMapRecord);
-		SendDirectorMsg(id, pkt, true);
+		SendDirectorMsg(id, pkt, false);
 	}
 }
 
@@ -376,7 +376,7 @@ public Event_DeathMsg()
 
 		new pkt[32];
 		formatex(pkt, charsmax(pkt), "DMKP:%.2f:%d", dur, bFFA ? 1 : 0);
-		SendDirectorMsg(killer, pkt, true);
+		SendDirectorMsg(killer, pkt, false);
 	}
 }
 
@@ -398,7 +398,7 @@ stock HandleBountyKill(killer, Float:now)
 	SetPulse(killer, now + 4.5);
 	new kpPkt[32];
 	formatex(kpPkt, charsmax(kpPkt), "DMKP:4.50:%d", IsFFAActive() ? 1 : 0);
-	SendDirectorMsg(killer, kpPkt, true);
+	SendDirectorMsg(killer, kpPkt, false);
 
 	// 3. Weapon switch per dm_bounty_weapon_mode (0=Keep, 1=Random, 2=Cycle)
 	new wpnMode = clamp(get_pcvar_num(g_pCvarBountyWpnMode), 0, 2);
@@ -415,7 +415,7 @@ stock HandleBountyKill(killer, Float:now)
 
 	new pkt[64];
 	formatex(pkt, charsmax(pkt), "VIPB:1:0:0.00:%d:%d:14.00", g_iBountyStreak[killer], g_iMapRecord);
-	SendDirectorMsg(killer, pkt, true);
+	SendDirectorMsg(killer, pkt, false);
 }
 
 stock RefillAllCarriedClips(id)
@@ -527,7 +527,6 @@ stock SwitchBountyPrimaryWeapon(id, wpnMode)
 
 	RefillAllCarriedClips(id);
 
-	client_cmd(id, "%s", g_szPrimaryWeapons[nextIdx]);
 	engclient_cmd(id, g_szPrimaryWeapons[nextIdx]);
 }
 

@@ -16,6 +16,10 @@
 #include <com_model.h>
 #include <event_api.h>
 #include <usercmd.h>
+#include <pm_defs.h>
+#include <r_studioint.h>
+#include <math.h>
+#include <vector>
 #include "HLSDK/engine/studio.h"
 
 struct MasterMenuSettings g_MasterSettings = {
@@ -512,7 +516,11 @@ static const CVarConfigDef s_CVarConfigTable[] = {
     // [Security]
     { "Security", "block_vac", "mm_block_vac", "1" },
     { "Security", "vac_sound", "mm_vac_sound", "1" },
-    { "Security", "vac_emergency", "mm_vac_emergency", "1" }
+    { "Security", "vac_emergency", "mm_vac_emergency", "1" },
+
+    // [Network]
+    { "Network", "bhop_predict", "mm_bhop_predict", "1" },
+    { "Network", "opt_weapon_switch", "mm_opt_weapon_switch", "1" }
 };
 static const int s_NumCVarConfigs = sizeof(s_CVarConfigTable) / sizeof(s_CVarConfigTable[0]);
 
@@ -904,7 +912,52 @@ static int s_iInspectSequence = -1;
 static int s_currentWeaponId = 0;
 static weapon_data_t s_currentWeapon = { 0 };
 static int s_iSpectatorUser1 = 0;
+static int s_iOwnedWeaponsMask = 0;
 static pfnUserMsgHook s_pfnOrigCurWeapon = NULL;
+
+// Optimistic Weapon Switch state
+static int s_iOptTargetWeaponId = 0;
+static struct model_s* s_pOptTargetModel = NULL;
+static struct model_s* s_pOptOrigModel = NULL;
+static float s_flOptSwitchUntil = 0.0f;
+static int s_iOptDrawSequence = -1;
+static float s_flOptAnimTime = 0.0f;
+
+// Standard CS viewmodel draw sequence fallback table
+static const int s_drawAnims[] =
+{
+    0,  /* 0: none */
+    6,  /* 1: p228 */
+    8,  /* 2: glock */
+    4,  /* 3: scout */
+    3,  /* 4: hegrenade */
+    6,  /* 5: xm1014 */
+    3,  /* 6: c4 */
+    5,  /* 7: mac10 */
+    5,  /* 8: aug */
+    3,  /* 9: smokegrenade */
+    15, /* 10: elite */
+    5,  /* 11: fiveseven */
+    5,  /* 12: ump45 */
+    4,  /* 13: sg550 */
+    5,  /* 14: galil */
+    5,  /* 15: famas */
+    6,  /* 16: usp */
+    8,  /* 17: glock18 */
+    5,  /* 18: awp */
+    5,  /* 19: mp5n */
+    4,  /* 20: m249 */
+    6,  /* 21: m3 */
+    5,  /* 22: m4a1 */
+    5,  /* 23: tmp */
+    4,  /* 24: g3sg1 */
+    3,  /* 25: flashbang */
+    5,  /* 26: deagle */
+    5,  /* 27: sg552 */
+    5,  /* 28: ak47 */
+    3,  /* 29: knife */
+    5   /* 30: p90 */
+};
 
 static int MasterMenu_GetWeaponIdFromModelName(const char* modelName)
 {
@@ -1044,6 +1097,17 @@ static int __MsgFunc_CurWeapon(const char *pszName, int iSize, void *pbuf)
             {
                 s_flInspectEndTime = 0.0f;
             }
+            if (s_iOptTargetWeaponId != 0)
+            {
+                if (iId == s_iOptTargetWeaponId)
+                {
+                    s_iOptTargetWeaponId = 0;
+                    s_pOptTargetModel = NULL;
+                    s_pOptOrigModel = NULL;
+                    s_flOptSwitchUntil = 0.0f;
+                    s_iOptDrawSequence = -1;
+                }
+            }
             s_currentWeaponId = iId;
             s_currentWeapon.m_iId = iId;
             s_currentWeapon.m_iClip = iClip;
@@ -1121,6 +1185,33 @@ void MasterMenu_TriggerInspect(void)
 void MasterMenu_InspectThink(void)
 {
     float clientTime = (float)(gEngfuncs.GetClientTime ? gEngfuncs.GetClientTime() : 0.0);
+
+    // Maintain optimistic weapon switch visual until server confirms CurWeapon or timeout expires
+    if (s_iOptTargetWeaponId != 0)
+    {
+        cl_entity_t *vm = gEngfuncs.GetViewModel ? gEngfuncs.GetViewModel() : NULL;
+        if (s_flOptSwitchUntil <= clientTime || s_iSpectatorUser1 != 0)
+        {
+            if (vm && s_pOptOrigModel && s_currentWeaponId != s_iOptTargetWeaponId)
+                vm->model = s_pOptOrigModel;
+            s_iOptTargetWeaponId = 0;
+            s_pOptTargetModel = NULL;
+            s_pOptOrigModel = NULL;
+            s_flOptSwitchUntil = 0.0f;
+            s_iOptDrawSequence = -1;
+        }
+        else if (vm && s_pOptTargetModel)
+        {
+            vm->model = s_pOptTargetModel;
+            if (s_iOptDrawSequence >= 0)
+            {
+                vm->curstate.sequence = s_iOptDrawSequence;
+                vm->curstate.animtime = s_flOptAnimTime;
+            }
+            return;
+        }
+    }
+
     if (s_flInspectEndTime > clientTime)
     {
         cl_entity_t *vm = gEngfuncs.GetViewModel ? gEngfuncs.GetViewModel() : NULL;
@@ -1237,153 +1328,244 @@ void MasterMenu_UpdateMenuOpenCVar(bool waitingForBind)
 }
 
 static bool s_bPendingServerSync = false;
+static std::vector<std::string> s_ServerSyncQueue;
+
+static void QueueServerCmd(const char* cmd)
+{
+    if (cmd && cmd[0])
+        s_ServerSyncQueue.push_back(cmd);
+}
+
+static void FlushServerSyncQueue(int maxPerFrame)
+{
+    if (!gEngfuncs.pfnClientCmd || s_ServerSyncQueue.empty())
+        return;
+
+    int sent = 0;
+    while (sent < maxPerFrame && !s_ServerSyncQueue.empty())
+    {
+        gEngfuncs.pfnClientCmd((char*)s_ServerSyncQueue.front().c_str());
+        s_ServerSyncQueue.erase(s_ServerSyncQueue.begin());
+        sent++;
+    }
+}
 
 static void MasterMenu_SyncServerSettings(void)
 {
-    if (!s_bPendingServerSync)
-        return;
+    if (s_bPendingServerSync)
+    {
+        if (!gEngfuncs.GetLocalPlayer || !gEngfuncs.pfnClientCmd)
+            return;
 
-    if (!gEngfuncs.GetLocalPlayer || !gEngfuncs.pfnClientCmd)
-        return;
+        cl_entity_t* pLocal = gEngfuncs.GetLocalPlayer();
+        if (!pLocal || pLocal->index < 1 || pLocal->index > 32)
+            return;
 
-    cl_entity_t* pLocal = gEngfuncs.GetLocalPlayer();
-    if (!pLocal || pLocal->index < 1 || pLocal->index > 32)
-        return;
+        s_bPendingServerSync = false;
+        s_ServerSyncQueue.clear();
 
-    s_bPendingServerSync = false;
+        auto GetCVF = [](const char* name, float defVal) -> float {
+            if (gEngfuncs.pfnGetCvarPointer)
+            {
+                cvar_t* cv = gEngfuncs.pfnGetCvarPointer(name);
+                if (cv) return cv->value;
+            }
+            return defVal;
+        };
 
-    auto GetCVF = [](const char* name, float defVal) -> float {
-        if (gEngfuncs.pfnGetCvarPointer)
+        int kp = (GetCVF("dm_killpulse", 0.0f) > 0.0f) ? 1 : 0;
+        float kpDur = GetCVF("dm_killpulse_dur", 2.5f);
+        if (kpDur < 2.0f) kpDur = 2.0f;
+        if (kpDur > 3.0f) kpDur = 3.0f;
+
+        int bounty = (GetCVF("dm_bounty", 0.0f) > 0.0f) ? 1 : 0;
+        int bountyWpn = (int)(GetCVF("dm_bounty_weapon_mode", 1.0f) + 0.5f);
+        if (bountyWpn < 0) bountyWpn = 0;
+        if (bountyWpn > 2) bountyWpn = 2;
+
+        int smartSpawn = (GetCVF("csdm_smart_spawn", 1.0f) > 0.0f) ? 1 : 0;
+        int hsRefill = (GetCVF("dm_hs_refill", 0.0f) > 0.0f) ? 1 : 0;
+
+        int retakeAbil = (GetCVF("retake_abilities", 0.0f) > 0.0f) ? 1 : 0;
+        int retakeBots = (int)(GetCVF("retake_bots", 4.0f) + 0.5f);
+        if (retakeBots < 3) retakeBots = 3;
+        if (retakeBots > 5) retakeBots = 5;
+        int retakeC4 = (int)(GetCVF("retake_c4_time", 25.0f) + 0.5f);
+        if (retakeC4 < 15) retakeC4 = 15;
+        if (retakeC4 > 40) retakeC4 = 40;
+        int roundResetAbil = (GetCVF("amx_abilities_round_reset", 1.0f) > 0.0f) ? 1 : 0;
+
+        int csdmPrim = (int)(GetCVF("csdm_primary_idx", 0.0f) + 0.5f);
+        if (csdmPrim < 0) csdmPrim = 0;
+        if (csdmPrim > 6) csdmPrim = 6;
+        int csdmSec = (int)(GetCVF("csdm_secondary_idx", 0.0f) + 0.5f);
+        if (csdmSec < 0) csdmSec = 0;
+        if (csdmSec > 2) csdmSec = 2;
+
+        int escaBox = (GetCVF("esca_spawn_box", 0.0f) > 0.0f) ? 1 : 0;
+        float escaBoxDur = GetCVF("esca_spawn_box_dur", 1.2f);
+        if (escaBoxDur < 0.5f) escaBoxDur = 0.5f;
+        if (escaBoxDur > 2.0f) escaBoxDur = 2.0f;
+
+        char cmd[256];
+        snprintf(cmd, sizeof(cmd), "csdm_set_weapons %d %d\n", csdmPrim, csdmSec);
+        QueueServerCmd(cmd);
+        int m4Silen = (GetCVF("csdm_m4a1_silencer", 0.0f) > 0.0f) ? 1 : 0;
+        snprintf(cmd, sizeof(cmd), "csdm_set_m4a1_silencer %d\n", m4Silen);
+        QueueServerCmd(cmd);
+        int ggOn = (GetCVF("csdm_gungame", 0.0f) > 0.0f) ? 1 : 0;
+        int ggMask = (int)(GetCVF("csdm_gg_mask", 2047.0f) + 0.5f) & 0x7FF;
+        if (ggMask == 0) ggMask = 0x7FF;
+        int ggRifleKills = (int)(GetCVF("csdm_gg_rifle_kills", 2.0f) + 0.5f);
+        if (ggRifleKills < 1) ggRifleKills = 1;
+        if (ggRifleKills > 10) ggRifleKills = 10;
+        int ggSniperKills = (int)(GetCVF("csdm_gg_sniper_kills", 2.0f) + 0.5f);
+        if (ggSniperKills < 1) ggSniperKills = 1;
+        if (ggSniperKills > 10) ggSniperKills = 10;
+        snprintf(cmd, sizeof(cmd), "csdm_set_gungame_cfg %d %d %d %d 1\n", ggOn, ggMask, ggRifleKills, ggSniperKills);
+        QueueServerCmd(cmd);
+        snprintf(cmd, sizeof(cmd), "esca_set_spawn_box %d %.2f\n", escaBox, escaBoxDur);
+        QueueServerCmd(cmd);
+        int smGrav = (int)(GetCVF("sm_gravity", 230.0f) + 0.5f);
+        if (smGrav < 100) smGrav = 100;
+        if (smGrav > 800) smGrav = 800;
+        int smAir = (int)(GetCVF("sm_airaccel", 477.0f) + 0.5f);
+        if (smAir < 10) smAir = 10;
+        if (smAir > 2000) smAir = 2000;
+        int smAirAcc = (GetCVF("sm_air_accuracy", 1.0f) > 0.0f) ? 1 : 0;
+        int smBots = (int)(GetCVF("sm_bot_count", 6.0f) + 0.5f);
+        if (smBots < 0) smBots = 0;
+        if (smBots > 12) smBots = 12;
+        int smFair = (int)(GetCVF("sm_bot_fairness", 1.0f) + 0.5f);
+        if (smFair < 0) smFair = 0;
+        if (smFair > 3) smFair = 3;
+        int smFFA = (GetCVF("sm_ffa", 1.0f) > 0.0f) ? 1 : 0;
+        snprintf(cmd, sizeof(cmd), "scoutsman_set_config %d %d %d %d %d %d\n", smGrav, smAir, smAirAcc, smBots, smFair, smFFA);
+        QueueServerCmd(cmd);
+        int snFFA = (GetCVF("snow_ffa", 0.0f) > 0.0f) ? 1 : 0;
+        int snOne = (GetCVF("snow_oneshot", 0.0f) > 0.0f) ? 1 : 0;
+        int snRmb = (int)(GetCVF("snow_rmb_mode", 0.0f) + 0.5f);
+        if (snRmb < 0) snRmb = 0;
+        if (snRmb > 1) snRmb = 1;
+        int snDmg = (int)(GetCVF("snow_damage", 35.0f) + 0.5f);
+        if (snDmg < 15) snDmg = 15;
+        if (snDmg > 100) snDmg = 100;
+        int snGrav = (int)(GetCVF("snow_gravity", 800.0f) + 0.5f);
+        if (snGrav < 300) snGrav = 300;
+        if (snGrav > 800) snGrav = 800;
+        int snBots = (int)(GetCVF("snow_bot_count", 6.0f) + 0.5f);
+        if (snBots < 0) snBots = 0;
+        if (snBots > 12) snBots = 12;
+        int snFrost = (GetCVF("snow_frost", 1.0f) > 0.0f) ? 1 : 0;
+        int snBounce = (GetCVF("snow_bounce", 1.0f) > 0.0f) ? 1 : 0;
+        int snGifts = (GetCVF("snow_gifts", 1.0f) > 0.0f) ? 1 : 0;
+        int snFire = (GetCVF("snow_campfires", 1.0f) > 0.0f) ? 1 : 0;
+        int snTurr = (GetCVF("snow_snowman_turret", 1.0f) > 0.0f) ? 1 : 0;
+        int snEvents = (GetCVF("snow_events", 1.0f) > 0.0f) ? 1 : 0;
+        int snJingle = (GetCVF("snow_jingle", 1.0f) > 0.0f) ? 1 : 0;
+        int snAutoWin = (GetCVF("snow_auto_winter", 1.0f) > 0.0f) ? 1 : 0;
+        int snHill = (GetCVF("snow_hill", 1.0f) > 0.0f) ? 1 : 0;
+        snprintf(cmd, sizeof(cmd), "snowball_set_config %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d\n",
+                 snFFA, snOne, snRmb, snDmg, snGrav, snBots, snFrost, snBounce, snGifts, snFire, snTurr, snEvents, snJingle, snAutoWin, snHill);
+        QueueServerCmd(cmd);
+        snprintf(cmd, sizeof(cmd), "dm_set_killpulse %d %.2f\n", kp, kpDur);
+        QueueServerCmd(cmd);
+        snprintf(cmd, sizeof(cmd), "dm_set_bounty %d %d\n", bounty, bountyWpn);
+        QueueServerCmd(cmd);
+        snprintf(cmd, sizeof(cmd), "csdm_set_smart_spawn %d\n", smartSpawn);
+        QueueServerCmd(cmd);
+        snprintf(cmd, sizeof(cmd), "dm_set_hs_refill %d\n", hsRefill);
+        QueueServerCmd(cmd);
+        snprintf(cmd, sizeof(cmd), "retake_set_config %d %d %d\n", retakeAbil, retakeBots, retakeC4);
+        QueueServerCmd(cmd);
+        snprintf(cmd, sizeof(cmd), "amx_set_abilities_round_reset %d\n", roundResetAbil);
+        QueueServerCmd(cmd);
+        int animeHit = (GetCVF("ch_anime_hit", 1.0f) > 0.0f) ? 1 : 0;
+        snprintf(cmd, sizeof(cmd), "amx_anime_hit_enable %d\n", animeHit);
+        QueueServerCmd(cmd);
+        int bhopOn = (GetCVF("spec_bhop", 1.0f) > 0.0f) ? 1 : 0;
+        snprintf(cmd, sizeof(cmd), "amx_bhop_enable %d\n", bhopOn);
+        QueueServerCmd(cmd);
+
+        // Equipped skins
+        for (int i = 0; i < s_NumEquippedSkins; i++)
         {
-            cvar_t* cv = gEngfuncs.pfnGetCvarPointer(name);
-            if (cv) return cv->value;
+            if (strcmp(s_EquippedSkins[i].skinId, "default") != 0 && s_EquippedSkins[i].skinId[0] != '\0')
+            {
+                snprintf(cmd, sizeof(cmd), "amx_set_skin %s \"%s\"\n", s_EquippedSkins[i].weaponId, s_EquippedSkins[i].skinId);
+                QueueServerCmd(cmd);
+            }
         }
-        return defVal;
-    };
 
-    int kp = (GetCVF("dm_killpulse", 0.0f) > 0.0f) ? 1 : 0;
-    float kpDur = GetCVF("dm_killpulse_dur", 2.5f);
-    if (kpDur < 2.0f) kpDur = 2.0f;
-    if (kpDur > 3.0f) kpDur = 3.0f;
+        // Skin rotation config
+        snprintf(cmd, sizeof(cmd), "amx_skin_autodeploy %d\n", g_MasterSettings.auto_deploy_skins ? 1 : 0);
+        QueueServerCmd(cmd);
+        snprintf(cmd, sizeof(cmd), "amx_skin_autokill %d\n", g_MasterSettings.auto_kill_skins ? 1 : 0);
+        QueueServerCmd(cmd);
+        snprintf(cmd, sizeof(cmd), "amx_skin_rot_config %d %d %d %d\n",
+                 g_MasterSettings.skin_rot_deploy_slots & 7,
+                 g_MasterSettings.skin_rot_kill_slots & 7,
+                 g_MasterSettings.skin_rot_order ? 1 : 0,
+                 g_MasterSettings.skin_rot_kill_any ? 1 : 0);
+        QueueServerCmd(cmd);
 
-    int bounty = (GetCVF("dm_bounty", 0.0f) > 0.0f) ? 1 : 0;
-    int bountyWpn = (int)(GetCVF("dm_bounty_weapon_mode", 1.0f) + 0.5f);
-    if (bountyWpn < 0) bountyWpn = 0;
-    if (bountyWpn > 2) bountyWpn = 2;
+        // Skin pools (chunked identically to MasterMenu_SendSkinPool)
+        for (int p = 0; p < s_NumSkinPools; p++)
+        {
+            SkinPoolEntry* entry = &s_SkinPools[p];
+            if (!entry->configured) continue;
+            snprintf(cmd, sizeof(cmd), "amx_skin_pool_clear %s\n", entry->weaponId);
+            QueueServerCmd(cmd);
 
-    int smartSpawn = (GetCVF("csdm_smart_spawn", 1.0f) > 0.0f) ? 1 : 0;
-    int hsRefill = (GetCVF("dm_hs_refill", 0.0f) > 0.0f) ? 1 : 0;
+            char chunk[160];
+            chunk[0] = '\0';
+            size_t chunkLen = 0;
+            for (int i = 0; i < entry->count; i++)
+            {
+                const char* sid = entry->skinIds[i];
+                size_t sLen = strlen(sid);
+                if (sLen == 0) continue;
+                size_t needed = (chunkLen > 0 ? 1 : 0) + sLen;
+                if (chunkLen > 0 && chunkLen + needed > 120)
+                {
+                    snprintf(cmd, sizeof(cmd), "amx_skin_pool_add %s \"%s\"\n", entry->weaponId, chunk);
+                    QueueServerCmd(cmd);
+                    chunk[0] = '\0';
+                    chunkLen = 0;
+                }
+                if (chunkLen + sLen + 2 < sizeof(chunk))
+                {
+                    if (chunkLen > 0) chunk[chunkLen++] = ',';
+                    memcpy(chunk + chunkLen, sid, sLen);
+                    chunkLen += sLen;
+                    chunk[chunkLen] = '\0';
+                }
+            }
+            if (chunkLen > 0)
+            {
+                snprintf(cmd, sizeof(cmd), "amx_skin_pool_add %s \"%s\"\n", entry->weaponId, chunk);
+                QueueServerCmd(cmd);
+            }
+        }
+    }
 
-    int retakeAbil = (GetCVF("retake_abilities", 0.0f) > 0.0f) ? 1 : 0;
-    int retakeBots = (int)(GetCVF("retake_bots", 4.0f) + 0.5f);
-    if (retakeBots < 3) retakeBots = 3;
-    if (retakeBots > 5) retakeBots = 5;
-    int retakeC4 = (int)(GetCVF("retake_c4_time", 25.0f) + 0.5f);
-    if (retakeC4 < 15) retakeC4 = 15;
-    if (retakeC4 > 40) retakeC4 = 40;
-    int roundResetAbil = (GetCVF("amx_abilities_round_reset", 1.0f) > 0.0f) ? 1 : 0;
-
-    int csdmPrim = (int)(GetCVF("csdm_primary_idx", 0.0f) + 0.5f);
-    if (csdmPrim < 0) csdmPrim = 0;
-    if (csdmPrim > 6) csdmPrim = 6;
-    int csdmSec = (int)(GetCVF("csdm_secondary_idx", 0.0f) + 0.5f);
-    if (csdmSec < 0) csdmSec = 0;
-    if (csdmSec > 2) csdmSec = 2;
-
-    int escaBox = (GetCVF("esca_spawn_box", 0.0f) > 0.0f) ? 1 : 0;
-    float escaBoxDur = GetCVF("esca_spawn_box_dur", 1.2f);
-    if (escaBoxDur < 0.5f) escaBoxDur = 0.5f;
-    if (escaBoxDur > 2.0f) escaBoxDur = 2.0f;
-
-    char cmd[128];
-    snprintf(cmd, sizeof(cmd), "csdm_set_weapons %d %d\n", csdmPrim, csdmSec);
-    gEngfuncs.pfnClientCmd(cmd);
-    int m4Silen = (GetCVF("csdm_m4a1_silencer", 0.0f) > 0.0f) ? 1 : 0;
-    snprintf(cmd, sizeof(cmd), "csdm_set_m4a1_silencer %d\n", m4Silen);
-    gEngfuncs.pfnClientCmd(cmd);
-    int ggOn = (GetCVF("csdm_gungame", 0.0f) > 0.0f) ? 1 : 0;
-    int ggMask = (int)(GetCVF("csdm_gg_mask", 2047.0f) + 0.5f) & 0x7FF;
-    if (ggMask == 0) ggMask = 0x7FF;
-    int ggRifleKills = (int)(GetCVF("csdm_gg_rifle_kills", 2.0f) + 0.5f);
-    if (ggRifleKills < 1) ggRifleKills = 1;
-    if (ggRifleKills > 10) ggRifleKills = 10;
-    int ggSniperKills = (int)(GetCVF("csdm_gg_sniper_kills", 2.0f) + 0.5f);
-    if (ggSniperKills < 1) ggSniperKills = 1;
-    if (ggSniperKills > 10) ggSniperKills = 10;
-    snprintf(cmd, sizeof(cmd), "csdm_set_gungame_cfg %d %d %d %d 1\n", ggOn, ggMask, ggRifleKills, ggSniperKills);
-    gEngfuncs.pfnClientCmd(cmd);
-    snprintf(cmd, sizeof(cmd), "esca_set_spawn_box %d %.2f\n", escaBox, escaBoxDur);
-    gEngfuncs.pfnClientCmd(cmd);
-    int smGrav = (int)(GetCVF("sm_gravity", 230.0f) + 0.5f);
-    if (smGrav < 100) smGrav = 100;
-    if (smGrav > 800) smGrav = 800;
-    int smAir = (int)(GetCVF("sm_airaccel", 477.0f) + 0.5f);
-    if (smAir < 10) smAir = 10;
-    if (smAir > 2000) smAir = 2000;
-    int smAirAcc = (GetCVF("sm_air_accuracy", 1.0f) > 0.0f) ? 1 : 0;
-    int smBots = (int)(GetCVF("sm_bot_count", 6.0f) + 0.5f);
-    if (smBots < 0) smBots = 0;
-    if (smBots > 12) smBots = 12;
-    int smFair = (int)(GetCVF("sm_bot_fairness", 1.0f) + 0.5f);
-    if (smFair < 0) smFair = 0;
-    if (smFair > 3) smFair = 3;
-    int smFFA = (GetCVF("sm_ffa", 1.0f) > 0.0f) ? 1 : 0;
-    snprintf(cmd, sizeof(cmd), "scoutsman_set_config %d %d %d %d %d %d\n", smGrav, smAir, smAirAcc, smBots, smFair, smFFA);
-    gEngfuncs.pfnClientCmd(cmd);
-    int snFFA = (GetCVF("snow_ffa", 0.0f) > 0.0f) ? 1 : 0;
-    int snOne = (GetCVF("snow_oneshot", 0.0f) > 0.0f) ? 1 : 0;
-    int snRmb = (int)(GetCVF("snow_rmb_mode", 0.0f) + 0.5f);
-    if (snRmb < 0) snRmb = 0;
-    if (snRmb > 1) snRmb = 1;
-    int snDmg = (int)(GetCVF("snow_damage", 35.0f) + 0.5f);
-    if (snDmg < 15) snDmg = 15;
-    if (snDmg > 100) snDmg = 100;
-    int snGrav = 800;
-    if (snGrav < 300) snGrav = 300;
-    if (snGrav > 800) snGrav = 800;
-    int snBots = (int)(GetCVF("snow_bot_count", 6.0f) + 0.5f);
-    if (snBots < 0) snBots = 0;
-    if (snBots > 12) snBots = 12;
-    int snFrost = (GetCVF("snow_frost", 1.0f) > 0.0f) ? 1 : 0;
-    int snBounce = (GetCVF("snow_bounce", 1.0f) > 0.0f) ? 1 : 0;
-    int snGifts = (GetCVF("snow_gifts", 1.0f) > 0.0f) ? 1 : 0;
-    int snFire = (GetCVF("snow_campfires", 1.0f) > 0.0f) ? 1 : 0;
-    int snTurr = (GetCVF("snow_snowman_turret", 1.0f) > 0.0f) ? 1 : 0;
-    int snEvents = (GetCVF("snow_events", 1.0f) > 0.0f) ? 1 : 0;
-    int snJingle = (GetCVF("snow_jingle", 1.0f) > 0.0f) ? 1 : 0;
-    int snAutoWin = (GetCVF("snow_auto_winter", 1.0f) > 0.0f) ? 1 : 0;
-    int snHill = (GetCVF("snow_hill", 1.0f) > 0.0f) ? 1 : 0;
-    snprintf(cmd, sizeof(cmd), "snowball_set_config %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d\n",
-             snFFA, snOne, snRmb, snDmg, snGrav, snBots, snFrost, snBounce, snGifts, snFire, snTurr, snEvents, snJingle, snAutoWin, snHill);
-    gEngfuncs.pfnClientCmd(cmd);
-    snprintf(cmd, sizeof(cmd), "dm_set_killpulse %d %.2f\n", kp, kpDur);
-    gEngfuncs.pfnClientCmd(cmd);
-    snprintf(cmd, sizeof(cmd), "dm_set_bounty %d %d\n", bounty, bountyWpn);
-    gEngfuncs.pfnClientCmd(cmd);
-    snprintf(cmd, sizeof(cmd), "csdm_set_smart_spawn %d\n", smartSpawn);
-    gEngfuncs.pfnClientCmd(cmd);
-    snprintf(cmd, sizeof(cmd), "dm_set_hs_refill %d\n", hsRefill);
-    gEngfuncs.pfnClientCmd(cmd);
-    snprintf(cmd, sizeof(cmd), "retake_set_config %d %d %d\n", retakeAbil, retakeBots, retakeC4);
-    gEngfuncs.pfnClientCmd(cmd);
-    snprintf(cmd, sizeof(cmd), "amx_set_abilities_round_reset %d\n", roundResetAbil);
-    gEngfuncs.pfnClientCmd(cmd);
-    int animeHit = (GetCVF("ch_anime_hit", 1.0f) > 0.0f) ? 1 : 0;
-    snprintf(cmd, sizeof(cmd), "amx_anime_hit_enable %d\n", animeHit);
-    gEngfuncs.pfnClientCmd(cmd);
-
-    MasterMenu_ApplyEquippedSkins();
-    MasterMenu_SendSkinRotationConfig();
-    MasterMenu_SendAllSkinPools();
+    // Pace queued commands across frames (2 per frame) to avoid stringcmd flood bursts
+    FlushServerSyncQueue(2);
 }
 
 void MasterMenu_ResetInspect(void)
 {
     s_bPendingServerSync = true;
+    s_ServerSyncQueue.clear();
     s_flInspectEndTime = 0.0f;
     s_iInspectSequence = -1;
     s_iOldViewSequence = -1;
     s_flOldViewAnimTime = 0.0f;
+    s_iOptTargetWeaponId = 0;
+    s_pOptTargetModel = NULL;
+    s_pOptOrigModel = NULL;
+    s_flOptSwitchUntil = 0.0f;
+    s_iOptDrawSequence = -1;
 }
 
 void MasterMenu_PostRunCmd(struct local_state_s *from, struct local_state_s *to, struct usercmd_s *cmd, int runfuncs, double time, unsigned int random_seed)
@@ -1391,6 +1573,7 @@ void MasterMenu_PostRunCmd(struct local_state_s *from, struct local_state_s *to,
     if (from)
     {
         s_iSpectatorUser1 = from->playerstate.iuser1;
+        s_iOwnedWeaponsMask = from->client.weapons;
         if (from->client.m_iId > 0 && from->client.m_iId < 64)
         {
             s_currentWeaponId = from->client.m_iId;
@@ -1506,6 +1689,238 @@ void MasterMenu_ApplyBhop(void)
     char cmd[64];
     snprintf(cmd, sizeof(cmd), "amx_bhop_enable %d\n", bEnable ? 1 : 0);
     gEngfuncs.pfnClientCmd(cmd);
+}
+
+#ifndef MOVETYPE_FLY
+#define MOVETYPE_FLY 5
+#endif
+#ifndef MOVETYPE_NOCLIP
+#define MOVETYPE_NOCLIP 8
+#endif
+
+static bool  s_bBhopPreJump = false;
+static float s_vBhopOrigVel[2] = { 0.0f, 0.0f };
+static float s_flBhopOrigMaxSpeed = 250.0f;
+
+void MasterMenu_PrePlayerMove(struct playermove_s *ppmove, int server)
+{
+    s_bBhopPreJump = false;
+    if (server || !ppmove || ppmove->dead || ppmove->spectator)
+        return;
+    if (ppmove->waterlevel >= 2 || ppmove->movetype == MOVETYPE_FLY || ppmove->movetype == MOVETYPE_NOCLIP || ppmove->waterjumptime != 0.0f)
+        return;
+    if (!(ppmove->cmd.buttons & IN_JUMP) || ppmove->onground == -1)
+        return;
+
+    cvar_t* cvBhop = gEngfuncs.pfnGetCvarPointer ? gEngfuncs.pfnGetCvarPointer("spec_bhop") : NULL;
+    cvar_t* cvPred = gEngfuncs.pfnGetCvarPointer ? gEngfuncs.pfnGetCvarPointer("mm_bhop_predict") : NULL;
+    if (!cvBhop || cvBhop->value == 0.0f || (cvPred && cvPred->value == 0.0f))
+        return;
+
+    s_bBhopPreJump = true;
+    s_vBhopOrigVel[0] = ppmove->velocity[0];
+    s_vBhopOrigVel[1] = ppmove->velocity[1];
+    s_flBhopOrigMaxSpeed = (ppmove->maxspeed > 0.0f) ? ppmove->maxspeed : 250.0f;
+
+    ppmove->oldbuttons &= ~IN_JUMP;
+    ppmove->fuser2 = 0.0f;
+}
+
+void MasterMenu_PostPlayerMove(struct playermove_s *ppmove, int server)
+{
+    if (!s_bBhopPreJump || server || !ppmove)
+    {
+        s_bBhopPreJump = false;
+        return;
+    }
+    s_bBhopPreJump = false;
+
+    if (ppmove->onground == -1 && ppmove->velocity[2] > 0.0f)
+    {
+        // client_orig.dll writes fuser2 = 1315.7894f after jump; clear it again to avoid landing slowdown
+        ppmove->fuser2 = 0.0f;
+
+        // client_orig.dll caps speed above 1.2 * maxspeed with * 0.65; restore horizontal speed for sv_enablebunnyhopping 1
+        float maxScaled = s_flBhopOrigMaxSpeed * 1.2f;
+        float origSpd = sqrtf(s_vBhopOrigVel[0] * s_vBhopOrigVel[0] + s_vBhopOrigVel[1] * s_vBhopOrigVel[1]);
+        float newSpd  = sqrtf(ppmove->velocity[0] * ppmove->velocity[0] + ppmove->velocity[1] * ppmove->velocity[1]);
+        if (origSpd > maxScaled && newSpd < origSpd * 0.72f)
+        {
+            ppmove->velocity[0] = s_vBhopOrigVel[0];
+            ppmove->velocity[1] = s_vBhopOrigVel[1];
+        }
+    }
+}
+
+struct SmartWeaponDef {
+    int id;
+    const char* cmdName;
+    const char* skinKey;
+    const char* vanillaModel;
+};
+
+static const SmartWeaponDef s_SmartPrimary[] = {
+    { WEAPON_AK47,   "weapon_ak47",    "ak47",    "models/v_ak47.mdl" },
+    { WEAPON_M4A1,   "weapon_m4a1",    "m4a1",    "models/v_m4a1.mdl" },
+    { WEAPON_AWP,    "weapon_awp",     "awp",     "models/v_awp.mdl" },
+    { WEAPON_SCOUT,  "weapon_scout",   "scout",   "models/v_scout.mdl" },
+    { WEAPON_FAMAS,  "weapon_famas",   "famas",   "models/v_famas.mdl" },
+    { WEAPON_GALIL,  "weapon_galil",   NULL,      "models/v_galil.mdl" },
+    { WEAPON_AUG,    "weapon_aug",     NULL,      "models/v_aug.mdl" },
+    { WEAPON_SG552,  "weapon_sg552",   NULL,      "models/v_sg552.mdl" },
+    { WEAPON_MP5N,   "weapon_mp5navy", NULL,      "models/v_mp5.mdl" },
+    { WEAPON_M3,     "weapon_m3",      "m3",      "models/v_m3.mdl" },
+    { WEAPON_XM1014, "weapon_xm1014",  NULL,      "models/v_xm1014.mdl" },
+    { WEAPON_M249,   "weapon_m249",    NULL,      "models/v_m249.mdl" },
+    { WEAPON_TMP,    "weapon_tmp",     NULL,      "models/v_tmp.mdl" },
+    { WEAPON_MAC10,  "weapon_mac10",   NULL,      "models/v_mac10.mdl" },
+    { WEAPON_UMP45,  "weapon_ump45",   NULL,      "models/v_ump45.mdl" },
+    { WEAPON_P90,    "weapon_p90",     NULL,      "models/v_p90.mdl" },
+    { WEAPON_G3SG1,  "weapon_g3sg1",   NULL,      "models/v_g3sg1.mdl" },
+    { WEAPON_SG550,  "weapon_sg550",   NULL,      "models/v_sg550.mdl" }
+};
+
+static const SmartWeaponDef s_SmartSecondary[] = {
+    { WEAPON_DEAGLE,    "weapon_deagle",    "deagle",  "models/v_deagle.mdl" },
+    { WEAPON_USP,       "weapon_usp",       "usp",     "models/v_usp.mdl" },
+    { WEAPON_GLOCK18,   "weapon_glock18",   "glock18", "models/v_glock18.mdl" },
+    { WEAPON_P228,      "weapon_p228",      NULL,      "models/v_p228.mdl" },
+    { WEAPON_ELITE,     "weapon_elite",     NULL,      "models/v_elite.mdl" },
+    { WEAPON_FIVESEVEN, "weapon_fiveseven", NULL,      "models/v_fiveseven.mdl" }
+};
+
+static const SmartWeaponDef s_SmartKnife[] = {
+    { WEAPON_KNIFE, "weapon_knife", "knife", "models/v_knife.mdl" }
+};
+
+static struct model_s* FindPrecachedModel(const char* path)
+{
+    if (!path || !path[0] || !g_pEngineStudio || !g_pEngineStudio->GetModelByIndex)
+        return NULL;
+
+    for (int i = 1; i < 512; ++i)
+    {
+        struct model_s* m = g_pEngineStudio->GetModelByIndex(i);
+        if (!m) break;
+        if (m->name && _stricmp(m->name, path) == 0)
+            return m;
+    }
+    return NULL;
+}
+
+static int LookupDrawSequence(studiohdr_t* hdr, int weaponID)
+{
+    if (hdr && hdr->numseq > 0 && hdr->seqindex > 0)
+    {
+        mstudioseqdesc_t* pseqs = (mstudioseqdesc_t*)((unsigned char*)hdr + hdr->seqindex);
+        for (int s = 0; s < hdr->numseq; ++s)
+        {
+            std::string lbl = pseqs[s].label;
+            std::transform(lbl.begin(), lbl.end(), lbl.begin(), ::tolower);
+            if (lbl.find("draw") != std::string::npos || lbl.find("deploy") != std::string::npos)
+                return s;
+        }
+    }
+    if (weaponID > WEAPON_NONE && weaponID < (int)(sizeof(s_drawAnims) / sizeof(s_drawAnims[0])))
+    {
+        int seq = s_drawAnims[weaponID];
+        if (!hdr || seq < hdr->numseq)
+            return seq;
+    }
+    return -1;
+}
+
+static void TriggerOptimisticSwitch(const SmartWeaponDef& def)
+{
+    cvar_t* cvOpt = gEngfuncs.pfnGetCvarPointer ? gEngfuncs.pfnGetCvarPointer("mm_opt_weapon_switch") : NULL;
+    if (cvOpt && cvOpt->value == 0.0f)
+        return;
+    if (s_iSpectatorUser1 != 0 || def.id == s_currentWeaponId)
+        return;
+
+    cl_entity_t* vm = gEngfuncs.GetViewModel ? gEngfuncs.GetViewModel() : NULL;
+    if (!vm)
+        return;
+
+    // Avoid flashing wrong knife while server-side auto_kill rotation may pick a new knife on Deploy
+    bool skipSwap = (def.id == WEAPON_KNIFE && g_MasterSettings.auto_kill_skins && (g_MasterSettings.skin_rot_kill_slots & 4));
+    struct model_s* targetModel = NULL;
+    if (!skipSwap && def.skinKey)
+    {
+        const char* skinId = MasterMenu_GetEquippedSkin(def.skinKey);
+        const char* skinPath = MasterMenu_GetSkinViewModelPath(def.skinKey, skinId);
+        if (skinPath)
+            targetModel = FindPrecachedModel(skinPath);
+    }
+    if (!skipSwap && !targetModel && def.vanillaModel)
+    {
+        targetModel = FindPrecachedModel(def.vanillaModel);
+    }
+    if (!targetModel)
+        return;
+
+    float clientTime = (float)(gEngfuncs.GetClientTime ? gEngfuncs.GetClientTime() : 0.0);
+    s_flInspectEndTime = 0.0f;
+    s_pOptOrigModel = vm->model;
+    s_pOptTargetModel = targetModel;
+    s_iOptTargetWeaponId = def.id;
+    s_flOptSwitchUntil = clientTime + 0.35f;
+
+    vm->model = targetModel;
+    studiohdr_t* hdr = (studiohdr_t*)targetModel->cache.data;
+    int drawSeq = LookupDrawSequence(hdr, def.id);
+    s_iOptDrawSequence = drawSeq;
+    s_flOptAnimTime = clientTime;
+
+    if (drawSeq >= 0)
+    {
+        if (gEngfuncs.pEventAPI && gEngfuncs.pEventAPI->EV_WeaponAnimation)
+            gEngfuncs.pEventAPI->EV_WeaponAnimation(drawSeq, vm->curstate.body);
+        else if (gEngfuncs.pfnWeaponAnim)
+            gEngfuncs.pfnWeaponAnim(drawSeq, vm->curstate.body);
+        vm->curstate.sequence = drawSeq;
+        vm->curstate.animtime = clientTime;
+    }
+}
+
+static void ExecuteSmartWeaponSlot(const SmartWeaponDef* list, int count, const char* fallbackSlot)
+{
+    if (!gEngfuncs.pfnClientCmd)
+        return;
+
+    for (int i = 0; i < count; ++i)
+    {
+        if ((s_iOwnedWeaponsMask & (1 << list[i].id)) != 0)
+        {
+            TriggerOptimisticSwitch(list[i]);
+            char cmd[64];
+            snprintf(cmd, sizeof(cmd), "%s\n", list[i].cmdName);
+            gEngfuncs.pfnClientCmd(cmd);
+            return;
+        }
+    }
+
+    if (fallbackSlot && fallbackSlot[0])
+    {
+        char cmd[32];
+        snprintf(cmd, sizeof(cmd), "%s\n", fallbackSlot);
+        gEngfuncs.pfnClientCmd(cmd);
+    }
+}
+
+static void Cmd_SmartPrimary(void)
+{
+    ExecuteSmartWeaponSlot(s_SmartPrimary, (int)(sizeof(s_SmartPrimary) / sizeof(s_SmartPrimary[0])), "slot1");
+}
+
+static void Cmd_SmartSecondary(void)
+{
+    ExecuteSmartWeaponSlot(s_SmartSecondary, (int)(sizeof(s_SmartSecondary) / sizeof(s_SmartSecondary[0])), "slot2");
+}
+
+static void Cmd_SmartKnife(void)
+{
+    ExecuteSmartWeaponSlot(s_SmartKnife, (int)(sizeof(s_SmartKnife) / sizeof(s_SmartKnife[0])), "slot3");
 }
 
 static void Cmd_Lookat(void)
@@ -2356,6 +2771,10 @@ void MasterMenu_RegisterCommands(void)
 
         gEngfuncs.pfnAddCommand("wm_preset", Cmd_WMPreset);
         gEngfuncs.pfnAddCommand("wm_reset", Cmd_WMReset);
+
+        gEngfuncs.pfnAddCommand("mm_smart_primary", Cmd_SmartPrimary);
+        gEngfuncs.pfnAddCommand("mm_smart_secondary", Cmd_SmartSecondary);
+        gEngfuncs.pfnAddCommand("mm_smart_knife", Cmd_SmartKnife);
         s_bRegistered = true;
     }
 }

@@ -758,7 +758,7 @@ public Task_RetakeThink()
 				vPos[1] = g_vBombWorldPos[1];
 				vPos[2] = g_vBombWorldPos[2] + 6.0;
 
-				message_begin(MSG_BROADCAST, SVC_TEMPENTITY);
+				engfunc(EngFunc_MessageBegin, MSG_PVS, SVC_TEMPENTITY, vPos, 0);
 				write_byte(TE_GLOWSPRITE);
 				engfunc(EngFunc_WriteCoord, vPos[0]);
 				engfunc(EngFunc_WriteCoord, vPos[1]);
@@ -1069,7 +1069,6 @@ stock EquipRetakeLoadout(id, bool:isBot)
 		wid = get_weaponid(g_szSecondaryEnts[sIdx]);
 		if (wid) cs_set_user_bpammo(id, wid, 100);
 		cs_set_user_defuse(id, (team == CS_TEAM_CT) ? 1 : 0);
-		client_cmd(id, "%s", g_szPrimaryEnts[pIdx]);
 		engclient_cmd(id, g_szPrimaryEnts[pIdx]);
 	}
 }
@@ -1280,7 +1279,7 @@ stock TriggerBombExplosion()
 	vPos[2] = g_vBombWorldPos[2] + 18.0;
 
 	// Double explosion visual for authentic C4 feel
-	message_begin(MSG_BROADCAST, SVC_TEMPENTITY);
+	engfunc(EngFunc_MessageBegin, MSG_PVS, SVC_TEMPENTITY, vPos, 0);
 	write_byte(TE_EXPLOSION);
 	engfunc(EngFunc_WriteCoord, vPos[0]);
 	engfunc(EngFunc_WriteCoord, vPos[1]);
@@ -1291,7 +1290,7 @@ stock TriggerBombExplosion()
 	write_byte(0);  // flags
 	message_end();
 
-	message_begin(MSG_BROADCAST, SVC_TEMPENTITY);
+	engfunc(EngFunc_MessageBegin, MSG_PVS, SVC_TEMPENTITY, vPos, 0);
 	write_byte(TE_EXPLOSION);
 	engfunc(EngFunc_WriteCoord, vPos[0]);
 	engfunc(EngFunc_WriteCoord, vPos[1]);

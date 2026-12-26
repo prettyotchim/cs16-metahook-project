@@ -28,6 +28,10 @@ for f in server.cfg game.cfg listenserver.cfg mapcycle.txt delta.lst; do
         cp -f "${SRC_CS}/${f}" "${OUT_CS}/${f}"
     fi
 done
+# Для интернет/Tailscale Docker-сервера гарантируем sv_lan 0 (в локальном server.cfg остаётся 1)
+if [ -f "${OUT_CS}/server.cfg" ]; then
+    sed -i 's/^sv_lan .*/sv_lan 0/' "${OUT_CS}/server.cfg"
+fi
 
 # 2. Linux-совместимые liblist.gam и metamod/plugins.ini (без Windows-only .dll / ULTRAKILL)
 if [ -f "${SRC_CS}/liblist.gam" ]; then

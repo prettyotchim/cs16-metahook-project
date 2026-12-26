@@ -39,6 +39,7 @@ void IPluginsV4::LoadClient(cl_exportfuncs_t *pExportFunc)
     pExportFunc->HUD_Redraw = HUD_Redraw;
     pExportFunc->HUD_UpdateClientData = HUD_UpdateClientData;
     pExportFunc->HUD_Reset = HUD_Reset;
+    pExportFunc->HUD_PlayerMove = HUD_PlayerMove;
     pExportFunc->HUD_Key_Event = HUD_Key_Event;
     pExportFunc->IN_MouseEvent = HUD_IN_MouseEvent;
     pExportFunc->IN_Accumulate = HUD_IN_Accumulate;
@@ -114,6 +115,16 @@ void HUD_Reset(void)
     MasterMenu_ResetInspect();
 }
 
+void HUD_PlayerMove(struct playermove_s *ppmove, qboolean server)
+{
+    MasterMenu_PrePlayerMove(ppmove, (int)server);
+
+    if (gExportfuncs.HUD_PlayerMove)
+        gExportfuncs.HUD_PlayerMove(ppmove, server);
+
+    MasterMenu_PostPlayerMove(ppmove, (int)server);
+}
+
 int HUD_Key_Event(int down, int keynum, const char *pszCurrentBinding)
 {
     int handled = MasterMenu_KeyEvent(down, keynum, pszCurrentBinding);
@@ -170,7 +181,7 @@ void HUD_PostRunCmd(struct local_state_s *from, struct local_state_s *to, struct
 }
 
 static r_studio_interface_t g_StudioInterfaceHook = { 0 };
-static engine_studio_api_t* g_pEngineStudio = NULL;
+engine_studio_api_t* g_pEngineStudio = NULL;
 static int (*g_pfnStudioDrawModel)(int flags) = NULL;
 
 static int Hook_StudioDrawModel(int flags)

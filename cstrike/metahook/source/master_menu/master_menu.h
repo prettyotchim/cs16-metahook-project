@@ -132,3 +132,9 @@ void MasterMenu_ApplyCustomFOV(void);
 
 // Bunnyhop API
 void MasterMenu_ApplyBhop(void);
+
+// High-Ping Prediction & Smart Weapon Switch API
+struct playermove_s;
+void MasterMenu_PrePlayerMove(struct playermove_s *ppmove, int server);
+void MasterMenu_PostPlayerMove(struct playermove_s *ppmove, int server);
+const char* MasterMenu_GetSkinViewModelPath(const char* weaponId, const char* skinId);

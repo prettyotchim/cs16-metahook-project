@@ -69,6 +69,7 @@ new g_iFOVValue[33];
 
 // --- Bunnyhop ---
 new g_iBhopEnable[33];
+new g_pCvarEnableBhop = 0;
 
 // --- Wallhack / ESP ---
 new g_iWHEnable[33];
@@ -162,6 +163,7 @@ public plugin_init() {
     cvar_snow_intensity = register_cvar("amx_snow_intensity", "3");
     cvar_skybox_enable  = register_cvar("amx_skybox_enable",  "0");
     cvar_skybox_name    = register_cvar("amx_skybox_name",    "custom_sky");
+    g_pCvarEnableBhop   = get_cvar_pointer("sv_enablebunnyhopping");
 
     // Weapon attack hooks (for tracers and firing state)
     new const WEAPONS_FIREARMS[][] = {
@@ -181,7 +183,6 @@ public plugin_init() {
     RegisterHam(Ham_Item_PostFrame, "weapon_famas",   "fw_ItemPostFrame_Post", 1);
 
     register_forward(FM_TraceLine,      "fw_TraceLine_Post",     1);
-    register_forward(FM_AddToFullPack,  "fw_AddToFullPack_Post", 1);
     register_forward(FM_PlayerPreThink, "fw_PlayerPreThink");
     register_forward(FM_EmitSound,      "fw_EmitSound");
 
@@ -1151,7 +1152,7 @@ stock send_dhud_reliable(id, r, g, b, Float:x, Float:y, effect, Float:fxtime, Fl
     new buffer[128];
     vformat(buffer, charsmax(buffer), message, 13);
 
-    message_begin(MSG_ONE, 51, _, id); // SVC_DIRECTOR = 51
+    message_begin(MSG_ONE_UNRELIABLE, 51, _, id); // SVC_DIRECTOR = 51 (unreliable to avoid blocking reliable channel on hit)
     write_byte(strlen(buffer) + 31);
     write_byte(6); // DRC_CMD_MESSAGE
     write_byte(effect);
@@ -2090,7 +2091,7 @@ public fw_TraceLine_Post(const Float:start[3], const Float:end[3], conditions, i
 
         if (!g_iTracerEnable[id]) return FMRES_IGNORED;  // Per-player enable check for visual sprite tracer
 
-        message_begin(MSG_BROADCAST, SVC_TEMPENTITY);
+        engfunc(EngFunc_MessageBegin, MSG_PVS, SVC_TEMPENTITY, vecEndPos, 0);
         write_byte(TE_BEAMENTPOINT);
         write_short(id | 0x1000);
         write_coord(floatround(vecEndPos[0]));
@@ -2152,7 +2153,6 @@ public Message_SetFOV(msg_id, msg_dest, id) {
     if (is_user_bot(id)) return PLUGIN_CONTINUE; // BOT OPTIMIZATION
 
     if (!g_iFOVEnable[id]) {
-        client_cmd(id, "default_fov 90");
         return PLUGIN_CONTINUE;
     }
 
@@ -2160,7 +2160,6 @@ public Message_SetFOV(msg_id, msg_dest, id) {
     if (fov == 90 || fov == 0) {
         new custom_fov = clamp(g_iFOVValue[id], 10, 150);
         set_msg_arg_int(1, ARG_BYTE, custom_fov);
-        client_cmd(id, "default_fov %d", custom_fov);
     }
     return PLUGIN_CONTINUE;
 }
@@ -2290,11 +2289,20 @@ public fw_PlayerPreThink(id) {
             return FMRES_IGNORED;
 
         if (flags & FL_ONGROUND) {
-            new Float:velocity[3];
-            pev(id, pev_velocity, velocity);
-            velocity[2] = 250.0;
-            set_pev(id, pev_velocity, velocity);
-            set_pev(id, pev_gaitsequence, 6);
+            if (!g_pCvarEnableBhop)
+                g_pCvarEnableBhop = get_cvar_pointer("sv_enablebunnyhopping");
+
+            if (g_pCvarEnableBhop && get_pcvar_num(g_pCvarEnableBhop) > 0) {
+                // Native PM_Jump path: matches client HUD_PlayerMove prediction 1:1 (268.328 u/s, full sv_gravity support)
+                set_pev(id, pev_oldbuttons, pev(id, pev_oldbuttons) & ~IN_JUMP);
+            } else {
+                // Fallback for servers without sv_enablebunnyhopping 1
+                new Float:velocity[3];
+                pev(id, pev_velocity, velocity);
+                velocity[2] = 268.328;
+                set_pev(id, pev_velocity, velocity);
+                set_pev(id, pev_gaitsequence, 6);
+            }
         }
     }
     return FMRES_IGNORED;
@@ -2815,14 +2823,5 @@ public LoadSettings(id) {
     }
 
     client_print(id, print_chat, "[CustomMenu] Last settings have been LOADED for %s.", szAuth);
-}
-
-// ============================================================
-// fw_AddToFullPack_Post -- WH glow fill (per-host settings)
-// ============================================================
-public fw_AddToFullPack_Post(es_handle, e, ent, host, hostflags, player, pSet) {
-    // Model glow and chams are handled natively by MetaHook (spec_xray) with custom shaders & colors.
-    // Disable server-side kRenderFxGlowShell injection so it never overrides MetaHook glow settings.
-    return FMRES_IGNORED;
 }
 

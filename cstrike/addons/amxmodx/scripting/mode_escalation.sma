@@ -1761,7 +1761,6 @@ stock EquipEscalationLoadout(id, bool:isBot)
 		if (wid) cs_set_user_bpammo(id, wid, 200);
 		wid = get_weaponid(g_szSecondaryEnts[sIdx]);
 		if (wid) cs_set_user_bpammo(id, wid, 200);
-		client_cmd(id, "%s", g_szPrimaryEnts[pIdx]);
 		engclient_cmd(id, g_szPrimaryEnts[pIdx]);
 	}
 }

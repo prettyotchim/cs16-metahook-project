@@ -6,6 +6,7 @@
 
 #include <metahook.h>
 #include <cdll_export.h>
+#include <net_api.h>
 #include <imgui_internal.h>
 #include <stdio.h>
 #include <string.h>
@@ -70,13 +71,14 @@ void DrawTab_Settings(float scale, float fps,
     ImFont* monoBold = MasterTheme_GetFontMonoBold();
     if (!monoBold) monoBold = boldFont;
 
-    const char* subTabs[4] = {
+    const char* subTabs[5] = {
         Loc("Клавиши", "Hotkeys"),
         Loc("Конфиг", "Config"),
         Loc("Защита VAC", "VAC Shield"),
+        Loc("Сеть", "Network"),
         Loc("Система", "System")
     };
-    Tac_Segmented("##settings_subtabs", &s_iSubTabSettings, subTabs, 4, 28.0f);
+    Tac_Segmented("##settings_subtabs", &s_iSubTabSettings, subTabs, 5, 28.0f);
     ImGui::Spacing();
 
     if (s_iSubTabSettings == 0)
@@ -292,6 +294,8 @@ void DrawTab_Settings(float scale, float fps,
                 SetCVarBool("mm_block_vac", true);
                 SetCVarBool("mm_vac_sound", true);
                 SetCVarBool("mm_vac_emergency", true);
+                SetCVarBool("mm_bhop_predict", true);
+                SetCVarBool("mm_opt_weapon_switch", true);
                 g_MasterSettings.block_vac = true;
                 g_MasterSettings.vac_block_sound = true;
                 g_MasterSettings.vac_emergency_disconnect = true;
@@ -465,7 +469,125 @@ void DrawTab_Settings(float scale, float fps,
     else if (s_iSubTabSettings == 3)
     {
         // ---------------------------------------------------------------------
-        // Subtab 3: System Diagnostics
+        // Subtab 3: Network & High-Ping Optimization
+        // ---------------------------------------------------------------------
+        net_status_t ns;
+        memset(&ns, 0, sizeof(ns));
+        if (gEngfuncs.pNetAPI && gEngfuncs.pNetAPI->Status)
+            gEngfuncs.pNetAPI->Status(&ns);
+
+        if (Tac_BeginModuleCard("settings_net_live", Loc("СОСТОЯНИЕ СОЕДИНЕНИЯ", "LIVE CONNECTION STATUS"), 0.0f, 0.0f))
+        {
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            char pingBuf[32];
+            char lossBuf[32];
+            char rateBuf[32];
+            char interpBuf[32];
+
+            if (ns.connected)
+            {
+                snprintf(pingBuf, sizeof(pingBuf), "%.0f ms", ns.latency * 1000.0);
+                snprintf(lossBuf, sizeof(lossBuf), "%d%%", ns.packet_loss);
+            }
+            else
+            {
+                snprintf(pingBuf, sizeof(pingBuf), "%s", Loc("не в игре", "disconnected"));
+                snprintf(lossBuf, sizeof(lossBuf), "-");
+            }
+            snprintf(rateBuf, sizeof(rateBuf), "%.0f B/s", GetCVarFloat("rate", 100000.0f));
+            snprintf(interpBuf, sizeof(interpBuf), "%.3f s (%.0f ms)",
+                     GetCVarFloat("ex_interp", 0.025f), GetCVarFloat("ex_interp", 0.025f) * 1000.0f);
+
+            DrawDiagnosticRow(dl, p, scale, regFont, monoBold,
+                              Loc("Состояние", "Status"),
+                              ns.connected ? Loc("Подключён", "Connected") : Loc("Главное меню", "Main menu"), true);
+            DrawDiagnosticRow(dl, p, scale, regFont, monoBold,
+                              Loc("Текущий пинг", "Current Ping"), pingBuf, true);
+            DrawDiagnosticRow(dl, p, scale, regFont, monoBold,
+                              Loc("Потери пакетов (loss)", "Packet Loss"), lossBuf, true);
+            DrawDiagnosticRow(dl, p, scale, regFont, monoBold,
+                              Loc("Полоса (rate)", "Bandwidth (rate)"), rateBuf, true);
+            DrawDiagnosticRow(dl, p, scale, regFont, monoBold,
+                              Loc("Интерполяция (ex_interp)", "Interpolation (ex_interp)"), interpBuf, false);
+
+            ImGui::Spacing();
+            if (Tac_Button(Loc("Применить пресет для пинга 100–220 мс", "Apply High-Ping Preset (100–220 ms)"), ImVec2(-1.0f, 32.0f * scale), TAC_BTN_PRIMARY))
+            {
+                SetCVarFloat("rate", 100000.0f);
+                SetCVarFloat("cl_updaterate", 101.0f);
+                SetCVarFloat("cl_cmdrate", 101.0f);
+                SetCVarFloat("cl_cmdbackup", 2.0f);
+                SetCVarFloat("ex_interp", 0.025f);
+                SetCVarFloat("cl_smoothtime", 0.03f);
+                SetCVarFloat("fps_max", 144.0f);
+                SetCVarBool("mm_bhop_predict", true);
+                SetCVarBool("mm_opt_weapon_switch", true);
+                MasterMenu_MarkDirty(true);
+                snprintf(s_szConfigFeedback, sizeof(s_szConfigFeedback), "%s",
+                         Loc("Сетевой пресет применён.", "High-ping preset applied."));
+                s_flConfigFeedbackTimer = 3.0f;
+            }
+            if (s_flConfigFeedbackTimer > 0.0f && s_szConfigFeedback[0])
+            {
+                s_flConfigFeedbackTimer -= ImGui::GetIO().DeltaTime;
+                ImGui::Spacing();
+                ImGui::TextColored(p.Success, "%s", s_szConfigFeedback);
+            }
+        }
+        Tac_EndModuleCard();
+
+        ImGui::Spacing();
+
+        if (Tac_BeginModuleCard("settings_net_tuning", Loc("НАСТРОЙКА ОТЗЫВЧИВОСТИ И ПРЕДСКАЗАНИЯ", "RESPONSIVENESS & PREDICTION"), 0.0f, 0.0f))
+        {
+            bool bBhopPred = GetCVarBool("mm_bhop_predict", true);
+            if (Tac_Toggle(Loc("Предсказание авто-bhop (без приклеивания к полу)", "Client auto-bhop prediction (no floor sticking)"), &bBhopPred))
+            {
+                SetCVarBool("mm_bhop_predict", bBhopPred);
+                MasterMenu_MarkDirty(true);
+            }
+
+            bool bOptSwitch = GetCVarBool("mm_opt_weapon_switch", true);
+            if (Tac_Toggle(Loc("Мгновенное визуальное переключение оружия", "Instant optimistic weapon switch"), &bOptSwitch))
+            {
+                SetCVarBool("mm_opt_weapon_switch", bOptSwitch);
+                MasterMenu_MarkDirty(true);
+            }
+
+            bool bLowLat = GetCVarBool("gl_lowlatency", false);
+            if (Tac_Toggle(Loc("Режим низкой задержки кадра (gl_lowlatency, тест)", "Low-latency frame pacing (gl_lowlatency, test)"), &bLowLat))
+            {
+                SetCVarBool("gl_lowlatency", bLowLat);
+            }
+
+            ImGui::Spacing();
+
+            float flInterp = GetCVarFloat("ex_interp", 0.025f);
+            if (Tac_SliderFloat(Loc("Задержка моделей (ex_interp)", "Model interp (ex_interp)"), &flInterp, 0.010f, 0.100f, "%.3f s", 0.005f))
+                SetCVarFloat("ex_interp", flInterp);
+
+            float flSmooth = GetCVarFloat("cl_smoothtime", 0.03f);
+            if (Tac_SliderFloat(Loc("Сглаживание откатов (cl_smoothtime)", "Correction smoothing (cl_smoothtime)"), &flSmooth, 0.01f, 0.10f, "%.2f s", 0.01f))
+                SetCVarFloat("cl_smoothtime", flSmooth);
+
+            float flRate = GetCVarFloat("rate", 100000.0f);
+            if (Tac_SliderFloat(Loc("Макс. трафик (rate)", "Max bandwidth (rate)"), &flRate, 30000.0f, 100000.0f, "%.0f", 5000.0f))
+                SetCVarFloat("rate", flRate);
+
+            int iBackup = GetCVarInt("cl_cmdbackup", 2);
+            if (Tac_SliderInt(Loc("Повтор команд (cl_cmdbackup)", "Command backup (cl_cmdbackup)"), &iBackup, 0, 5))
+                SetCVarInt("cl_cmdbackup", iBackup);
+
+            int iFpsMax = GetCVarInt("fps_max", 144);
+            if (Tac_SliderInt(Loc("Лимит FPS (fps_max)", "FPS limit (fps_max)"), &iFpsMax, 60, 240, "%d", 10))
+                SetCVarInt("fps_max", iFpsMax);
+        }
+        Tac_EndModuleCard();
+    }
+    else if (s_iSubTabSettings == 4)
+    {
+        // ---------------------------------------------------------------------
+        // Subtab 4: System Diagnostics
         // ---------------------------------------------------------------------
         SCREENINFO scrinfo;
         memset(&scrinfo, 0, sizeof(scrinfo));

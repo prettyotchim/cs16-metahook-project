@@ -333,15 +333,8 @@ public fw_PrimaryAttack_Post(weapon)
 
 public fw_UpdateClientData_Post(id, sendweapons, cd_handle)
 {
-    if (!is_user_alive(id) || !g_bIsUsingAbility[id])
-        return FMRES_IGNORED
-        
-    // Синхронизируем клиентские визуальные эффекты (разброс прицела и следы от пуль)
-    // обманывая клиент, что он стоит на земле
-    set_cd(cd_handle, CD_Flags, get_cd(cd_handle, CD_Flags) | FL_ONGROUND)
-    set_cd(cd_handle, CD_Velocity, Float:{0.0, 0.0, 0.0})
-    
-    return FMRES_HANDLED
+    // Disabled overriding CD_Flags/CD_Velocity to preserve accurate client-side air prediction on high ping.
+    return FMRES_IGNORED
 }
 
 public fw_TraceLine_Post(Float:v1[3], Float:v2[3], fNoMonsters, id, ptr)

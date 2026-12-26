@@ -88,7 +88,7 @@ public Task_SaveSnapshot()
 {
     for (new id = 1; id <= 32; id++)
     {
-        if (!is_user_alive(id))
+        if (!is_user_alive(id) || is_user_bot(id))
             continue;
             
         new idx = g_iCurrentIndex[id]

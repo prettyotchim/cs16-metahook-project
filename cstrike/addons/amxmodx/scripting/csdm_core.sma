@@ -67,6 +67,7 @@ new g_pCvarEndScreen;
 new g_pCvarEndScreenTime;
 new g_pCvarEndScreenActive;
 new g_pCvarMapVoteTime;
+new g_pCvarInfiniteAmmo;
 
 // --- CS2 End-of-Match Top-5 Lineup ---
 #define TASK_ENDSCREEN_HOLD        777
@@ -285,6 +286,7 @@ public plugin_init() {
     g_pCvarEndScreenTime = register_cvar("csdm_endscreen_time", "8.0");
     g_pCvarEndScreenActive = register_cvar("csdm_endscreen_active", "0");
     g_pCvarMapVoteTime = register_cvar("csdm_mapvote_time", "5.0");
+    g_pCvarInfiniteAmmo = get_cvar_pointer("mp_infinite_ammo");
     set_pcvar_num(g_pCvarEndScreenActive, 0);
     g_pCvarVisualSpawns = register_cvar("csdm_visual_spawns", "1");
     g_pCvarSpawnGlow = register_cvar("csdm_spawn_glow", "0");
@@ -986,9 +988,6 @@ stock RestoreNormalLoadout(id, bool:preserveArmor = true) {
 
     EquipPlayer(id);
     new pIdx = clamp(g_iPrimarySelected[id], 0, sizeof(g_szPrimaryEnts) - 1);
-    if (!is_user_bot(id)) {
-        client_cmd(id, "%s", g_szPrimaryEnts[pIdx]);
-    }
     engclient_cmd(id, g_szPrimaryEnts[pIdx]);
 }
 
@@ -1164,9 +1163,6 @@ stock EquipArmsRaceWeapon(id, bool:preserveArmor = false) {
         new secId = get_weaponid(g_szSecondaryEnts[sIdx]);
         if (secId) cs_set_user_bpammo(id, secId, 200);
         
-        if (!is_user_bot(id)) {
-            client_cmd(id, "%s", szEnt);
-        }
         engclient_cmd(id, szEnt);
     }
     else if (type == AR_TYPE_PISTOL) {
@@ -1174,15 +1170,9 @@ stock EquipArmsRaceWeapon(id, bool:preserveArmor = false) {
         new wpnId = get_weaponid(szEnt);
         if (wpnId) cs_set_user_bpammo(id, wpnId, 200);
         
-        if (!is_user_bot(id)) {
-            client_cmd(id, "%s", szEnt);
-        }
         engclient_cmd(id, szEnt);
     }
     else if (type == AR_TYPE_KNIFE) {
-        if (!is_user_bot(id)) {
-            client_cmd(id, "weapon_knife");
-        }
         engclient_cmd(id, "weapon_knife");
     }
 }
@@ -1294,6 +1284,10 @@ public OnResetMaxSpeed_Post(id) {
 // Событие обновления оружия у игрока (стрельба, смена оружия)
 public Event_CurWeapon(id) {
     if (!is_user_alive(id) || GetGameMode() != 0) return;
+    if (!g_pCvarInfiniteAmmo)
+        g_pCvarInfiniteAmmo = get_cvar_pointer("mp_infinite_ammo");
+    if (g_pCvarInfiniteAmmo && get_pcvar_num(g_pCvarInfiniteAmmo) >= 2)
+        return; // ReGameDLL handles infinite bpammo natively without per-shot AMXX calls
     
     new weapon = read_data(2);
     // Игнорируем гранаты, нож и бомбу

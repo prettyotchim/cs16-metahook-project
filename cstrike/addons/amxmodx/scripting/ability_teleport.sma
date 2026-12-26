@@ -212,7 +212,7 @@ public cmd_Teleport(id)
     set_pev(id, pev_velocity, Float:{0.0, 0.0, 0.0})
     
     // Визуальный эффект портала
-    message_begin(MSG_BROADCAST, SVC_TEMPENTITY)
+    engfunc(EngFunc_MessageBegin, MSG_PVS, SVC_TEMPENTITY, vBestSpot, 0)
     write_byte(TE_TELEPORT)
     engfunc(EngFunc_WriteCoord, vBestSpot[0])
     engfunc(EngFunc_WriteCoord, vBestSpot[1])
@@ -251,8 +251,13 @@ public fw_PlayerPreThink(id)
         
     if (g_fSlowEndTime[id] > get_gametime())
     {
-        engfunc(EngFunc_SetClientMaxspeed, id, 150.0) // 150 - ощутимое замедление (базовая 250)
-        set_pev(id, pev_maxspeed, 150.0)
+        new Float:curMaxSpeed
+        pev(id, pev_maxspeed, curMaxSpeed)
+        if (floatabs(curMaxSpeed - 150.0) > 0.1)
+        {
+            engfunc(EngFunc_SetClientMaxspeed, id, 150.0) // 150 - ощутимое замедление (базовая 250)
+            set_pev(id, pev_maxspeed, 150.0)
+        }
     }
     
     return FMRES_IGNORED

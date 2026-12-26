@@ -30,8 +30,9 @@ services:
       - CPU_MHZ=3000
       
       # Производительность и тикрейт:
+      # pingboost 3 = NET_Sleep_Timeout (просыпается мгновенно по UDP-пакету; если вырастет CPU, ставьте 2)
       - CS_SYS_TICRATE=1000
-      - CS_PINGBOOST=1
+      - CS_PINGBOOST=3
       
       # Опциональная идентификация и пароли:
       - CS_SERVER_NAME=Counter-Strike 1.6 Dedicated Server

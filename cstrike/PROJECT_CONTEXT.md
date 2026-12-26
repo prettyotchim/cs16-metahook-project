@@ -1,7 +1,7 @@
 # Counter-Strike 1.6 (MetaHookSv + ReHLDS + CSLDR) — Единый контекст проекта
 
 > **Назначение:** единая актуальная точка правды по архитектуре, файловой системе, плагинам, шейдерам, сборке, запуску и Git/GitHub-процессу. Заменяет устаревшие `README_CLIENT.md`, `amxmodx/CONTEXT.md`, `amxmodx/METAHOOK_CONTEXT.md`, `amxmodx/README.md`, `metahook/PROJECT.md`, `metahook/SHADER_CONTEXT.md` и `spec_xray_skeleton_prompt.md`.
-> **Актуально на:** 2026-12-24 (`main`, публичный репозиторий `v1.0.0`).
+> **Актуально на:** 2026-12-26 (`main`, публичный репозиторий `v1.0.0` + High-Ping Optimization).
 
 ---
 
@@ -59,8 +59,10 @@
 
 1. **`master_menu.dll`** — Единое главное меню (Dear ImGui v1.91.8, изолированный `ImGuiContext*`, Segoe UI + кириллица, multi-tier DPI, светлая Luxury Beige / тёмная Onyx-Cyan тема).
    - **Клавиша открытия по умолчанию:** **`L`** (`menu_key=76` в `cstrike/metahook/configs/master_menu.ini`).
-   - Вкладки (`tab_*.cpp`): Прицел, Визуалы, Мир, Интерфейс, Карты (5-колоночная сетка с PNG-превью), Матч / CSDM, Оружие и боты, Способности, Скины (3D превью + ротация), Настройки.
-   - При подключении к серверу `MasterMenu_SyncServerSettings()` синхронизирует режимы, `MasterMenu_ApplyEquippedSkins()` (отправка `amx_set_skin` из `master_menu.ini`), `MasterMenu_SendSkinRotationConfig()` и `MasterMenu_SendAllSkinPools()`.
+   - Вкладки (`tab_*.cpp`): Прицел, Визуалы, Мир, Интерфейс, Карты (5-колоночная сетка с PNG-превью), Матч / CSDM, Оружие и боты, Способности, Скины (3D превью + ротация), Настройки (включая подвкладку **Сеть** с живым `Ping`/`Loss`, пресетом `100–220 мс`, `mm_bhop_predict`, `mm_opt_weapon_switch` и тестовым `gl_lowlatency`).
+   - При подключении к серверу `MasterMenu_SyncServerSettings()` ставит команды (в т. ч. `amx_bhop_enable`, `snow_gravity`, скины и пулы) в очередь и отправляет по 2 команды за кадр (без всплеска `stringcmd`).
+   - В `HUD_PlayerMove` реализовано синхронное предсказание авто-bhop (`mm_bhop_predict`, обход безусловного `1.2 * maxspeed / 0.65` и сброс `fuser2` **после** `client_orig.dll`).
+   - Команды `mm_smart_primary` / `mm_smart_secondary` / `mm_smart_knife` выбирают оружие по битовой маске `from->client.weapons` (1 команда вместо 19/7) и поддерживают мгновенный `Optimistic Weapon Switch` (`mm_opt_weapon_switch`).
    - Конфиги с дефолтами автора в Git: `master_menu.ini`, `world_mod.ini`, `map_menu.ini`, `crosshair.cfg`, `spec_xray.cfg`, `userconfig.cfg`.
 2. **`world_mod.dll`** — Шейдерный пайплайн (`cstrike/metahook/source/world_mod/`):
    - `world_studio.{h,cpp}`: GPU VBO smooth normals через `csldr` (`studio_fastpath = 1`, `Hook_glShaderSource` + `glLinkProgram` + `glUseProgram`, защита `GL_COMBINE` / `spec_xray`), fallback через `R_GLStudioDrawPoints` (RVA `0x1F4B60`).
@@ -71,7 +73,7 @@
    - `world_dust.{h,cpp}`: зимний ретекстур Dust2 (`winter_dust`, `cstrike/metahook/textures/dust/`).
 3. **`valorant_hud.dll`** — Valorant Ribbon HUD, киллфид с аватарками Steam, Combat Report, CS2-style End-of-Match Top-5 lineup с Mixamo-эмоциями (`valorant_endscreen.cpp` читает только `cstrike/metahook/emotes.bin`, при анимации ставит `studio_fastpath` на паузу). В `valorant_render.cpp` пути разрешаются относительно `GetModuleFileNameA(NULL, ...)` (без хардкода `C:\Program Files (x86)\...`).
 4. **`spec_xray.dll`** — Spectator/Caster X-Ray (3D OBB, кости скелета, хитбоксы головы, трассировочные лучи, 3D studio preview для `master_menu`).
-5. **`crosshair.dll`** — Кастомный прицел, Follow Recoil, RGB Chroma, floating damage counter.
+5. **`crosshair.dll`** — Кастомный прицел, Follow Recoil (приоритет мгновенного клиентского `punchangle`, `TR:` fallback), RGB Chroma, floating damage counter.
 6. **`map_menu.dll`** — Быстрое меню карт (клавиша `M`, `map_menu.ini`).
 7. **`frametime.dll`** — Сглаженный график FPS/ms + 1ms таймер Windows.
 

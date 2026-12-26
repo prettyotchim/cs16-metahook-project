@@ -178,10 +178,14 @@ public fw_PlayerPreThink(id)
         return FMRES_IGNORED
     }
         
-    // Поддерживаем огромную скорость каждый кадр,
-    // чтобы игра не сбросила ее при смене оружия или получении урона (хоть мы и бессмертны)
-    engfunc(EngFunc_SetClientMaxspeed, id, SPEED_BOOST)
-    set_pev(id, pev_maxspeed, SPEED_BOOST)
+    // Поддерживаем скорость только при реальном сбросе (не спамим SetClientMaxspeed каждый тик)
+    new Float:curMaxSpeed
+    pev(id, pev_maxspeed, curMaxSpeed)
+    if (floatabs(curMaxSpeed - SPEED_BOOST) > 0.1)
+    {
+        engfunc(EngFunc_SetClientMaxspeed, id, SPEED_BOOST)
+        set_pev(id, pev_maxspeed, SPEED_BOOST)
+    }
     
     // Проверяем, нажал ли игрок кнопку атаки
     new buttons = pev(id, pev_button)

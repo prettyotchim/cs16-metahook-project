@@ -38,7 +38,7 @@ ARGS=(
     -console
     -norestart
     -timeout 3
-    -pingboost "${CS_PINGBOOST:-1}"
+    -pingboost "${CS_PINGBOOST:-3}"
     -sys_ticrate "${CS_SYS_TICRATE:-1000}"
     -port "${CS_PORT:-27015}"
     +maxplayers "${CS_MAXPLAYERS:-20}"
@@ -73,7 +73,7 @@ echo "  - Max Players: ${CS_MAXPLAYERS:-20}"
 echo "  - LAN Mode:    ${CS_LAN:-0} (0 = Internet/Friends, 1 = Local only)"
 echo "  - Insecure:    ${CS_INSECURE:-1} (Required for MetaHook)"
 echo "  - CPU MHz:     ${CPU_MHZ:-3000}"
-echo "  - Ticrate:     ${CS_SYS_TICRATE:-1000} (pingboost: ${CS_PINGBOOST:-1})"
+echo "  - Ticrate:     ${CS_SYS_TICRATE:-1000} (pingboost: ${CS_PINGBOOST:-3})"
 echo "========================================================================"
 
 # Обработка предварительных сигналов на этапе инициализации

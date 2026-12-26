@@ -27,16 +27,42 @@ chmod +x *.sh
 ```
 
 ## Обновление уже работающего сервера друга
-Если старый Docker-сервер уже крутится на Linux:
-1. Подтяните свежий репозиторий (`git pull`) и свежий `cs16-assets-v1.zip` в корень репозитория.
-2. Скопируйте свои существующие `data/vault/` (если хотите сохранить старые сохранения/рекорды).
-3. Выполните:
+
+> **Обновление 2026-12-26 (оптимизация под высокий пинг 120–220 мс):**
+> Тяжёлые ассеты `cs16-assets-v1.zip` и `Dockerfile` **НЕ менялись** — перекачивать архив и пересобирать образ (`--build`) не требуется.
+> **Что обновлено для сервера:**
+> - `cstrike/addons/amxmodx/plugins/*.amxx` (+ `.sma`): `custom_fog`, `dm_upgrades`, `csdm_core`, `mode_escalation`, `mode_retake`, `ability_push`, `ability_phase`, `ability_teleport`, `ability_recall`, `mode_snowball` (`MSG_ONE_UNRELIABLE` для счётчика урона и `DMKP`/`VIPB`, `MSG_PVS` вместо `MSG_BROADCAST`, нативный `pev_oldbuttons &= ~IN_JUMP` для bhop, убраны пустой `FM_AddToFullPack` и дубли `client_cmd`).
+> - `cstrike/game.cfg`: `mp_infinite_ammo "2"`, `sv_enablebunnyhopping "1"` (`sv_autobunnyhopping` остаётся `"0"` для личного переключателя).
+> - `cstrike/server.cfg`: `sv_minupdaterate 60`, `sv_unlagsamples 3`, `sv_rehlds_local_gametime 1` (`sv_lan 1` сохранён для локального Windows-запуска).
+> - `server_docker/sync_overlay.sh`: автоматически выставляет `sv_lan 0` в `overlay/cstrike/server.cfg` (строго `LF`).
+> - `server_docker/docker-compose.yml` и `server_docker/entrypoint.sh`: `CS_PINGBOOST=3` (`NET_Sleep_Timeout` — просыпается мгновенно при приходе UDP-пакета).
+
+### Пошаговая инструкция (для человека и AI-агента)
+1. **Не перезатирайте** свой `CS_RCON_PASSWORD`, `CS_PORT`, `CS_MAP` и `server_docker/data/vault/`.
+   *(Если меняли `server_docker/docker-compose.yml` локально — сначала сохраните свой пароль/параметры или просто поменяйте в нём `CS_PINGBOOST=1` на `CS_PINGBOOST=3`.)*
+2. Подтяните изменения:
+   ```bash
+   git pull
+   chmod +x server_docker/*.sh
+   ```
+   *(Если `server_docker/` обновляется копированием без Git — обновите перечисленные выше 10 `.amxx`, `cstrike/game.cfg`, `cstrike/server.cfg`, `server_docker/sync_overlay.sh`, `server_docker/entrypoint.sh` и смените `CS_PINGBOOST=3` в `docker-compose.yml`.)*
+3. Перезапустите контейнер (`start.sh` сам вызовет `./sync_overlay.sh` и `docker compose up -d`):
    ```bash
    cd server_docker
    ./stop.sh
-   ./start.sh --build
+   ./start.sh
    ```
-4. Проверьте консоль: `./console.sh` (выход из attach без остановки контейнера: `Ctrl+P`, затем `Ctrl+Q`). В консоли проверьте `meta list` и `amxx list` — должны быть загружены `AMX Mod X` и `YaPB` (без ошибок и без ULTRAKILL).
+   *(При обновлении со старого релиза с изменением `Dockerfile` используйте `./start.sh --build`.)*
+4. Проверьте в консоли (`./console.sh`, выход без остановки: `Ctrl+P`, затем `Ctrl+Q`):
+   - `sv_lan` → должно быть **`0`**
+   - `sv_enablebunnyhopping` → **`1`**
+   - `mp_infinite_ammo` → **`2`**
+   - `sv_unlagsamples` → **`3`**
+   - `sv_minupdaterate` → **`60`**
+   - `sv_rehlds_local_gametime` → **`1`**
+   - `stats` → проверьте CPU и FPS сервера (~1000). Если на общем ПК (например, вместе с Minecraft) при `CS_PINGBOOST=3` вырастет нагрузка на CPU — смените `CS_PINGBOOST=2` и перезапустите `./stop.sh && ./start.sh`.
+   - `meta list` и `amxx list` — без ошибок загрузки и без ULTRAKILL.
+5. **Опционально (для друга во Владивостоке):** если на сервере активен VPN, проверьте, не перехватывает ли он трафик Tailscale (`100.64.0.0/10`) — исключение Tailscale/CS из VPN может сильно снизить пинг для удалённых игроков.
 
 ## Полезные команды
 - Статус: `./status.sh`

@@ -2304,9 +2304,34 @@ void Crosshair_Redraw(float time, int intermission)
 
 		float timeSinceTracer = curTime - g_flLastTracerTime;
 
-		// 1. Tracer endpoint tracking (from custom_fog.sma bullet raycast)
-		// Active shooting window is ~0.15s after last bullet
-		if (g_bHasTracerHit && timeSinceTracer >= 0.0f && timeSinceTracer < 0.15f && g_bHasRefParams)
+		// 1. Primary: instantaneous client-side punchangle tracking (0 ms lag on high ping)
+		float punch[3] = { 0.0f, 0.0f, 0.0f };
+		bool bHasPunchSource = false;
+		if (g_bHasClientData)
+		{
+			punch[0] = g_ClientData.punchangle[0];
+			punch[1] = g_ClientData.punchangle[1];
+			bHasPunchSource = true;
+		}
+		else if (g_bHasRefParams)
+		{
+			punch[0] = g_RefParams.punchangle[0];
+			punch[1] = g_RefParams.punchangle[1];
+			bHasPunchSource = true;
+		}
+
+		if (bHasPunchSource && (fabsf(punch[0]) > 0.03f || fabsf(punch[1]) > 0.03f))
+		{
+			float pitchRad = punch[0] * ((float)M_PI / 180.0f);
+			float yawRad   = punch[1] * ((float)M_PI / 180.0f);
+
+			target_rx = (float)cx - (tanf(yawRad) * fl);
+			target_ry = (float)cy + (tanf(pitchRad) * fl);
+			bIsShooting = true;
+		}
+
+		// 2. Fallback: server tracer endpoint tracking (only if punchangle is unavailable)
+		if (!bHasPunchSource && g_bHasTracerHit && timeSinceTracer >= 0.0f && timeSinceTracer < 0.15f && g_bHasRefParams)
 		{
 			float projX = 0.0f, projY = 0.0f;
 			if (GetBulletScreenCoords(g_vLastTracerHit, projX, projY, scrinfo.iWidth, scrinfo.iHeight, fov))
@@ -2314,37 +2339,6 @@ void Crosshair_Redraw(float time, int intermission)
 				target_rx = projX;
 				target_ry = projY;
 				bIsShooting = true;
-			}
-		}
-
-		// 2. Fallback: punchangle tracking (for servers without custom_fog or outside tracer window)
-		if (!bIsShooting)
-		{
-			float punch[3] = { 0.0f, 0.0f, 0.0f };
-			if (g_bHasClientData)
-			{
-				punch[0] = g_ClientData.punchangle[0];
-				punch[1] = g_ClientData.punchangle[1];
-			}
-			else if (g_bHasRefParams)
-			{
-				punch[0] = g_RefParams.punchangle[0];
-				punch[1] = g_RefParams.punchangle[1];
-			}
-
-			if (fabsf(punch[0]) > 0.03f || fabsf(punch[1]) > 0.03f)
-			{
-				// Only use punchangle if tracer message hasn't explicitly ended firing
-				// When using tracers, shooting stops when timeSinceTracer >= 0.15f
-				if (!g_bHasTracerHit || timeSinceTracer > 1.0f)
-				{
-					float pitchRad = punch[0] * ((float)M_PI / 180.0f);
-					float yawRad   = punch[1] * ((float)M_PI / 180.0f);
-
-					target_rx = (float)cx - (tanf(yawRad) * fl);
-					target_ry = (float)cy + (tanf(pitchRad) * fl);
-					bIsShooting = true;
-				}
 			}
 		}
 

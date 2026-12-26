@@ -1338,3 +1338,30 @@ void DrawTab_Skins(float scale, bool* pbWaitingInspectBind)
     }
     Tac_EndModuleCard();
 }
+
+const char* MasterMenu_GetSkinViewModelPath(const char* weaponId, const char* skinId)
+{
+    if (!weaponId || !weaponId[0])
+        return NULL;
+
+    const char* targetSkin = (skinId && skinId[0]) ? skinId : "default";
+    for (int w = 0; w < s_NumWeaponCategories; ++w)
+    {
+        const WeaponSkinCategory& cat = s_WeaponCategories[w];
+        if (strcmp(cat.weaponId, weaponId) != 0)
+            continue;
+
+        for (int i = 0; i < cat.skinCount; ++i)
+        {
+            if (strcmp(cat.skins[i].skinId, targetSkin) == 0)
+                return cat.skins[i].mdlPath;
+        }
+        for (int i = 0; i < cat.skinCount; ++i)
+        {
+            if (cat.skins[i].collection == SKIN_COL_DEFAULT)
+                return cat.skins[i].mdlPath;
+        }
+        break;
+    }
+    return NULL;
+}

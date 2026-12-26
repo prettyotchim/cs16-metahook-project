@@ -2917,7 +2917,7 @@ stock TriggerSnowBombBlast(proj, owner, const Float:vCenter[3])
 	emit_sound(0, CHAN_AUTO, SND_FW_EXPLODE, 0.95, ATTN_NORM, 0, random_num(95, 118));
 
 	// Unmistakable festive burst explosion sprite right at impact!
-	message_begin(MSG_BROADCAST, SVC_TEMPENTITY);
+	engfunc(EngFunc_MessageBegin, MSG_PVS, SVC_TEMPENTITY, vCenter, 0);
 	write_byte(TE_EXPLOSION);
 	engfunc(EngFunc_WriteCoord, vCenter[0]);
 	engfunc(EngFunc_WriteCoord, vCenter[1]);
@@ -3150,7 +3150,7 @@ stock LaunchFireworkBurst(owner, const Float:vBox[3])
 
 	SendBeamPoints(vBox, vBurst, g_sprBeam, 4, 12, 255, 210, 110, 220);
 
-	message_begin(MSG_BROADCAST, SVC_TEMPENTITY);
+	engfunc(EngFunc_MessageBegin, MSG_PVS, SVC_TEMPENTITY, vBurst, 0);
 	write_byte(TE_EXPLOSION);
 	engfunc(EngFunc_WriteCoord, vBurst[0]);
 	engfunc(EngFunc_WriteCoord, vBurst[1]);
@@ -4026,7 +4026,7 @@ public Cmd_SayGifts(id)     { if (!g_bModeActive) return PLUGIN_CONTINUE; Execut
 // -----------------------------------------------------------------------------
 stock SpawnSnowBurst(const Float:vPos[3], count, bool:isBomb = false)
 {
-	message_begin(MSG_BROADCAST, SVC_TEMPENTITY);
+	engfunc(EngFunc_MessageBegin, MSG_PVS, SVC_TEMPENTITY, vPos, 0);
 	write_byte(TE_SPRITETRAIL);
 	engfunc(EngFunc_WriteCoord, vPos[0]);
 	engfunc(EngFunc_WriteCoord, vPos[1]);
@@ -4045,7 +4045,7 @@ stock SpawnSnowBurst(const Float:vPos[3], count, bool:isBomb = false)
 
 stock SendBeamPoints(const Float:vA[3], const Float:vB[3], sprIdx, life, width, r, g, b, brightness)
 {
-	message_begin(MSG_BROADCAST, SVC_TEMPENTITY);
+	engfunc(EngFunc_MessageBegin, MSG_PVS, SVC_TEMPENTITY, vA, 0);
 	write_byte(TE_BEAMPOINTS);
 	engfunc(EngFunc_WriteCoord, vA[0]);
 	engfunc(EngFunc_WriteCoord, vA[1]);
@@ -4066,7 +4066,7 @@ stock SendBeamPoints(const Float:vA[3], const Float:vB[3], sprIdx, life, width, 
 
 stock SendBeamCylinder(const Float:vCenter[3], Float:radius, sprIdx, life, width, r, g, b, brightness)
 {
-	message_begin(MSG_BROADCAST, SVC_TEMPENTITY);
+	engfunc(EngFunc_MessageBegin, MSG_PVS, SVC_TEMPENTITY, vCenter, 0);
 	write_byte(TE_BEAMCYLINDER);
 	engfunc(EngFunc_WriteCoord, vCenter[0]);
 	engfunc(EngFunc_WriteCoord, vCenter[1]);
@@ -4087,7 +4087,7 @@ stock SendBeamCylinder(const Float:vCenter[3], Float:radius, sprIdx, life, width
 
 stock SendSprite(const Float:vPos[3], sprIdx, scale, brightness)
 {
-	message_begin(MSG_BROADCAST, SVC_TEMPENTITY);
+	engfunc(EngFunc_MessageBegin, MSG_PVS, SVC_TEMPENTITY, vPos, 0);
 	write_byte(TE_SPRITE);
 	engfunc(EngFunc_WriteCoord, vPos[0]);
 	engfunc(EngFunc_WriteCoord, vPos[1]);
@@ -4100,7 +4100,7 @@ stock SendSprite(const Float:vPos[3], sprIdx, scale, brightness)
 
 stock SendDLight(const Float:vPos[3], radius, r, g, b, life, decay)
 {
-	message_begin(MSG_BROADCAST, SVC_TEMPENTITY);
+	engfunc(EngFunc_MessageBegin, MSG_PVS, SVC_TEMPENTITY, vPos, 0);
 	write_byte(TE_DLIGHT);
 	engfunc(EngFunc_WriteCoord, vPos[0]);
 	engfunc(EngFunc_WriteCoord, vPos[1]);

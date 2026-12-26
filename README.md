@@ -4,6 +4,9 @@
 
 > **Важно:** репозиторий хранит лёгкий runtime/код/конфиги (`~108 МБ`). Тяжёлые ассеты (30 карт + 3 арены Escalation, скины, текстуры, звуки, skyboxes — **732 файла**, ~255 МБ в zip) упакованы в Release-архив **`cs16-assets-v1.zip`**, чтобы репозиторий оставался быстрым и не упирался в лимиты Git LFS.
 
+> **Последнее обновление (2026-12-26) — Оптимизация под высокий пинг (120–220 мс):**
+> Если у вас **уже установлена** эта сборка (и/или работает Docker-сервер), перекачивать `cs16-assets-v1.zip` и пересобирать Docker-образ **не нужно**. См. готовый чеклист обновления в [разделе 4.1](#41-обновление-уже-установленного-сервера-и-клиента-для-ai-агента) и [server_docker/README_SERVER.md](server_docker/README_SERVER.md).
+
 ---
 
 ## Что входит в сборку
@@ -98,6 +101,28 @@ MetaHookSv и клиентские `.dll` собраны под Windows, поэ�
 7. **Linux-сервер (Docker):** выполните `cd server_docker && chmod +x *.sh && ./start.sh --build` (при обновлении существующего сервера предварительно сохраните `data/vault/` и выполните `./stop.sh`). Напомните сменить `CS_RCON_PASSWORD`.
 8. Проверьте целостность карт при необходимости: `python tools/bsp_deps.py full --hl . --mapcycle cstrike/mapcycle.txt`.
 9. Сборка из исходников описана в [BUILD.md](BUILD.md).
+
+### 4.1 Обновление уже установленного сервера и клиента (для AI-агента)
+
+Если у пользователя **уже установлена** сборка и/или запущен Linux Docker-сервер (`cs16-assets-v1.zip` уже распакован), перекачивать ассеты и заново ставить CSLDR **не нужно**:
+
+1. **Что именно обновилось (2026-12-26, оптимизация под высокий пинг 120–220 мс):**
+   - **Клиент (Windows / Proton):**
+     - `cstrike/metahook/plugins/master_menu.dll` (+ исходники `cstrike/metahook/source/master_menu/`): синхронное предсказание авто-bhop в `HUD_PlayerMove`, умный выбор оружия (`mm_smart_primary` / `mm_smart_secondary` / `mm_smart_knife`), мгновенный `Optimistic Weapon Switch`, плавная очередь синка при входе, подвкладка **Настройки → Сеть** (`Ping`/`Loss`, пресет `100–220 мс`, переключатели `mm_bhop_predict`, `mm_opt_weapon_switch`, тестовый `gl_lowlatency`).
+     - `cstrike/metahook/plugins/crosshair.dll` (+ `crosshair.cpp`): Follow Recoil по мгновенному клиентскому `punchangle`.
+     - `cstrike/userconfig.cfg`: `rate "100000"`, `cl_updaterate "101"`, `cl_cmdrate "101"`, `cl_cmdbackup "2"`, `ex_interp "0.025"`, `cl_smoothtime "0.03"`, `fps_max "144"`, умные бинды на `mwheelup`/`mwheeldown`/`mouse4`.
+   - **Сервер (ReHLDS + AMX Mod X + Docker):**
+     - 10 плагинов `cstrike/addons/amxmodx/plugins/*.amxx` (+ `.sma`): `custom_fog`, `dm_upgrades`, `csdm_core`, `mode_escalation`, `mode_retake`, `ability_push`, `ability_phase`, `ability_teleport`, `ability_recall`, `mode_snowball`.
+     - `cstrike/game.cfg`: `mp_infinite_ammo "2"`, `sv_enablebunnyhopping "1"`.
+     - `cstrike/server.cfg`: `sv_minupdaterate 60`, `sv_unlagsamples 3`, `sv_rehlds_local_gametime 1` (`sv_lan 1` остаётся для локального Windows-запуска).
+     - `server_docker/sync_overlay.sh` (автоматически ставит `sv_lan 0` в `overlay/cstrike/server.cfg`), `server_docker/docker-compose.yml` и `server_docker/entrypoint.sh` (`CS_PINGBOOST=3`).
+2. **Чего НЕ перезатирать:**
+   - Личные конфиги клиента: `cstrike/metahook/configs/{master_menu.ini,world_mod.ini,map_menu.ini}` (если пользователь сам их настраивал).
+   - Настройки и сохранения сервера: `CS_RCON_PASSWORD` / `CS_PORT` / `CS_MAP` в `server_docker/docker-compose.yml` и папку `server_docker/data/vault/`.
+   - Корневой `steam_api.dll` и ветку Steam CS 1.6 (только HL25, не `steam_legacy`).
+3. **Команды обновления:**
+   - **Клиент (Windows):** `git pull` (или скопировать указанные `master_menu.dll`, `crosshair.dll`, `userconfig.cfg`, `game.cfg`, `server.cfg` и 10 `.amxx`) → выполнить `Unblock-File` на обновлённых `.dll` (подпись обязана оставаться `NotSigned`).
+   - **Сервер (Linux Docker):** см. пошаговые шаги и команды проверки `sv_lan`, `sv_enablebunnyhopping`, `mp_infinite_ammo`, `stats` (`CS_PINGBOOST=3` vs `2`) в [server_docker/README_SERVER.md](server_docker/README_SERVER.md).
 
 ---
 
