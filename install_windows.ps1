@@ -53,7 +53,7 @@ if (Test-Path -LiteralPath $csldrSrc) {
 }
 
 # 3. Check / download / extract heavy asset pack (maps + custom_skins + dependencies)
-Write-Host "[2/5] Checking heavy asset pack (30 maps + 3 Escalation arenas + custom skins)..."
+Write-Host "[2/5] Checking heavy asset pack (29 maps + 3 Escalation arenas + custom skins)..."
 $skinsDir = Join-Path $hlDir "cstrike\models\custom_skins"
 $zipPath = Join-Path $hlDir "cs16-assets-v1.zip"
 

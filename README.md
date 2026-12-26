@@ -1,8 +1,8 @@
 # Counter-Strike 1.6 — MetaHookSv + ReHLDS Custom Build
 
-Полный **оверлей поверх установленной в Steam Counter-Strike 1.6 (HL25, 25th Anniversary, build ≥ 9884)** с единым ImGui-меню, шейдерами мира, Valorant HUD, X-Ray для спектаторов, кастомным прицелом, скинами (`csldr` `studio_fastpath`), режимами CSDM / Retake / Escalation / DM Upgrades, 30 картами, локальным двухпроцессным сервером ReHLDS и готовым Docker-сервером для Linux.
+Полный **оверлей поверх установленной в Steam Counter-Strike 1.6 (HL25, 25th Anniversary, build ≥ 9884)** с единым ImGui-меню, шейдерами мира, Valorant HUD, X-Ray для спектаторов, кастомным прицелом, скинами (`csldr` `studio_fastpath`), режимами CSDM / Retake / Escalation / DM Upgrades, 29 картами, локальным двухпроцессным сервером ReHLDS и готовым Docker-сервером для Linux.
 
-> **Важно:** репозиторий хранит лёгкий runtime/код/конфиги (`~108 МБ`). Тяжёлые ассеты (30 карт + 3 арены Escalation, скины, текстуры, звуки, skyboxes — **732 файла**, ~255 МБ в zip) упакованы в Release-архив **`cs16-assets-v1.zip`**, чтобы репозиторий оставался быстрым и не упирался в лимиты Git LFS.
+> **Важно:** репозиторий хранит лёгкий runtime/код/конфиги (`~108 МБ`). Тяжёлые ассеты (29 карт + 3 арены Escalation, скины, текстуры, звуки, skyboxes — **749 файлов**, ~257 МБ в zip) упакованы в Release-архив **`cs16-assets-v1.zip`**, чтобы репозиторий оставался быстрым и не упирался в лимиты Git LFS.
 
 > **Последнее обновление (2026-12-26) — Оптимизация под высокий пинг (120–220 мс):**
 > Если у вас **уже установлена** эта сборка (и/или работает Docker-сервер), перекачивать `cs16-assets-v1.zip` и пересобирать Docker-образ **не нужно**. См. готовый чеклист обновления в [разделе 4.1](#41-обновление-уже-установленного-сервера-и-клиента-для-ai-агента) и [server_docker/README_SERVER.md](server_docker/README_SERVER.md).
@@ -20,7 +20,7 @@
   - `map_menu.dll`, `frametime.dll`.
 - **CSLDR ([mikkokko/csldr](https://github.com/mikkokko/csldr)):** лежит в `extras/csldr/client.dll` и безопасно устанавливается скриптом с автоматическим бэкапом оригинального `client.dll` → `client_orig.dll` (даёт `studio_fastpath` GPU-ускорение скинов, `viewmodel_fov`, `cl_bob*`).
 - **Серверный стек:** ReHLDS + ReGameDLL (`mp.dll` / `cs.so`) + Metamod-R + AMX Mod X 1.10 + YaPB (боты) + режимы **CSDM**, **Retake**, **Escalation**, **DM Upgrades**, способности (**Phase**, **Push**, **Recall**, **Teleport**).
-- **30 карт** из `cstrike/mapcycle.txt` + **3 арены Escalation** (`gauntlet_arena`, `gauntlet_aqueduct`, `gauntlet_foundry`) с превью и навигационными графами `.graph` (примечание: у `de_svo` отсутствуют `.spawns.cfg` и `.png`, CSDM использует стандартные спавны карты).
+- **29 карт** из `cstrike/mapcycle.txt` + **3 арены Escalation** (`gauntlet_arena`, `gauntlet_aqueduct`, `gauntlet_foundry`) с превью и навигационными графами `.graph` (примечание: у `de_svo` отсутствуют `.spawns.cfg` и `.png`, CSDM использует стандартные спавны карты).
 - **Стартовый авторский конфиг:** `cstrike/metahook/configs/master_menu.ini`, `world_mod.ini`, `map_menu.ini`, `crosshair.cfg`, `spec_xray.cfg`, `userconfig.cfg` уже настроены ровно так, как у автора.
   - *Если на слабом GPU или Steam Deck просядет FPS или не нужен Motion Blur*, откройте меню клавишей **`L`** → вкладка *Мир* и отключите *Master Switch* / *Motion Blur*.
 
@@ -84,7 +84,7 @@ MetaHookSv и клиентские `.dll` собраны под Windows, поэ�
    chmod +x *.sh
    ./start.sh --build
    ```
-3. Скрипт `sync_overlay.sh` автоматически соберёт `overlay/` из общей папки `../cstrike/` (все 30 карт, AMXX, YaPB, конфиги, Linux `liblist.gam` и `metamod/plugins.ini` — без Windows `.dll`).
+3. Скрипт `sync_overlay.sh` автоматически соберёт `overlay/` из общей папки `../cstrike/` (все 29 карт, AMXX, YaPB, конфиги, Linux `liblist.gam` и `metamod/plugins.ini` — без Windows `.dll`).
 4. Подключение друзей: **`IP_СЕРВЕРА:27015`** (режим `[2]` в `start_game.bat` или `connect IP:27015` в консоли).
 
 ---
@@ -134,5 +134,5 @@ MetaHookSv и клиентские `.dll` собраны под Windows, поэ�
 - `extras/csldr/client.dll` — отложенный CSLDR (безопасно активируется установщиками).
 - `rehlds_server/` — ядро локального выделенного ReHLDS для Windows (junctions создаются автоматически).
 - `server_docker/` — Docker-сервер для Linux x86_64 (`sync_overlay.sh` тянет данные из `../cstrike/`).
-- `cstrike/` — плагины и исходники MetaHook, AMX Mod X, Metamod, YaPB, шрифты Segoe UI, авторские конфиги и `mapcycle.txt` (30 карт).
+- `cstrike/` — плагины и исходники MetaHook, AMX Mod X, Metamod, YaPB, шрифты Segoe UI, авторские конфиги и `mapcycle.txt` (29 карт).
 - `tools/bsp_deps.py` — read-only проверка зависимостей BSP-карт.

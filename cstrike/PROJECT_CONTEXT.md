@@ -9,10 +9,10 @@
 
 - **Репозиторий (`PUBLIC`):** `https://github.com/prettyotchim/cs16-metahook-project` (ветка `main`, корень репозитория = `Half-Life\`).
 - **Релиз тяжёлых ассетов:** `https://github.com/prettyotchim/cs16-metahook-project/releases/tag/v1.0.0`
-  - Архив **`cs16-assets-v1.zip`** (`732` файла, `256.12 МБ`, SHA256 `9d64e42be0c61377ebe1579bcf0f61d93bd3c8aa3c0e31faa40c55b953e47abd`).
-  - Внутри: 30 карт из `cstrike/mapcycle.txt` + 3 арены Escalation (`gauntlet_arena`, `gauntlet_aqueduct`, `gauntlet_foundry`), замыкание их зависимостей по `tools/bsp_deps.py` (WAD, модели, спрайты, звуки, skyboxes, overviews), `cstrike/models/custom_skins/`, кастомные модели игроков (`asuka`, `asuka_white`, `sas`, `vatb`).
+  - Архив **`cs16-assets-v1.zip`** (`749` файлов, `256.93 МБ`, SHA256 `b4a1ae9b49add6f73912c944b7572edf178218424ce5a5ae8938917b282356c1`).
+  - Внутри: 29 карт из `cstrike/mapcycle.txt` + 3 арены Escalation (`gauntlet_arena`, `gauntlet_aqueduct`, `gauntlet_foundry`), замыкание их зависимостей по `tools/bsp_deps.py` (WAD, модели, спрайты, звуки, skyboxes, overviews), `cstrike/models/custom_skins/`, кастомные модели игроков (`asuka`, `asuka_white`, `sas`, `vatb`).
 - **Allowlist `.gitignore` (`*` по умолчанию):**
-  - В Git (~107 МБ, ~800 файлов): скрипты/лаунчеры, `metahook.exe`, `SDL2.dll`, `SDL3.dll`, `extras/csldr/client.dll`, `rehlds_server/` (только 11 файлов ядра без `.mdmp` и junction!), `server_docker/` (без `overlay/` и `data/*`), `tools/bsp_deps.py`, `cstrike/dlls/mp.dll`, `cstrike/fonts/*.ttf`, `cstrike/resource/TrackerScheme.res`, `cstrike/metahook/` (плагины, исходники, `FreeImage.dll`, `dlls/`, `gamedata/`, `configs/`, `emotes.bin`, PNG для 30 карт + 3 арен Escalation), `cstrike/addons/{metamod,amxmodx,yapb}` (бинарники, модули, конфиги, `.amxx`, `.sma`, `amxxpc.exe`/`amxxpc32.dll`, 30+3 `.graph`).
+  - В Git (~107 МБ, ~800 файлов): скрипты/лаунчеры, `metahook.exe`, `SDL2.dll`, `SDL3.dll`, `extras/csldr/client.dll`, `rehlds_server/` (только 11 файлов ядра без `.mdmp` и junction!), `server_docker/` (без `overlay/` и `data/*`), `tools/bsp_deps.py`, `cstrike/dlls/mp.dll`, `cstrike/fonts/*.ttf`, `cstrike/resource/TrackerScheme.res`, `cstrike/metahook/` (плагины, исходники, `FreeImage.dll`, `dlls/`, `gamedata/`, `configs/`, `emotes.bin`, PNG для 29 карт + 3 арен Escalation), `cstrike/addons/{metamod,amxmodx,yapb}` (бинарники, модули, конфиги, `.amxx`, `.sma`, `amxxpc.exe`/`amxxpc32.dll`, 29+3 `.graph`).
   - Вне Git (локальные / игнорируемые): ванильные файлы Steam HL25 (`hl.exe`, `hw.dll`, `steam_api.dll`, `valve/`, `platform/`, `cstrike_hd/`, `resource/background/*.tga`), `cstrike/config.cfg`, `cstrike/addons/amxmodx/data/vault/*`, `cstrike/metahook/valorant/stats_alltime.json`, `cstrike/metahook/emotes_src/*.dae` (исходники анимаций; в игре используется только `emotes.bin`), `server_ip.txt`, логи, дампы, `*_local.dll`, `*.o`, `*.bmp`, `*.ztmp`, `.agent/`, `.agents/`.
   - **ULTRAKILL полностью исключён из GitHub и отключён** в основных конфигах (`plugins.lst`, `metamod/plugins.ini`, `amxmodx/configs/plugins.ini`, `userconfig.cfg`, `csdm_user.cfg`).
 - **`.gitattributes`:** `*.sh` строго `LF`, `*.bat` / `*.vbs` строго `CRLF` (защищает Linux-скрипты и Windows UTF-8 `.bat` от поломок).
@@ -90,7 +90,7 @@
   - `ability_phase.amxx`, `ability_push.amxx`, `ability_recall.amxx`, `ability_teleport.amxx` — способности игроков.
   - `valorant_kills.amxx`, `caster_xray_unblocker.amxx` (обход PVS для `spec_xray`), `yapb_dummy.amxx`.
 - **Авторизация и nVault на LAN (`sv_lan 1`):** в `custom_fog.sma`, `csdm_core.sma` и `mode_escalation.sma` при `STEAM_ID_LAN` / `VALVE_ID_LAN` используется нейтральный ключ **`"LOCAL_PLAYER"`** (никакого хардкода личного SteamID). В онлайне используется реальный SteamID каждого игрока.
-- **Карты (`mapcycle.txt` + Escalation):** 30 карт ротации + 3 арены Escalation (`gauntlet_arena`, `gauntlet_aqueduct`, `gauntlet_foundry`). У `de_svo` отсутствуют `.spawns.cfg` и `.png` (оставлено намеренно).
+- **Карты (`mapcycle.txt` + Escalation):** 29 карт ротации + 3 арены Escalation (`gauntlet_arena`, `gauntlet_aqueduct`, `gauntlet_foundry`). У `de_svo` отсутствуют `.spawns.cfg` и `.png` (оставлено намеренно).
 - **Защита от флуда ReHLDS:** `sv_rehlds_stringcmdrate_max_burst 5000`, `max_avg 2000`, `*_punish -1` (и аналогично для `movecmdrate`) прописаны в `run_game.vbs`, `start_game.bat`, `run_server.bat`, `server.cfg`, `game.cfg`.
 
 ---

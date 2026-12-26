@@ -17,7 +17,6 @@ css_miragewinter_go
 de_westwood
 cs_japansion
 aim_training_outside
-de_ascent_v1
 valorant_pearl
 valorant_breeze
 valorant_sunset

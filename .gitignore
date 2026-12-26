@@ -117,7 +117,7 @@ cstrike/metahook/*.bak*
 cstrike/metahook/configs/*.bak_*
 cstrike/metahook/*.log
 
-# Keep only map preview PNGs for active 30-map mapcycle.txt (excl. ultrakill/extra maps)
+# Keep only map preview PNGs for active 29-map mapcycle.txt (excl. ultrakill/extra maps)
 cstrike/metahook/maps/*
 !cstrike/metahook/maps/de_dust2.png
 !cstrike/metahook/maps/de_mirage.png
@@ -138,7 +138,6 @@ cstrike/metahook/maps/*
 !cstrike/metahook/maps/de_westwood.png
 !cstrike/metahook/maps/cs_japansion.png
 !cstrike/metahook/maps/aim_training_outside.png
-!cstrike/metahook/maps/de_ascent_v1.png
 !cstrike/metahook/maps/valorant_pearl.png
 !cstrike/metahook/maps/valorant_breeze.png
 !cstrike/metahook/maps/valorant_sunset.png
@@ -229,7 +228,6 @@ cstrike/addons/yapb/data/graph/*
 !cstrike/addons/yapb/data/graph/de_westwood.graph
 !cstrike/addons/yapb/data/graph/cs_japansion.graph
 !cstrike/addons/yapb/data/graph/aim_training_outside.graph
-!cstrike/addons/yapb/data/graph/de_ascent_v1.graph
 !cstrike/addons/yapb/data/graph/valorant_pearl.graph
 !cstrike/addons/yapb/data/graph/valorant_breeze.graph
 !cstrike/addons/yapb/data/graph/valorant_sunset.graph
