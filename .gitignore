@@ -61,11 +61,10 @@ server_docker/data/vault/*
 !cstrike/
 cstrike/*
 
-# Core custom configs & game descriptors (NOTE: live config.cfg is NOT tracked)
+# Core custom configs & game descriptors (personal bind configs stay ignored: config.cfg, userconfig.cfg, csdm_user.cfg)
 !cstrike/PROJECT_CONTEXT.md
 !cstrike/autoexec.cfg
 !cstrike/crosshair.cfg
-!cstrike/csdm_user.cfg
 !cstrike/delta.lst
 !cstrike/game.cfg
 !cstrike/liblist.gam
@@ -75,7 +74,6 @@ cstrike/*
 !cstrike/settings.scr
 !cstrike/spec_xray.cfg
 !cstrike/user.scr
-!cstrike/userconfig.cfg
 
 # Custom ReGameDLL server binary
 !cstrike/dlls/
