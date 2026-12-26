@@ -52,7 +52,7 @@ linux addons/amxmodx/dlls/amxmodx_mm_i386.so
 linux addons/yapb/bin/yapb.so
 EOF
 
-# 3. AMX Mod X (конфиги, скомпилированные .amxx без ULTRAKILL, языки, GeoIP, assets)
+# 3. AMX Mod X (конфиги, скомпилированные .amxx без ULTRAKILL, языки, gamedata, GeoIP, assets)
 for sub in configs plugins assets; do
     if [ -d "${SRC_CS}/addons/amxmodx/${sub}" ]; then
         cp -rf "${SRC_CS}/addons/amxmodx/${sub}" "${OUT_CS}/addons/amxmodx/${sub}"
@@ -61,7 +61,7 @@ done
 rm -f "${OUT_CS}/addons/amxmodx/plugins/ultrakill_"*.amxx \
       "${OUT_CS}/addons/amxmodx/configs/ultrakill.cfg" \
       "${OUT_CS}/addons/amxmodx/configs/plugins_ultrakill.ini"
-for sub in data/lang data/GeoIP.dat; do
+for sub in data/lang data/gamedata data/GeoIP.dat; do
     if [ -e "${SRC_CS}/addons/amxmodx/${sub}" ]; then
         mkdir -p "$(dirname "${OUT_CS}/addons/amxmodx/${sub}")"
         cp -rf "${SRC_CS}/addons/amxmodx/${sub}" "${OUT_CS}/addons/amxmodx/${sub}"

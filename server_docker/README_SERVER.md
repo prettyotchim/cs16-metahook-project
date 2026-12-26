@@ -28,6 +28,13 @@ chmod +x *.sh
 
 ## Обновление уже работающего сервера друга
 
+> **Обновление 2026-12-26 (AMXX `gamedata` / модуль `hamsandwich` для режимов):**
+> Тяжёлые ассеты `cs16-assets-v1.zip` и `Dockerfile` **НЕ менялись** — перекачивать архив и пересобирать образ (`--build`) не требуется.
+> **Что обновлено для сервера:**
+> - `cstrike/addons/amxmodx/data/gamedata/` (803 `.txt`-файла, ~1.8 МБ) — добавлены в репозиторий. Без этой папки на сервере не запускается модуль **`hamsandwich`**, из-за чего не загружаются режимы (`mode_escalation`, `mode_scoutsman`, `mode_snowball`, `mode_retake`, `mode_coordinator`) и часть других плагинов (`csdm_core`, `custom_fog`, `dm_upgrades`, `ability_push`, `ability_recall`, `anime_hit_effect`, `meta_crosshair`).
+> - `server_docker/sync_overlay.sh` — теперь копирует `data/gamedata` в `overlay/cstrike/addons/amxmodx/data/gamedata` (строго `LF`).
+> - *(Для Windows-клиентов в `.gitattributes` дополнительно зафиксировано `cstrike/metahook/gamedata/*.json binary`, чтобы `git clone` с `core.autocrlf=true` не ломал SHA-256 каталога MetaHook.)*
+>
 > **Обновление 2026-12-26 (оптимизация под высокий пинг 120–220 мс):**
 > Тяжёлые ассеты `cs16-assets-v1.zip` и `Dockerfile` **НЕ менялись** — перекачивать архив и пересобирать образ (`--build`) не требуется.
 > **Что обновлено для сервера:**
@@ -45,7 +52,7 @@ chmod +x *.sh
    git pull
    chmod +x server_docker/*.sh
    ```
-   *(Если `server_docker/` обновляется копированием без Git — обновите перечисленные выше 10 `.amxx`, `cstrike/game.cfg`, `cstrike/server.cfg`, `server_docker/sync_overlay.sh`, `server_docker/entrypoint.sh` и смените `CS_PINGBOOST=3` в `docker-compose.yml`.)*
+   *(Если `server_docker/` обновляется копированием без Git — скопируйте папку `cstrike/addons/amxmodx/data/gamedata/`, обновлённый `server_docker/sync_overlay.sh`, а при обновлении со старой версии также перечисленные выше 10 `.amxx`, `cstrike/game.cfg`, `cstrike/server.cfg`, `server_docker/entrypoint.sh` и смените `CS_PINGBOOST=3` в `docker-compose.yml`.)*
 3. Перезапустите контейнер (`start.sh` сам вызовет `./sync_overlay.sh` и `docker compose up -d`):
    ```bash
    cd server_docker
@@ -61,7 +68,7 @@ chmod +x *.sh
    - `sv_minupdaterate` → **`60`**
    - `sv_rehlds_local_gametime` → **`1`**
    - `stats` → проверьте CPU и FPS сервера (~1000). Если на общем ПК (например, вместе с Minecraft) при `CS_PINGBOOST=3` вырастет нагрузка на CPU — смените `CS_PINGBOOST=2` и перезапустите `./stop.sh && ./start.sh`.
-   - `meta list` и `amxx list` — без ошибок загрузки и без ULTRAKILL.
+   - `meta list`, `amxx modules` и `amxx list` — модуль `hamsandwich` имеет статус `running`, без ошибок `RegisterHam` / `failed to load` (в том числе для `mode_escalation.amxx`, `mode_scoutsman.amxx`, `mode_snowball.amxx`) и без ULTRAKILL.
 5. **Опционально (для друга во Владивостоке):** если на сервере активен VPN, проверьте, не перехватывает ли он трафик Tailscale (`100.64.0.0/10`) — исключение Tailscale/CS из VPN может сильно снизить пинг для удалённых игроков.
 
 ## Полезные команды
