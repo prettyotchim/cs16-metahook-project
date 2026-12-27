@@ -59,6 +59,7 @@ static ImFont* g_pFontSBHeader  = NULL;
 static ImFont* g_pFontSBRow     = NULL;
 static ImFont* g_pFontSBRowBold = NULL;
 static ImFont* g_pFontSBSmall   = NULL;
+static ImFont* g_pFontSBNum     = NULL;
 
 
 static GLuint g_TexSakura = 0;
@@ -350,6 +351,9 @@ static void LoadHUDHighResFonts(float scale, float endScale)
 
 	g_pFontSBSmall = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\tahoma.ttf", 13.5f * sbs, &sbCfg, io.Fonts->GetGlyphRangesCyrillic());
 	if (!g_pFontSBSmall) g_pFontSBSmall = g_pFontCS2Sub;
+
+	g_pFontSBNum = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\tahomabd.ttf", 28.0f * sbs, &sbCfg, io.Fonts->GetGlyphRangesCyrillic());
+	if (!g_pFontSBNum) g_pFontSBNum = g_pFontSBTitle;
 
 	ImGui_ImplOpenGL2_DestroyDeviceObjects();
 	ImGui_ImplOpenGL2_CreateDeviceObjects();
@@ -1527,220 +1531,7 @@ static void DrawKillFeed(ImDrawList* drawList, float screenW, float scale, float
 	}
 }
 
-// 6. COMBAT REPORT (Valorant Death Damage Card)
-static void DrawCombatReport(ImDrawList* drawList, float screenW, float screenH, float scale, float curTime)
-{
-	if (!vh_combatreport || vh_combatreport->value <= 0.0f)
-		return;
-
-	if (!g_HUDState.combatReport.active)
-		return;
-
-	if (!vh_combatreport_time && gEngfuncs.pfnGetCvarPointer)
-		vh_combatreport_time = gEngfuncs.pfnGetCvarPointer("vh_combatreport_time");
-
-	float duration = (vh_combatreport_time && vh_combatreport_time->value > 0.5f) ? vh_combatreport_time->value : g_HUDState.combatReport.duration;
-	if (duration <= 0.5f) duration = 6.0f;
-
-	float age = curTime - g_HUDState.combatReport.showTime;
-	if (age < 0.0f || age >= duration)
-	{
-		g_HUDState.combatReport.active = false;
-		return;
-	}
-
-	// Smooth fade-in (0.2s) and fade-out (0.7s)
-	float alpha = 1.0f;
-	if (age < 0.2f)
-		alpha = age / 0.2f;
-	else if (age > duration - 0.7f)
-		alpha = (duration - age) / 0.7f;
-
-	if (alpha <= 0.01f)
-		return;
-
-	int aBg = (int)(alpha * 230);
-	int aBorder = (int)(alpha * 210);
-	int aText = (int)(alpha * 255);
-
-	float cardW = 460.0f * scale;
-	float cardH = 170.0f * scale;
-	float cardX = (screenW - cardW) * 0.5f;
-	float cardY = screenH * 0.5f + (vh_combatreport_pos_y ? vh_combatreport_pos_y->value : 40.0f) * scale;
-
-	// Opposite 45° chamfers on top-right and bottom-left
-	float chamfer = 14.0f * scale;
-	ImVec2 cardPoly[6] = {
-		ImVec2(cardX, cardY),
-		ImVec2(cardX + cardW - chamfer, cardY),
-		ImVec2(cardX + cardW, cardY + chamfer),
-		ImVec2(cardX + cardW, cardY + cardH),
-		ImVec2(cardX + chamfer, cardY + cardH),
-		ImVec2(cardX, cardY + cardH - chamfer)
-	};
-	drawList->AddConvexPolyFilled(cardPoly, 6, IM_COL32(11, 15, 23, aBg));
-	drawList->AddPolyline(cardPoly, 6, IM_COL32(255, 70, 85, aBorder), ImDrawFlags_Closed, 1.6f * scale);
-
-	// Top glowing line
-	drawList->AddLine(ImVec2(cardX + 20.0f * scale, cardY), ImVec2(cardX + cardW - 30.0f * scale, cardY), IM_COL32(255, 70, 85, (int)(alpha * 255)), 2.0f * scale);
-
-	// HEADER: // COMBAT REPORT // and KILLED BY + ENEMY REMAINING HP
-	float hY = cardY + 12.0f * scale;
-	drawList->AddText(g_pFontMediumBold, g_pFontMediumBold->FontSize, ImVec2(cardX + 16.0f * scale, hY), IM_COL32(0, 245, 212, aText), "// COMBAT REPORT //");
-
-	// Killer Name & HP Bar
-	char killedByStr[64];
-	snprintf(killedByStr, sizeof(killedByStr), "KILLED BY: %s", g_HUDState.combatReport.killerName);
-	ImFont* fName = g_pFontSmall ? g_pFontSmall : g_pFontMediumBold;
-	ImVec2 kbSz = fName->CalcTextSizeA(fName->FontSize, FLT_MAX, 0.0f, killedByStr);
-
-	float rAreaX = cardX + cardW - 16.0f * scale;
-	int enemyHp = g_HUDState.combatReport.killerRemainingHp;
-	if (enemyHp < 0) enemyHp = 0;
-
-	// Enemy Remaining HP pill & mini-bar
-	if (vh_combatreport_show_enemy_hp && vh_combatreport_show_enemy_hp->value > 0.0f)
-	{
-		char hpStr[32];
-		snprintf(hpStr, sizeof(hpStr), "%d HP", enemyHp);
-		ImVec2 hpSz = fName->CalcTextSizeA(fName->FontSize, FLT_MAX, 0.0f, hpStr);
-
-		float hpPillW = hpSz.x + 55.0f * scale;
-		float hpPillH = 18.0f * scale;
-		float hpPillX = rAreaX - hpPillW;
-		float hpPillY = hY + 1.0f * scale;
-
-		drawList->AddRectFilled(ImVec2(hpPillX, hpPillY), ImVec2(hpPillX + hpPillW, hpPillY + hpPillH), IM_COL32(20, 28, 42, aBg), 3.0f * scale);
-		drawList->AddRect(ImVec2(hpPillX, hpPillY), ImVec2(hpPillX + hpPillW, hpPillY + hpPillH), IM_COL32(255, 255, 255, (int)(alpha * 40)), 3.0f * scale);
-
-		// Mini health bar inside pill
-		float barW = 34.0f * scale;
-		float barH = 5.0f * scale;
-		float barX = hpPillX + 6.0f * scale;
-		float barY = hpPillY + (hpPillH - barH) * 0.5f;
-		drawList->AddRectFilled(ImVec2(barX, barY), ImVec2(barX + barW, barY + barH), IM_COL32(10, 14, 20, aBg), 2.0f * scale);
-		float hpPct = (float)enemyHp / 100.0f;
-		if (hpPct > 1.0f) hpPct = 1.0f;
-		if (hpPct > 0.0f)
-		{
-			drawList->AddRectFilled(ImVec2(barX, barY), ImVec2(barX + barW * hpPct, barY + barH), IM_COL32(50, 220, 130, aText), 2.0f * scale);
-		}
-		drawList->AddText(fName, fName->FontSize, ImVec2(barX + barW + 5.0f * scale, hpPillY + 1.0f * scale), IM_COL32(50, 220, 130, aText), hpStr);
-
-		rAreaX = hpPillX - 10.0f * scale;
-	}
-
-	drawList->AddText(fName, fName->FontSize, ImVec2(rAreaX - kbSz.x, hY), IM_COL32(255, 100, 120, aText), killedByStr);
-
-	// SPLIT CARDS (LEFT: YOU DEALT, RIGHT: YOU TOOK)
-	float bodyY = cardY + 44.0f * scale;
-	float subCardW = (cardW - 42.0f * scale) * 0.5f;
-	float subCardH = 110.0f * scale;
-
-	// LEFT CARD: YOU DEALT
-	float leftCardX = cardX + 16.0f * scale;
-	drawList->AddRectFilled(ImVec2(leftCardX, bodyY), ImVec2(leftCardX + subCardW, bodyY + subCardH), IM_COL32(17, 24, 35, aBg), 4.0f * scale);
-	drawList->AddRect(ImVec2(leftCardX, bodyY), ImVec2(leftCardX + subCardW, bodyY + subCardH), IM_COL32(0, 245, 212, (int)(alpha * 80)), 4.0f * scale);
-	drawList->AddLine(ImVec2(leftCardX, bodyY), ImVec2(leftCardX, bodyY + subCardH), IM_COL32(0, 245, 212, aText), 3.0f * scale);
-
-	// Card 1 Header: YOU DEALT + HITS
-	drawList->AddText(g_pFontSmall, g_pFontSmall->FontSize, ImVec2(leftCardX + 10.0f * scale, bodyY + 8.0f * scale), IM_COL32(0, 245, 212, aText), "YOU DEALT");
-	char dealtHitsStr[32];
-	snprintf(dealtHitsStr, sizeof(dealtHitsStr), "%d HITS", g_HUDState.combatReport.hitsDealt);
-	ImVec2 dhSz = g_pFontSmall->CalcTextSizeA(g_pFontSmall->FontSize, FLT_MAX, 0.0f, dealtHitsStr);
-	drawList->AddText(g_pFontSmall, g_pFontSmall->FontSize, ImVec2(leftCardX + subCardW - dhSz.x - 10.0f * scale, bodyY + 8.0f * scale), IM_COL32(0, 245, 212, aText), dealtHitsStr);
-
-	// Large Damage Number
-	char dealtDmgStr[32];
-	snprintf(dealtDmgStr, sizeof(dealtDmgStr), "%d", g_HUDState.combatReport.dmgDealt);
-	ImFont* fHuge = g_pFontHugeBold ? g_pFontHugeBold : g_pFontMediumBold;
-	drawList->AddText(fHuge, fHuge->FontSize, ImVec2(leftCardX + 10.0f * scale, bodyY + 28.0f * scale), IM_COL32(255, 255, 255, aText), dealtDmgStr);
-	ImVec2 dDmgSz = fHuge->CalcTextSizeA(fHuge->FontSize, FLT_MAX, 0.0f, dealtDmgStr);
-	drawList->AddText(g_pFontTiny, g_pFontTiny->FontSize, ImVec2(leftCardX + 14.0f * scale + dDmgSz.x, bodyY + 48.0f * scale), IM_COL32(0, 245, 212, aText), "DMG");
-
-	// 4-Segmented Bar for Damage Dealt
-	float segAreaX = leftCardX + 10.0f * scale;
-	float segAreaY = bodyY + 82.0f * scale;
-	float segTotalW = subCardW - 20.0f * scale;
-	float segH = 7.0f * scale;
-	int numSegs = 4;
-	float segGap = 3.0f * scale;
-	float oneSegW = (segTotalW - segGap * (numSegs - 1)) / (float)numSegs;
-
-	float dealtFrac = (float)g_HUDState.combatReport.dmgDealt / 100.0f;
-	if (dealtFrac > 1.0f) dealtFrac = 1.0f;
-	for (int s = 0; s < numSegs; s++)
-	{
-		float sx = segAreaX + s * (oneSegW + segGap);
-		float segFracStart = (float)s / (float)numSegs;
-		ImU32 sCol = (dealtFrac > segFracStart) ? IM_COL32(0, 245, 212, aText) : IM_COL32(35, 45, 60, aBg);
-		drawList->AddRectFilled(ImVec2(sx, segAreaY), ImVec2(sx + oneSegW, segAreaY + segH), sCol, 1.5f * scale);
-	}
-
-	// RIGHT CARD: YOU TOOK (FATAL)
-	float rightCardX = cardX + cardW - subCardW - 16.0f * scale;
-	drawList->AddRectFilled(ImVec2(rightCardX, bodyY), ImVec2(rightCardX + subCardW, bodyY + subCardH), IM_COL32(26, 20, 28, aBg), 4.0f * scale);
-	drawList->AddRect(ImVec2(rightCardX, bodyY), ImVec2(rightCardX + subCardW, bodyY + subCardH), IM_COL32(255, 70, 85, (int)(alpha * 80)), 4.0f * scale);
-	drawList->AddLine(ImVec2(rightCardX + subCardW, bodyY), ImVec2(rightCardX + subCardW, bodyY + subCardH), IM_COL32(255, 70, 85, aText), 3.0f * scale);
-
-	// Card 2 Header: YOU TOOK + HITS
-	drawList->AddText(g_pFontSmall, g_pFontSmall->FontSize, ImVec2(rightCardX + 10.0f * scale, bodyY + 8.0f * scale), IM_COL32(255, 70, 85, aText), "YOU TOOK");
-	char takenHitsStr[32];
-	snprintf(takenHitsStr, sizeof(takenHitsStr), "%d HITS", g_HUDState.combatReport.hitsTaken);
-	ImVec2 thSz = g_pFontSmall->CalcTextSizeA(g_pFontSmall->FontSize, FLT_MAX, 0.0f, takenHitsStr);
-	drawList->AddText(g_pFontSmall, g_pFontSmall->FontSize, ImVec2(rightCardX + subCardW - thSz.x - 10.0f * scale, bodyY + 8.0f * scale), IM_COL32(255, 70, 85, aText), takenHitsStr);
-
-	// Large Damage Taken Number
-	char takenDmgStr[32];
-	snprintf(takenDmgStr, sizeof(takenDmgStr), "%d", g_HUDState.combatReport.dmgTaken);
-	drawList->AddText(fHuge, fHuge->FontSize, ImVec2(rightCardX + 10.0f * scale, bodyY + 28.0f * scale), IM_COL32(255, 80, 95, aText), takenDmgStr);
-	ImVec2 tDmgSz = fHuge->CalcTextSizeA(fHuge->FontSize, FLT_MAX, 0.0f, takenDmgStr);
-	drawList->AddText(g_pFontTiny, g_pFontTiny->FontSize, ImVec2(rightCardX + 14.0f * scale + tDmgSz.x, bodyY + 48.0f * scale), IM_COL32(255, 70, 85, aText), "FATAL");
-
-	// 4-Segmented Bar for Damage Taken
-	float rSegAreaX = rightCardX + 10.0f * scale;
-	float takenFrac = (float)g_HUDState.combatReport.dmgTaken / 100.0f;
-	if (takenFrac > 1.0f) takenFrac = 1.0f;
-	for (int s = 0; s < numSegs; s++)
-	{
-		float sx = rSegAreaX + s * (oneSegW + segGap);
-		float segFracStart = (float)s / (float)numSegs;
-		ImU32 sCol = (takenFrac > segFracStart) ? IM_COL32(255, 70, 85, aText) : IM_COL32(35, 45, 60, aBg);
-		drawList->AddRectFilled(ImVec2(sx, segAreaY), ImVec2(sx + oneSegW, segAreaY + segH), sCol, 1.5f * scale);
-	}
-
-	// Weapon Used & Headshot badge at bottom of right card
-	int origW = 48, origH = 16;
-	GLuint wpnTex = GetWeaponTexture(g_HUDState.combatReport.killerWeapon, &origW, &origH);
-	float kwH = 14.0f * scale;
-	float kwW = kwH * ((float)origW / (float)(origH > 0 ? origH : 16));
-	if (kwW > 50.0f * scale) kwW = 50.0f * scale;
-	float kwX = rightCardX + 10.0f * scale;
-	float kwY = bodyY + 93.0f * scale;
-
-	if (wpnTex)
-	{
-		drawList->AddImage((ImTextureID)(intptr_t)wpnTex, ImVec2(kwX, kwY), ImVec2(kwX + kwW, kwY + kwH), ImVec2(0,0), ImVec2(1,1), IM_COL32(255, 255, 255, aText));
-		kwX += kwW + 6.0f * scale;
-	}
-	else
-	{
-		drawList->AddText(g_pFontTiny, g_pFontTiny->FontSize, ImVec2(kwX, kwY), IM_COL32(220, 220, 220, aText), g_HUDState.combatReport.killerWeapon);
-		kwX += 50.0f * scale;
-	}
-
-	if (g_HUDState.combatReport.isHeadshot)
-	{
-		if (g_TexHeadshotVal)
-		{
-			drawList->AddImage((ImTextureID)(intptr_t)g_TexHeadshotVal, ImVec2(kwX, kwY - 1.0f * scale), ImVec2(kwX + kwH + 2.0f * scale, kwY + kwH + 1.0f * scale), ImVec2(0,0), ImVec2(1,1), IM_COL32(255, 70, 85, aText));
-		}
-		else
-		{
-			drawList->AddText(g_pFontTiny, g_pFontTiny->FontSize, ImVec2(kwX, kwY), IM_COL32(255, 70, 85, aText), "HEADSHOT");
-		}
-	}
-}
+// 6. COMBAT REPORT (defined below in Classic CS 1.6 VGUI2 Olive Green section)
 
 // 6.5. MODE & BOUNTY STATUS PILLS (VIP Bounty, Retake, Escalation)
 static void DrawModePillFrame(ImDrawList* drawList, float x, float y, float w, float h, float scale, ImU32 accentCol, ImU32 borderCol)
@@ -5418,6 +5209,344 @@ void DrawCS16MapVote(float screenW, float screenH, float curTime)
 		DrawCS16BevelBox(dl, tx0, ty0, tx0 + tw, ty0 + th, CS16Col::BgTitle, false, s);
 		dl->AddRect(ImVec2(tx0, ty0), ImVec2(tx0 + tw, ty0 + th), CS16Col::BorderGoldSoft, 0.0f, 0, 1.0f);
 		dl->AddText(fSmall, fSmall->FontSize, ImVec2(floorf(tx0 + 7.0f * s), floorf(ty0 + 4.0f * s)), CS16Col::TextLocal, tooltipText);
+	}
+}
+
+// =========================================================================
+// Classic CS 1.6 VGUI2 Olive Green Combat Report (Death / Killer Card)
+// Matches DrawCS16MapVote and DrawCS2MatchScoreboard palette & bevels
+// =========================================================================
+static inline ImU32 CS16ScaleAlpha(ImU32 col, float alpha)
+{
+	if (alpha >= 0.999f) return col;
+	if (alpha <= 0.0f) return (col & 0x00FFFFFFu);
+	unsigned int a = (col >> 24) & 0xFFu;
+	unsigned int na = (unsigned int)((float)a * alpha);
+	if (na > 255u) na = 255u;
+	return (col & 0x00FFFFFFu) | (na << 24);
+}
+
+static void DrawCS16BevelBoxA(ImDrawList* dl, float x0, float y0, float x1, float y1, ImU32 fillCol, bool sunken, float s, float alpha)
+{
+	x0 = floorf(x0); y0 = floorf(y0);
+	x1 = floorf(x1); y1 = floorf(y1);
+	float t = (s >= 1.45f) ? 2.0f : 1.0f;
+
+	if ((fillCol >> 24) > 0)
+		dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y1), CS16ScaleAlpha(fillCol, alpha));
+
+	ImU32 topLeft  = CS16ScaleAlpha(sunken ? CS16Col::BorderDark   : CS16Col::BorderBright, alpha);
+	ImU32 botRight = CS16ScaleAlpha(sunken ? CS16Col::BorderBright : CS16Col::BorderDark, alpha);
+
+	dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y0 + t), topLeft);
+	dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x0 + t, y1), topLeft);
+	dl->AddRectFilled(ImVec2(x0, y1 - t), ImVec2(x1, y1), botRight);
+	dl->AddRectFilled(ImVec2(x1 - t, y0), ImVec2(x1, y1), botRight);
+}
+
+static const char* NormalizeWeaponIconName(const char* rawWpn)
+{
+	if (!rawWpn || !rawWpn[0]) return "";
+	const char* w = rawWpn;
+	if (strncmp(w, "weapon_", 7) == 0) w += 7;
+	if (stricmp(w, "hegrenade") == 0 || stricmp(w, "he") == 0) return "grenade";
+	if (stricmp(w, "mp5") == 0) return "mp5navy";
+	if (stricmp(w, "weapon") == 0 || stricmp(w, "world") == 0 || stricmp(w, "worldspawn") == 0) return "skull";
+	return w;
+}
+
+static void DrawCS16FlatBar(ImDrawList* dl, float x0, float y0, float x1, float y1, float frac, ImU32 fillCol, float alpha)
+{
+	if (frac < 0.0f) frac = 0.0f;
+	if (frac > 1.0f) frac = 1.0f;
+
+	x0 = floorf(x0); y0 = floorf(y0);
+	x1 = floorf(x1); y1 = floorf(y1);
+
+	dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y1), CS16ScaleAlpha(IM_COL32(34, 40, 30, 255), alpha));
+	float innerW = (x1 - x0) - 2.0f;
+	float fillW = floorf(innerW * frac);
+	if (fillW > 0.0f)
+		dl->AddRectFilled(ImVec2(x0 + 1.0f, y0 + 1.0f), ImVec2(x0 + 1.0f + fillW, y1 - 1.0f), CS16ScaleAlpha(fillCol, alpha));
+	dl->AddRect(ImVec2(x0, y0), ImVec2(x1, y1), CS16ScaleAlpha(CS16Col::BorderOuter, alpha), 0.0f, 0, 1.0f);
+}
+
+static void DrawCombatReport(ImDrawList* drawList, float screenW, float screenH, float scale, float curTime)
+{
+	(void)scale;
+
+	if (!vh_combatreport || vh_combatreport->value <= 0.0f)
+		return;
+
+	if (!g_HUDState.combatReport.active)
+		return;
+
+	if (!vh_combatreport_time && gEngfuncs.pfnGetCvarPointer)
+		vh_combatreport_time = gEngfuncs.pfnGetCvarPointer("vh_combatreport_time");
+
+	float duration = (vh_combatreport_time && vh_combatreport_time->value > 0.5f) ? vh_combatreport_time->value : g_HUDState.combatReport.duration;
+	if (duration <= 0.5f) duration = 6.0f;
+
+	float age = curTime - g_HUDState.combatReport.showTime;
+	if (age < 0.0f || age >= duration)
+	{
+		g_HUDState.combatReport.active = false;
+		return;
+	}
+
+	// Smooth fade-in (0.18s) and fade-out (0.65s)
+	float alpha = 1.0f;
+	if (age < 0.18f)
+		alpha = age / 0.18f;
+	else if (age > duration - 0.65f)
+		alpha = (duration - age) / 0.65f;
+
+	if (alpha <= 0.01f)
+		return;
+
+	float remain = duration - age;
+	if (remain < 0.0f) remain = 0.0f;
+	float timeFrac = (duration > 0.0f) ? (remain / duration) : 0.0f;
+
+	const ValorantCombatReport& cr = g_HUDState.combatReport;
+	float s = GetScoreboardScale(screenH);
+	float t = (s >= 1.45f) ? 2.0f : 1.0f;
+
+	ImFont* fHeader  = g_pFontSBHeader  ? g_pFontSBHeader  : (g_pFontCS2Header ? g_pFontCS2Header : g_pFontSmall);
+	ImFont* fRowBold = g_pFontSBRowBold ? g_pFontSBRowBold : (g_pFontCS2Digits ? g_pFontCS2Digits : g_pFontMediumBold);
+	ImFont* fSmall   = g_pFontSBSmall   ? g_pFontSBSmall   : (g_pFontCS2Sub    ? g_pFontCS2Sub    : g_pFontSmall);
+	ImFont* fNum     = g_pFontSBNum     ? g_pFontSBNum     : (g_pFontEndBigNum ? g_pFontEndBigNum : fRowBold);
+
+	// 1. Lightweight CS 1.6 VGUI2 Olive Card (no title bar, no footer, no armor)
+	float maxW = screenW - 36.0f * s;
+	float panelW = floorf(460.0f * s);
+	if (panelW > maxW) panelW = floorf(maxW);
+
+	float pad      = floorf(10.0f * s);
+	float topRowH  = floorf(26.0f * s);
+	float rowGap   = floorf(6.0f * s);
+	float statBoxH = floorf(74.0f * s);
+	float timerH   = floorf(2.0f * s);
+	float panelH   = floorf(pad + topRowH + rowGap + statBoxH + pad + timerH);
+
+	float panelX = floorf((screenW - panelW) * 0.5f);
+	float panelY = floorf(screenH * 0.5f + (vh_combatreport_pos_y ? vh_combatreport_pos_y->value : 40.0f) * s);
+	if (panelY + panelH > screenH - 16.0f * s) panelY = floorf(screenH - panelH - 16.0f * s);
+	if (panelY < 16.0f * s) panelY = floorf(16.0f * s);
+
+	// 2. Drop Shadow + 1px Dark Outline + Raised Olive Panel
+	drawList->AddRectFilled(
+		ImVec2(panelX + floorf(3.0f * s), panelY + floorf(4.0f * s)),
+		ImVec2(panelX + panelW + floorf(3.0f * s), panelY + panelH + floorf(4.0f * s)),
+		CS16ScaleAlpha(IM_COL32(0, 0, 0, 130), alpha));
+	drawList->AddRect(
+		ImVec2(panelX - 1.0f, panelY - 1.0f),
+		ImVec2(panelX + panelW + 1.0f, panelY + panelH + 1.0f),
+		CS16ScaleAlpha(CS16Col::BorderOuter, alpha), 0.0f, 0, 1.0f);
+	DrawCS16BevelBoxA(drawList, panelX, panelY, panelX + panelW, panelY + panelH, CS16Col::BgPanel, false, s, alpha);
+
+	float contentX = panelX + pad;
+	float contentW = panelW - pad * 2.0f;
+
+	// 3. Top Row (directly on panel): [Avatar] KillerName          [====] 100 HP
+	float topY = panelY + pad;
+	float topCenterY = topY + topRowH * 0.5f;
+	float rightBoundX = contentX + contentW - floorf(2.0f * s);
+
+	int enemyHp = (cr.killerRemainingHp < 0) ? 0 : cr.killerRemainingHp;
+	if (vh_combatreport_show_enemy_hp && vh_combatreport_show_enemy_hp->value > 0.0f && fHeader)
+	{
+		char hpStr[24];
+		snprintf(hpStr, sizeof(hpStr), "%d HP", enemyHp);
+		ImVec2 hpSz = fHeader->CalcTextSizeA(fHeader->FontSize, FLT_MAX, 0.0f, hpStr);
+		ImU32 hpCol = (enemyHp <= 0)  ? CS16Col::TextMuted :
+		              (enemyHp <= 25) ? IM_COL32(228, 122, 104, 255) :
+		              (enemyHp <= 50) ? CS16Col::TextGold :
+		                                CS16Col::TextKDGood;
+
+		float hpTextX = floorf(rightBoundX - hpSz.x);
+		drawList->AddText(fHeader, fHeader->FontSize, ImVec2(hpTextX + 1.0f, floorf(topCenterY - hpSz.y * 0.5f) + 1.0f),
+			CS16ScaleAlpha(IM_COL32(16, 20, 12, 170), alpha), hpStr);
+		drawList->AddText(fHeader, fHeader->FontSize, ImVec2(hpTextX, floorf(topCenterY - hpSz.y * 0.5f)),
+			CS16ScaleAlpha(hpCol, alpha), hpStr);
+
+		float miniBarW = floorf(42.0f * s);
+		float miniBarH = floorf(6.0f * s);
+		float mbX1 = hpTextX - floorf(7.0f * s);
+		float mbX0 = mbX1 - miniBarW;
+		float mbY0 = floorf(topCenterY - miniBarH * 0.5f);
+		DrawCS16FlatBar(drawList, mbX0, mbY0, mbX1, mbY0 + miniBarH, (float)enemyHp / 100.0f, hpCol, alpha);
+
+		rightBoundX = mbX0 - floorf(10.0f * s);
+	}
+
+	float curLeftX = contentX + floorf(2.0f * s);
+	if (cr.killerId >= 1 && cr.killerId < MAX_PLAYERS)
+	{
+		bool isBotDetected = false;
+		GLuint avTex = ValorantHUD_GetPlayerAvatar(cr.killerId, &isBotDetected);
+		if (avTex != 0 && !isBotDetected && !ValorantHUD_IsPlayerBot(cr.killerId))
+		{
+			float avSz = floorf(21.0f * s);
+			float avY = floorf(topCenterY - avSz * 0.5f);
+			drawList->AddImage((ImTextureID)(intptr_t)avTex,
+				ImVec2(curLeftX, avY), ImVec2(curLeftX + avSz, avY + avSz),
+				ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f), CS16ScaleAlpha(IM_COL32(255, 255, 255, 255), alpha));
+			drawList->AddRect(ImVec2(curLeftX, avY), ImVec2(curLeftX + avSz, avY + avSz),
+				CS16ScaleAlpha(CS16Col::BorderGoldSoft, alpha), 0.0f, 0, 1.0f);
+			curLeftX += avSz + floorf(8.0f * s);
+		}
+	}
+
+	if (fRowBold)
+	{
+		char dispKiller[64];
+		strncpy(dispKiller, cr.killerName[0] ? cr.killerName : "Неизвестный", sizeof(dispKiller) - 1);
+		dispKiller[sizeof(dispKiller) - 1] = '\0';
+		TruncateTextUTF8(fRowBold, fRowBold->FontSize, dispKiller, sizeof(dispKiller), rightBoundX - curLeftX);
+		float ny = floorf(topCenterY - fRowBold->FontSize * 0.5f);
+		drawList->AddText(fRowBold, fRowBold->FontSize, ImVec2(curLeftX + 1.0f, ny + 1.0f),
+			CS16ScaleAlpha(IM_COL32(16, 20, 12, 185), alpha), dispKiller);
+		drawList->AddText(fRowBold, fRowBold->FontSize, ImVec2(curLeftX, ny),
+			CS16ScaleAlpha(CS16Col::TextLocal, alpha), dispKiller);
+	}
+
+	// 4. Two Clean Sunken Damage Boxes
+	float boxesY = topY + topRowH + rowGap;
+	float boxGap = floorf(8.0f * s);
+	float boxW = floorf((contentW - boxGap) * 0.5f);
+	float leftX = contentX;
+	float rightX = contentX + contentW - boxW;
+	float boxPadX = floorf(11.0f * s);
+	float barH = floorf(6.0f * s);
+	float barY0 = boxesY + statBoxH - floorf(15.0f * s);
+	float barY1 = barY0 + barH;
+
+	const ImU32 colDealtAccent = IM_COL32(138, 214, 118, 255);
+	const ImU32 colDealtText   = IM_COL32(156, 228, 128, 255);
+	const ImU32 colTakenAccent = IM_COL32(198,  92,  76, 255);
+	const ImU32 colTakenText   = IM_COL32(236, 134, 116, 255);
+
+	// 4a. LEFT BOX: ВЫ НАНЕСЛИ
+	DrawCS16BevelBoxA(drawList, leftX, boxesY, leftX + boxW, boxesY + statBoxH, CS16Col::BgList, true, s, alpha);
+	drawList->AddRectFilled(
+		ImVec2(leftX + t, boxesY + t),
+		ImVec2(leftX + boxW - t, boxesY + t + floorf(2.0f * s)),
+		CS16ScaleAlpha((cr.dmgDealt > 0) ? colDealtAccent : CS16Col::BorderDark, alpha));
+
+	if (fHeader)
+	{
+		drawList->AddText(fHeader, fHeader->FontSize, ImVec2(leftX + boxPadX, floorf(boxesY + 8.0f * s)),
+			CS16ScaleAlpha((cr.dmgDealt > 0) ? colDealtText : CS16Col::TextMuted, alpha), "ВЫ НАНЕСЛИ");
+	}
+	if (fSmall)
+	{
+		char dealtHitsStr[24];
+		snprintf(dealtHitsStr, sizeof(dealtHitsStr), "%d поп.", cr.hitsDealt > 0 ? cr.hitsDealt : 0);
+		DrawTextRight(drawList, fSmall, fSmall->FontSize, leftX + boxW - boxPadX, floorf(boxesY + 8.0f * s),
+			CS16ScaleAlpha(CS16Col::TextMuted, alpha), dealtHitsStr);
+	}
+	if (fNum)
+	{
+		char dealtDmgStr[24];
+		snprintf(dealtDmgStr, sizeof(dealtDmgStr), "%d", cr.dmgDealt > 0 ? cr.dmgDealt : 0);
+		float numY = floorf(boxesY + 26.0f * s);
+		ImU32 numCol = (cr.dmgDealt > 0) ? CS16Col::TextMain : CS16Col::TextDim;
+		drawList->AddText(fNum, fNum->FontSize, ImVec2(leftX + boxPadX + 1.0f, numY + 1.0f),
+			CS16ScaleAlpha(IM_COL32(16, 20, 12, 185), alpha), dealtDmgStr);
+		drawList->AddText(fNum, fNum->FontSize, ImVec2(leftX + boxPadX, numY),
+			CS16ScaleAlpha(numCol, alpha), dealtDmgStr);
+	}
+	DrawCS16FlatBar(drawList, leftX + boxPadX, barY0, leftX + boxW - boxPadX, barY1,
+		(float)cr.dmgDealt / 100.0f, colDealtAccent, alpha);
+
+	// 4b. RIGHT BOX: ВАМ НАНЕСЛИ (+ clean weapon & headshot icons beside the number)
+	DrawCS16BevelBoxA(drawList, rightX, boxesY, rightX + boxW, boxesY + statBoxH, CS16Col::BgList, true, s, alpha);
+	drawList->AddRectFilled(
+		ImVec2(rightX + t, boxesY + t),
+		ImVec2(rightX + boxW - t, boxesY + t + floorf(2.0f * s)),
+		CS16ScaleAlpha(colTakenAccent, alpha));
+
+	if (fHeader)
+	{
+		drawList->AddText(fHeader, fHeader->FontSize, ImVec2(rightX + boxPadX, floorf(boxesY + 8.0f * s)),
+			CS16ScaleAlpha(colTakenText, alpha), "ВАМ НАНЕСЛИ");
+	}
+	if (fSmall)
+	{
+		char takenHitsStr[24];
+		snprintf(takenHitsStr, sizeof(takenHitsStr), "%d поп.", cr.hitsTaken > 0 ? cr.hitsTaken : 0);
+		DrawTextRight(drawList, fSmall, fSmall->FontSize, rightX + boxW - boxPadX, floorf(boxesY + 8.0f * s),
+			CS16ScaleAlpha(CS16Col::TextMuted, alpha), takenHitsStr);
+	}
+
+	float numRightEndX = rightX + boxPadX;
+	float iconCenterY = floorf(boxesY + 41.0f * s);
+	if (fNum)
+	{
+		char takenDmgStr[24];
+		snprintf(takenDmgStr, sizeof(takenDmgStr), "%d", cr.dmgTaken > 0 ? cr.dmgTaken : 0);
+		float numY = floorf(boxesY + 26.0f * s);
+		drawList->AddText(fNum, fNum->FontSize, ImVec2(rightX + boxPadX + 1.0f, numY + 1.0f),
+			CS16ScaleAlpha(IM_COL32(16, 20, 12, 185), alpha), takenDmgStr);
+		drawList->AddText(fNum, fNum->FontSize, ImVec2(rightX + boxPadX, numY),
+			CS16ScaleAlpha(colTakenText, alpha), takenDmgStr);
+		ImVec2 tsz = fNum->CalcTextSizeA(fNum->FontSize, FLT_MAX, 0.0f, takenDmgStr);
+		numRightEndX = rightX + boxPadX + tsz.x + floorf(8.0f * s);
+		iconCenterY = floorf(numY + tsz.y * 0.54f);
+	}
+
+	// Compact weapon silhouette + classic headshot icon right-aligned in the right box
+	float ix = rightX + boxW - boxPadX;
+	if (cr.isHeadshot)
+	{
+		int hoW = 36, hoH = 16;
+		GLuint hsTex = GetWeaponTexture("headshot", &hoW, &hoH);
+		if (hsTex && hoH > 0)
+		{
+			float hsH = floorf(15.0f * s);
+			float hsW = floorf(hsH * ((float)hoW / (float)hoH));
+			if (hsW > floorf(36.0f * s)) hsW = floorf(36.0f * s);
+			if (ix - hsW >= numRightEndX)
+			{
+				ix -= hsW;
+				float hy = floorf(iconCenterY - hsH * 0.5f);
+				drawList->AddImage((ImTextureID)(intptr_t)hsTex,
+					ImVec2(ix, hy), ImVec2(ix + hsW, hy + hsH),
+					ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f), CS16ScaleAlpha(CS16Col::TextGold, alpha));
+				ix -= floorf(6.0f * s);
+			}
+		}
+	}
+
+	const char* normWpn = NormalizeWeaponIconName(cr.killerWeapon);
+	int origW = 48, origH = 16;
+	GLuint wpnTex = normWpn[0] ? GetWeaponTexture(normWpn, &origW, &origH) : 0;
+	if (wpnTex && origH > 0)
+	{
+		float kwH = floorf(16.0f * s);
+		float kwW = floorf(kwH * ((float)origW / (float)origH));
+		if (kwW > floorf(52.0f * s)) kwW = floorf(52.0f * s);
+		if (ix - kwW >= numRightEndX)
+		{
+			ix -= kwW;
+			float kwY = floorf(iconCenterY - kwH * 0.5f);
+			drawList->AddImage((ImTextureID)(intptr_t)wpnTex,
+				ImVec2(ix, kwY), ImVec2(ix + kwW, kwY + kwH),
+				ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f), CS16ScaleAlpha(CS16Col::TextMain, alpha));
+		}
+	}
+
+	// 5. Thin Gold Lifetime Strip along the very bottom inner edge
+	float tBarY0 = panelY + panelH - t - timerH;
+	float tBarFullW = (panelW - t * 2.0f);
+	float tFillW = floorf(tBarFullW * timeFrac);
+	drawList->AddRectFilled(ImVec2(panelX + t, tBarY0), ImVec2(panelX + panelW - t, tBarY0 + timerH),
+		CS16ScaleAlpha(IM_COL32(34, 40, 30, 180), alpha));
+	if (tFillW > 0.0f)
+	{
+		drawList->AddRectFilled(ImVec2(panelX + t, tBarY0), ImVec2(panelX + t + tFillW, tBarY0 + timerH),
+			CS16ScaleAlpha(CS16Col::BorderGold, alpha));
 	}
 }
 
