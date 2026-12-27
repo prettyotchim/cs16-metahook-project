@@ -1071,6 +1071,20 @@ public fw_ItemDeploy_Post(ent) {
         set_pev(id, pev_viewmodel2, szPath);
         send_skin_paint(id, szWpn, szSkin);
     }
+
+    // Match AWP scope unlock time to csgo_v21 draw animation end (30 / 28.0 = 1.0714s).
+    // Keep m_flNextPrimaryAttack (offset 46) at vanilla 1.45s so fire rate stays unchanged.
+    if (iId == CSW_AWP && szSkin[0]) {
+        new szBaseSkin[64];
+        ExtractSkinBaseFolder(szSkin, szBaseSkin, charsmax(szBaseSkin));
+        if (equali(szBaseSkin, "csgo_v21")) {
+            new Float:flNextAtk = get_pdata_float(id, 83, 5); // m_flNextAttack
+            if (flNextAtk > 1.0714 && flNextAtk <= 1.5) {
+                set_pdata_float(id, 83, 1.0714, 5);   // m_flNextAttack
+                set_pdata_float(ent, 47, 1.0714, 4);  // m_flNextSecondaryAttack
+            }
+        }
+    }
     return HAM_IGNORED;
 }
 
