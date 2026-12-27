@@ -1,7 +1,7 @@
 # Counter-Strike 1.6 (MetaHookSv + ReHLDS + CSLDR) — Единый контекст проекта
 
 > **Назначение:** единая актуальная точка правды по архитектуре, файловой системе, плагинам, шейдерам, сборке, запуску и Git/GitHub-процессу. Заменяет устаревшие `README_CLIENT.md`, `amxmodx/CONTEXT.md`, `amxmodx/METAHOOK_CONTEXT.md`, `amxmodx/README.md`, `metahook/PROJECT.md`, `metahook/SHADER_CONTEXT.md` и `spec_xray_skeleton_prompt.md`.
-> **Актуально на:** 2026-12-26 (`main`, публичный репозиторий `v1.0.0` + High-Ping Optimization).
+> **Актуально на:** 2026-12-27 (`main`, публичный репозиторий `v1.0.0` + High-Ping Optimization + `spec_xray` phantom fix).
 
 ---
 
@@ -72,7 +72,7 @@
    - `world_weather.{h,cpp}` & `world_weather_audio.{h,cpp}`: 4-слойные post-sky цилиндрические оболочки дождя/снега с тестом по `g_uiSceneDepthTex`, top-down `96x96 GL_RG32F` карта крыш (`PM_STUDIO_IGNORE`), грозовое небо/молнии/снежный покров (`wm_weather_atmosphere`), капли на линзе, WinMM ambient audio.
    - `world_dust.{h,cpp}`: зимний ретекстур Dust2 (`winter_dust`, `cstrike/metahook/textures/dust/`).
 3. **`valorant_hud.dll`** — Valorant Ribbon HUD, киллфид с аватарками Steam, Combat Report, CS2-style End-of-Match Top-5 lineup с Mixamo-эмоциями (`valorant_endscreen.cpp` читает только `cstrike/metahook/emotes.bin`, при анимации ставит `studio_fastpath` на паузу). В `valorant_render.cpp` пути разрешаются относительно `GetModuleFileNameA(NULL, ...)` (без хардкода `C:\Program Files (x86)\...`).
-4. **`spec_xray.dll`** — Spectator/Caster X-Ray (3D OBB, кости скелета, хитбоксы головы, трассировочные лучи, 3D studio preview для `master_menu`).
+4. **`spec_xray.dll`** — Spectator/Caster X-Ray (3D OBB, кости скелета, хитбоксы головы, трассировочные лучи, 3D studio preview для `master_menu`; фильтрация устаревших PVS-сущностей по свежести `messagenum`, защита от фантомов при респавне вне PVS и от ложной процедурной ходьбы ног).
 5. **`crosshair.dll`** — Кастомный прицел, Follow Recoil (приоритет мгновенного клиентского `punchangle`, `TR:` fallback), RGB Chroma, floating damage counter.
 6. **`map_menu.dll`** — Быстрое меню карт (клавиша `M`, `map_menu.ini`).
 7. **`frametime.dll`** — Сглаженный график FPS/ms + 1ms таймер Windows.

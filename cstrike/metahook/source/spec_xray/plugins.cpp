@@ -401,7 +401,7 @@ int HUD_AddEntity(int type, struct cl_entity_s *ent, const char *modelname)
 			bool bAllowPvsBypass = (!spec_xray_unblock_pvs || spec_xray_unblock_pvs->value > 0.0f);
 			bool bEndScreenKeepPvs = SpecXRay_IsEndScreenActive() && (spec_xray && spec_xray->value > 0.0f);
 			if (bAllowPvsBypass && (SpecXRay_IsActive() || bEndScreenKeepPvs || (spec_xray_glow && spec_xray_glow->value > 0.0f)) &&
-			    SpecXRay_IsPlayerAliveAndFresh(ent->index, ent, false))
+			    SpecXRay_IsPlayerAliveAndFresh(ent->index, ent, true))
 			{
 				return 1;
 			}

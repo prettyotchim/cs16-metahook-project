@@ -4,8 +4,8 @@
 
 > **Важно:** репозиторий хранит лёгкий runtime/код/конфиги (`~108 МБ`). Тяжёлые ассеты (29 карт + 3 арены Escalation, скины, текстуры, звуки, skyboxes — **749 файлов**, ~257 МБ в zip) упакованы в Release-архив **`cs16-assets-v1.zip`**, чтобы репозиторий оставался быстрым и не упирался в лимиты Git LFS.
 
-> **Последнее обновление (2026-12-26) — Оптимизация под высокий пинг (120–220 мс):**
-> Если у вас **уже установлена** эта сборка (и/или работает Docker-сервер), перекачивать `cs16-assets-v1.zip` и пересобирать Docker-образ **не нужно**. См. готовый чеклист обновления в [разделе 4.1](#41-обновление-уже-установленного-сервера-и-клиента-для-ai-агента) и [server_docker/README_SERVER.md](server_docker/README_SERVER.md).
+> **Последнее обновление (2026-12-27) — Фикс фантомного ВХ (`spec_xray.dll`):**
+> Исправлены фантомные статичные/«бегущие на месте» рамки и скелеты в мультиплеере. Фикс **только клиентский** — сервер и Docker-образ обновлять не нужно, перекачивать `cs16-assets-v1.zip` не нужно. Игрокам достаточно обновиться (`git pull` + `Unblock-File` на `cstrike/metahook/plugins/spec_xray.dll`). См. [раздел 4.1](#41-обновление-уже-установленного-сервера-и-клиента-для-ai-агента) и [server_docker/README_SERVER.md](server_docker/README_SERVER.md).
 
 ---
 
@@ -106,7 +106,11 @@ MetaHookSv и клиентские `.dll` собраны под Windows, поэ�
 
 Если у пользователя **уже установлена** сборка и/или запущен Linux Docker-сервер (`cs16-assets-v1.zip` уже распакован), перекачивать ассеты и заново ставить CSLDR **не нужно**:
 
-1. **Что именно обновилось (2026-12-26, оптимизация под высокий пинг 120–220 мс):**
+1. **Что именно обновилось:**
+   - **2026-12-27 — Фикс фантомного ВХ (только клиент, сервер трогать не нужно):**
+     - `cstrike/metahook/plugins/spec_xray.dll` (+ исходники `cstrike/metahook/source/spec_xray/{plugins.cpp,spec_xray.cpp}`): фильтрация устаревших PVS-сущностей по актуальному `messagenum`, защита от воскрешения старой позиции при респавне вне PVS, отключение ложной ходьбы ног по `gaitsequence` и очистка пустых слотов.
+     - На сервере ничего менять не нужно (`caster_pvs_unblock` остаётся `1` — честный режим; значение `2` нужно только если намеренно хотите полный ВХ по всей карте для живых игроков, см. `server_docker/README_SERVER.md`).
+   - **2026-12-26 — Оптимизация под высокий пинг 120–220 мс:**
    - **Клиент (Windows / Proton):**
      - `cstrike/metahook/plugins/master_menu.dll` (+ исходники `cstrike/metahook/source/master_menu/`): синхронное предсказание авто-bhop в `HUD_PlayerMove`, умный выбор оружия (`mm_smart_primary` / `mm_smart_secondary` / `mm_smart_knife`), мгновенный `Optimistic Weapon Switch`, плавная очередь синка при входе, подвкладка **Настройки → Сеть** (`Ping`/`Loss`, пресет `100–220 мс`, переключатели `mm_bhop_predict`, `mm_opt_weapon_switch`, тестовый `gl_lowlatency`).
      - `cstrike/metahook/plugins/crosshair.dll` (+ `crosshair.cpp`): Follow Recoil по мгновенному клиентскому `punchangle`.
@@ -121,7 +125,7 @@ MetaHookSv и клиентские `.dll` собраны под Windows, поэ�
    - Настройки и сохранения сервера: `CS_RCON_PASSWORD` / `CS_PORT` / `CS_MAP` в `server_docker/docker-compose.yml` и папку `server_docker/data/vault/`.
    - Корневой `steam_api.dll` и ветку Steam CS 1.6 (только HL25, не `steam_legacy`).
 3. **Команды обновления:**
-   - **Клиент (Windows):** `git pull` (или скопировать указанные `master_menu.dll`, `crosshair.dll`, `userconfig.cfg`, `game.cfg`, `server.cfg` и 10 `.amxx`) → выполнить `Unblock-File` на обновлённых `.dll` (подпись обязана оставаться `NotSigned`).
+   - **Клиент (Windows):** `git pull` (или скопировать обновлённые `.dll`, в т. ч. `spec_xray.dll`, `master_menu.dll`, `crosshair.dll`, а при обновлении со старой версии — `userconfig.cfg`, `game.cfg`, `server.cfg` и 10 `.amxx`) → выполнить `Unblock-File` на обновлённых `.dll` (подпись обязана оставаться `NotSigned`).
    - **Сервер (Linux Docker):** см. пошаговые шаги и команды проверки `sv_lan`, `sv_enablebunnyhopping`, `mp_infinite_ammo`, `stats` (`CS_PINGBOOST=3` vs `2`) в [server_docker/README_SERVER.md](server_docker/README_SERVER.md).
 
 ---

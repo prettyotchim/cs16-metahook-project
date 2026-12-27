@@ -495,6 +495,36 @@ struct PlayerBoneCache
 static PlayerBoneCache g_PlayerBones[MAX_PLAYERS] = { 0 };
 static int g_SkeletonFrameCount = 1;
 static int g_BoneCaptureCount = 0;   // diagnostic: how many times CapturePlayerBones was called
+static int g_iSnapMsgCacheFrame = -1;
+static int g_iSnapMsgCacheValue = 0;
+
+static int SpecXRay_GetCurrentSnapshotMsg(void)
+{
+	cl_entity_t *pLocal = gEngfuncs.GetLocalPlayer ? gEngfuncs.GetLocalPlayer() : NULL;
+	int localMsg = (SpecXRay_IsValidUserPtr(pLocal) && pLocal->curstate.messagenum > 0) ? pLocal->curstate.messagenum : 0;
+
+	if (g_iSnapMsgCacheFrame == g_SkeletonFrameCount && g_iSnapMsgCacheValue > 0 && localMsg <= g_iSnapMsgCacheValue)
+		return g_iSnapMsgCacheValue;
+
+	int curMsg = localMsg;
+	if (gEngfuncs.GetEntityByIndex)
+	{
+		int maxClients = gEngfuncs.GetMaxClients ? gEngfuncs.GetMaxClients() : 32;
+		if (maxClients > 32) maxClients = 32;
+		for (int idx = 1; idx <= maxClients; idx++)
+		{
+			cl_entity_t *pOther = gEngfuncs.GetEntityByIndex(idx);
+			if (SpecXRay_IsValidUserPtr(pOther) && pOther->curstate.messagenum > curMsg)
+			{
+				curMsg = pOther->curstate.messagenum;
+			}
+		}
+	}
+
+	g_iSnapMsgCacheFrame = g_SkeletonFrameCount;
+	g_iSnapMsgCacheValue = curMsg;
+	return curMsg;
+}
 
 // Per-frame BSP wall occlusion cache for each player (with visibility hysteresis & temporal query reuse)
 struct PlayerOcclusionCache
@@ -1153,21 +1183,23 @@ static int __MsgFunc_ScoreAttrib(const char *pszName, int iSize, void *pbuf)
 			{
 				g_Players[idx].health = 0;
 				cl_entity_t *pEnt = gEngfuncs.GetEntityByIndex ? gEngfuncs.GetEntityByIndex(idx) : NULL;
-				cl_entity_t *pLoc = gEngfuncs.GetLocalPlayer ? gEngfuncs.GetLocalPlayer() : NULL;
-				int snapMsg = (pEnt && pEnt->curstate.messagenum > 0) ? pEnt->curstate.messagenum :
-				              ((pLoc && pLoc->curstate.messagenum > 0) ? pLoc->curstate.messagenum : 0);
+				int snapMsg = SpecXRay_GetCurrentSnapshotMsg();
+				if (SpecXRay_IsValidUserPtr(pEnt) && pEnt->curstate.messagenum > snapMsg)
+					snapMsg = pEnt->curstate.messagenum;
 				g_Players[idx].deadAtMessageNum = snapMsg;
 				g_PlayerBones[idx].valid = false;
 				g_PlayerBones[idx].head.valid = false;
 			}
-			else
+			else if (bWasDead)
 			{
-				g_Players[idx].deadAtMessageNum = 0;
-				if (bWasDead && g_Players[idx].health <= 0)
+				// Keep deadAtMessageNum until a genuinely newer snapshot arrives so a player
+				// respawning outside PVS never resurrects their stale pre-death entity state.
+				if (g_Players[idx].health <= 0)
 				{
-					// Newly respawned alive player: reset health baseline
 					g_Players[idx].health = 100;
 				}
+				g_PlayerBones[idx].valid = false;
+				g_PlayerBones[idx].head.valid = false;
 			}
 		}
 	}
@@ -1486,6 +1518,8 @@ void SpecXRay_VidInit(void)
 	memset(g_PlayerOcclusionCache, 0, sizeof(g_PlayerOcclusionCache));
 	g_bViewProjValid = false;
 	g_iViewProjFrame = -1;
+	g_iSnapMsgCacheFrame = -1;
+	g_iSnapMsgCacheValue = 0;
 	g_ModelBoneCacheCount = 0;
 	g_bTPWasActive = false;
 	s_iLastSyncedPvs = -1;
@@ -1536,6 +1570,8 @@ void SpecXRay_Reset(void)
 	memset(g_PlayerOcclusionCache, 0, sizeof(g_PlayerOcclusionCache));
 	g_bViewProjValid = false;
 	g_iViewProjFrame = -1;
+	g_iSnapMsgCacheFrame = -1;
+	g_iSnapMsgCacheValue = 0;
 	g_ModelBoneCacheCount = 0;
 	g_SkeletonFrameCount = 1;
 	g_bTPWasActive = false;
@@ -3252,8 +3288,7 @@ bool SpecXRay_IsPlayerAliveAndFresh(int playerIndex, struct cl_entity_s *pEnt, b
 	if (pEnt->curstate.solid == 0 || (pEnt->model == NULL && pEnt->curstate.modelindex == 0) || (pEnt->curstate.effects & 128))
 		return false;
 
-	cl_entity_t *pLocal = gEngfuncs.GetLocalPlayer ? gEngfuncs.GetLocalPlayer() : NULL;
-	int localMsg = (pLocal && pLocal->curstate.messagenum > 0) ? pLocal->curstate.messagenum : 0;
+	int curSnapMsg = SpecXRay_GetCurrentSnapshotMsg();
 	int entMsg = pEnt->curstate.messagenum;
 
 	// Authoritative ScoreAttrib check: never render dead/silent-killed players from frozen client entity state
@@ -3261,19 +3296,26 @@ bool SpecXRay_IsPlayerAliveAndFresh(int playerIndex, struct cl_entity_s *pEnt, b
 	{
 		if (!g_Players[playerIndex].alive)
 			return false;
-		if (g_Players[playerIndex].deadAtMessageNum > 0 && entMsg > 0 && entMsg <= g_Players[playerIndex].deadAtMessageNum)
-			return false;
+		if (g_Players[playerIndex].deadAtMessageNum > 0)
+		{
+			if (entMsg <= 0 || entMsg <= g_Players[playerIndex].deadAtMessageNum)
+				return false;
+			g_Players[playerIndex].deadAtMessageNum = 0;
+		}
 	}
-	else if (localMsg > 0)
+	else if (curSnapMsg > 0)
 	{
 		// Before first ScoreAttrib arrives for this slot, only accept live current-snapshot entities
-		if (entMsg <= 0 || (localMsg - entMsg) > 10)
+		if (entMsg <= 0 || entMsg > curSnapMsg || (curSnapMsg - entMsg) > 10)
 			return false;
 	}
 
-	if (bRequireCurrentSnapshot && localMsg > 0)
+	// Never render stale PVS-culled player entities (causes static / leg-walking-in-place phantoms
+	// on dedicated servers where caster_pvs_unblock == 1 while alive or unblocker is inactive).
+	if (curSnapMsg > 0)
 	{
-		if (entMsg <= 0 || (localMsg - entMsg) > 25)
+		int maxSnapGap = bRequireCurrentSnapshot ? 15 : 12;
+		if (entMsg <= 0 || entMsg > curSnapMsg || (curSnapMsg - entMsg) > maxSnapGap)
 			return false;
 	}
 
@@ -4676,7 +4718,9 @@ static bool ResolvePlayerJoints(int playerIndex, cl_entity_t* pEnt, const float 
 		float mdx = pEnt->curstate.origin[0] - pEnt->prevstate.origin[0];
 		float mdy = pEnt->curstate.origin[1] - pEnt->prevstate.origin[1];
 		float moveDist = sqrtf(mdx * mdx + mdy * mdy);
-		bool isMoving = (moveDist > 0.05f) || (pEnt->curstate.gaitsequence > 0);
+		// Only animate procedural stride when the entity actually moved between snapshots
+		// (gaitsequence is non-zero even for idle stances in CS 1.6 models)
+		bool isMoving = (moveDist > 0.15f);
 
 		float ox = entOrigin[0];
 		float oy = entOrigin[1];
@@ -6038,6 +6082,15 @@ void SpecXRay_RenderInGameHUD(ImDrawList* drawList, int screenW, int screenH, fl
 		if (!info.name || !info.name[0])
 		{
 			g_Players[i].active = false;
+			g_Players[i].alive = false;
+			g_Players[i].hasScoreAttrib = false;
+			g_Players[i].team = 0;
+			g_Players[i].health = 100;
+			g_Players[i].lastMessageNum = 0;
+			g_Players[i].lastUpdateTime = 0.0f;
+			g_Players[i].deadAtMessageNum = 0;
+			g_PlayerBones[i].valid = false;
+			g_PlayerBones[i].head.valid = false;
 			continue;
 		}
 
