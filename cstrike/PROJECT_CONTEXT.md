@@ -88,7 +88,7 @@
   - `dm_upgrades.amxx` — Killpulse, Bounty, HS Refill и улучшения DM.
   - `mode_coordinator.amxx`, `mode_retake.amxx`, `mode_escalation.amxx` — координация режимов CSDM / Retake / Escalation.
   - `ability_phase.amxx`, `ability_push.amxx`, `ability_recall.amxx`, `ability_teleport.amxx` — способности игроков.
-  - `valorant_kills.amxx`, `caster_xray_unblocker.amxx` (обход PVS для `spec_xray`), `yapb_dummy.amxx`.
+  - `valorant_kills.amxx`, `caster_xray_unblocker.amxx` (обход PVS для `spec_xray`), `precache_unblocker.amxx` (анпрекэш 20 неиспользуемых моделей тактического щита для обхода лимита GoldSrc 512 моделей на тяжёлых картах вроде `css_cbble`, запрет покупки/спавна щита и `yb_restricted_weapons "shield"`, команда `amx_precache_list`), `yapb_dummy.amxx`.
   - `bot_ai_controller.amxx` — кастомный контроллер сложности и поведения ботов **1–100** (`addons/amxmodx/configs/bot_ai.cfg`, команды `amx_set_bot_ai <skill> <anticamp> <personality>`, `amx_bot_ai_status`). Отвязывает активное движение YaPB (`yb_difficulty` всегда ≥ 2, `yb_think_fps 50`, анти-кемп и анти-присед с защитой вентиляций и плентов Retake, характер `rusher`/`normal`/`none`) от плавной боевой настройки (реакция, HS%, физический `punchangle`-разброс на 24 видах оружия с учётом `csdm_core` Deagle/M3, паузы стрельбы, щадящий множитель урона только по людям ≤ 1.0×). В Flying Scoutsman поддерживает режим `sm_bot_fairness = 4` (`Global 1-100`).
 - **Зафиксированный бейслайн сложности ботов (до внедрения 1–100):**
   - DM (`addons/amxmodx/configs/csdm/settings.cfg`): `csdm_bot_difficulty = 2` (`Normal` в `difficulty.cfg`: реакция `0.40–0.60 с`, HS `50%`, прострел `30/40%`, recoil `26`, aimError `5,5,10`, урон `100%`). Воспроизводится без модификаторов при **`bot_skill = 50` (дефолт)**.
