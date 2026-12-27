@@ -8,7 +8,7 @@
 > В Release-архиве **`cs16-assets-v1.zip`** (`v1.0.0`, `1181` файл, `300.10 МБ`, SHA256 `e053e216f8c5d17576a0f4de5b2bd3c5fb9702fe3a1dd477324dad66fd983df2`):
 > - Удалены 10 заменённых локальных `cstrike/models/v_*.mdl` (`ak47`, `awp`, `deagle`, `famas`, `glock18`, `knife`, `m3`, `m4a1`, `scout`, `usp`), чтобы чистые установки Steam CS 1.6 HL25 сохраняли родные ванильные модели и звуки оружия.
 > - Добавлены 14 базовых моделей CS:GO/CS2 + 82 BMP-раскраски (без `deagle/csgo_sasek`), 8 звуков стрельбы `cstrike/sound/weapons/csgo_fire/*.wav` (`precache_sound` в `custom_fog.amxx`) и 227 foley-звуков (`22050 Hz` mono).
-> - В `cstrike/metahook/configs/master_menu.ini` очищены переопределения игровых клавиш (`bind_phase=`, `bind_push=`, `bind_teleport=`, `bind_wall=`, `bind_recall=`, `bind_thirdperson=`, `inspect_key=`, `key=0`), чтобы не перезатирать дефолтные бинды CS 1.6.
+> - В `cstrike/metahook/configs/master_menu.ini` возвращены бинды способностей (`bind_phase=q`, `bind_push=shift`, `bind_teleport=v`, `bind_wall=z`, `bind_recall=c`, `bind_thirdperson=e`, `key=69`; `Ctrl` остаётся под присед); `inspect_key=` оставлен пустым.
 > - В `master_menu.dll` исправлен paint-override для `csldr` (`'csldrmdl'`) и перенаправление звуков выстрелов CS:GO/CS2. Клиентам и серверу нужно перекачать `cs16-assets-v1.zip` и обновить `master_menu.dll` / `crosshair.dll` / `custom_fog.amxx` (подробности в [разделе 4.1](#41-обновление-уже-установленного-сервера-и-клиента-для-ai-агента)).
 
 ---
@@ -113,7 +113,7 @@ MetaHookSv и клиентские `.dll` собраны под Windows, поэ�
 1. **Что именно обновилось:**
    - **2026-12-27 — Ванильные дефолтные модели/звуки, дефолтные бинды и CS:GO/CS2 скины:**
      - Из `cs16-assets-v1.zip` (`1181` файл, `300.10 МБ`, SHA256 `e053e216f8c5d17576a0f4de5b2bd3c5fb9702fe3a1dd477324dad66fd983df2`) удалены 10 заменённых `cstrike/models/v_*.mdl` (`ak47`, `awp`, `deagle`, `famas`, `glock18`, `knife`, `m3`, `m4a1`, `scout`, `usp`); добавлены 14 моделей CS:GO/CS2 + 82 BMP-раскраски, 8 звуков `cstrike/sound/weapons/csgo_fire/*.wav` и 227 foley-звуков (`22050 Hz` mono).
-     - Обновлены `master_menu.dll` (paint-override для `csldr`, перенаправление звуков выстрелов CS:GO/CS2), `crosshair.dll` (игнор `SK:`), `custom_fog.amxx` (`precache_sound` для `csgo_fire/`, синк `SK:`) и репозиторный `master_menu.ini` (дефолтные бинды CS 1.6 без перезаписи `Ctrl`/`Shift`/`Q`/`E`/`F`/`C`/`V`).
+     - Обновлены `master_menu.dll` (paint-override для `csldr`, перенаправление звуков выстрелов CS:GO/CS2), `crosshair.dll` (игнор `SK:`), `custom_fog.amxx` (`precache_sound` для `csgo_fire/`, синк `SK:`) и репозиторный `master_menu.ini` (бинды способностей: `q`/`shift`/`v`/`z`/`c`, 3-е лицо `e`, стенка перенесена с `ctrl` на `z`; `inspect_key=` пустой).
      - На сервере: `git pull` → распаковать обновлённый `cs16-assets-v1.zip` поверх корня → `cd server_docker && ./stop.sh && ./start.sh`.
      - Если у клиента ранее распаковывался старый архив с заменёнными `v_*.mdl`, для возврата ванильных моделей выполните проверку целостности файлов в Steam (затем при необходимости повторно запустите `install_windows.bat` для возврата `csldr`).
    - **2026-12-27 — Фикс `asuka_white.mdl` (3×3 pitch + yaw) в `cs16-assets-v1.zip`:**
