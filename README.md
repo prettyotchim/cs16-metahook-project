@@ -2,10 +2,10 @@
 
 Полный **оверлей поверх установленной в Steam Counter-Strike 1.6 (HL25, 25th Anniversary, build ≥ 9884)** с единым ImGui-меню, шейдерами мира, Valorant HUD, X-Ray для спектаторов, кастомным прицелом, скинами (`csldr` `studio_fastpath`), режимами CSDM / Retake / Escalation / DM Upgrades, 29 картами, локальным двухпроцессным сервером ReHLDS и готовым Docker-сервером для Linux.
 
-> **Важно:** репозиторий хранит лёгкий runtime/код/конфиги (`~108 МБ`). Тяжёлые ассеты (29 карт + 3 арены Escalation + 4 кастомные карты Flying Scoutsman + `de_dust2_2x2_xmas`, скины, текстуры, звуки, skyboxes — **858 файлов**, 287.34 МБ в zip) упакованы в Release-архив **`cs16-assets-v1.zip`**, чтобы репозиторий оставался быстрым и не упирался в лимиты Git LFS.
+> **Важно:** репозиторий хранит лёгкий runtime/код/конфиги (`~108 МБ`). Тяжёлые ассеты (29 карт + 3 арены Escalation + 4 кастомные карты Flying Scoutsman + `de_dust2_2x2_xmas`, скины, текстуры, звуки, skyboxes — **858 файлов**, 287.98 МБ в zip) упакованы в Release-архив **`cs16-assets-v1.zip`**, чтобы репозиторий оставался быстрым и не упирался в лимиты Git LFS.
 
-> **Последнее обновление (2026-12-27) — Карты Flying Scoutsman в `cs16-assets-v1.zip`:**
-> В Release-архив **`cs16-assets-v1.zip`** добавлены 4 кастомные карты Flying Scoutsman (`de_lake_csgo`, `de_safehouse_csgo`, `go_dizzy`, `scoutzknivez_oasis`) и все их зависимости (`+109` файлов; в `de_lake_csgo.res` исправлен регистр `BarStool01.mdl` для Linux), а их `.png` и `.graph` добавлены в Git. Ранее на серверах без этих карт выбор запускал `de_dust2`. **Для работающего сервера и новых установок** нужно перекачать и распаковать обновлённый `cs16-assets-v1.zip` (и выполнить `./stop.sh && ./start.sh` в `server_docker/`). См. [раздел 4.1](#41-обновление-уже-установленного-сервера-и-клиента-для-ai-агента) и [server_docker/README_SERVER.md](server_docker/README_SERVER.md).
+> **Последнее обновление (2026-12-27) — Фикс модели `asuka_white.mdl` (3×3 pitch + yaw) в `cs16-assets-v1.zip`:**
+> В Release-архиве **`cs16-assets-v1.zip`** (`v1.0.0`, `858` файлов, `287.98 МБ`, SHA256 `8dee808a39717e6be83702ef58ced136a13aa531594d4a5d12fca3ce6a90ba46`) обновлён `cstrike/models/player/asuka_white/asuka_white.mdl`: все 62 `2-blend` блока (119 последовательностей) пересобраны в нативную CS 1.6 сетку `numblends = 9` (pitch `UP / MID / DOWN` × yaw `+90° / 0° / -90°` по позвоночнику `Bip01 Spine..Spine3`), исправлены взгляд вниз/вверх и отсутствие поворота туловища за камерой. Клиентам нужно перекачать `cs16-assets-v1.zip` (или заменить `asuka_white.mdl`); сервер перезапускать не обязательно (подробности в [разделе 4.1](#41-обновление-уже-установленного-сервера-и-клиента-для-ai-агента)).
 
 ---
 
@@ -107,8 +107,11 @@ MetaHookSv и клиентские `.dll` собраны под Windows, поэ�
 Если у пользователя **уже установлена** сборка и/или запущен Linux Docker-сервер (до обновления от 2026-12-27 со Scoutsman-картами), нужно подтянуть репозиторий **и** распаковать обновлённый `cs16-assets-v1.zip` (если нужны 4 кастомные карты Flying Scoutsman; переустанавливать CSLDR **не нужно**):
 
 1. **Что именно обновилось:**
+   - **2026-12-27 — Фикс `asuka_white.mdl` (3×3 pitch + yaw) в `cs16-assets-v1.zip`:**
+     - В Release-архиве **`cs16-assets-v1.zip`** (`v1.0.0`, `858` файлов, `287.98 МБ`, SHA256 `8dee808a39717e6be83702ef58ced136a13aa531594d4a5d12fca3ce6a90ba46`) обновлён `cstrike/models/player/asuka_white/asuka_white.mdl` (`3 499 836` Б, SHA256 `24ffbcba47c01ead2ffb1076a7d36d6bfb08c4100284ae47179c37337e4fb623`): 62 `2-blend` блока (119 последовательностей) пересобраны в нативную CS 1.6 сетку `numblends = 9` (pitch `UP / MID / DOWN` × yaw `+90° / 0° / -90°` по `Bip01 Spine..Spine3`).
+     - Клиентам достаточно обновить `asuka_white.mdl` из `cs16-assets-v1.zip` (перезапуск CS 1.6); выделенный сервер обновлять/перезапускать не обязательно (остальные 857 файлов архива не менялись).
    - **2026-12-27 — 4 кастомные карты Flying Scoutsman в `cs16-assets-v1.zip`:**
-     - В Release-архив **`cs16-assets-v1.zip`** (`v1.0.0`, `858` файлов, `287.34 МБ`, SHA256 `4838af872f40d2fc5867af621cc30290f1029d5fe7f79f39d730dd66233e777f`) добавлены `109` файлов для `de_lake_csgo`, `de_safehouse_csgo`, `go_dizzy` и `scoutzknivez_oasis` (`.bsp`, `.res`, `.txt`, `_detail.txt`, модели, спрайты, звуки, skyboxes, overviews).
+     - В Release-архив **`cs16-assets-v1.zip`** добавлены `109` файлов для `de_lake_csgo`, `de_safehouse_csgo`, `go_dizzy` и `scoutzknivez_oasis` (`.bsp`, `.res`, `.txt`, `_detail.txt`, модели, спрайты, звуки, skyboxes, overviews).
      - В `cstrike/maps/de_lake_csgo.res` исправлен регистр `barstool01.mdl` → `BarStool01.mdl` (совпадает с `de_lake_csgo.bsp` и файлом на диске для Linux `ext4`).
      - В Git добавлены превью `cstrike/metahook/maps/*.png` и графы `cstrike/addons/yapb/data/graph/*.graph` для этих 4 карт.
      - На сервере: скачать обновлённый `cs16-assets-v1.zip`, распаковать поверх корня репозитория (не трогая `server_docker/data/vault/` и `docker-compose.yml`), затем `cd server_docker && ./stop.sh && ./start.sh`.

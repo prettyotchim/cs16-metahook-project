@@ -28,9 +28,12 @@ chmod +x *.sh
 
 ## Обновление уже работающего сервера друга
 
+> **Обновление 2026-12-27 (фикс `asuka_white.mdl` в `cs16-assets-v1.zip`):**
+> **Сервер обновлять/перезапускать НЕ обязательно** — изменена только клиентская анимация модели `cstrike/models/player/asuka_white/asuka_white.mdl` (`3 499 836` Б, пересобрана в нативную 3×3 `numblends = 9` сетку pitch+yaw ±90°; `cs16-assets-v1.zip`: `858` файлов, `287.98 МБ`, SHA256 `8dee808a39717e6be83702ef58ced136a13aa531594d4a5d12fca3ce6a90ba46`). Остальные 857 файлов архива не менялись.
+>
 > **Обновление 2026-12-27 (4 кастомные карты Flying Scoutsman в `cs16-assets-v1.zip`):**
 > **Нужно перекачать и распаковать обновлённый `cs16-assets-v1.zip` поверх корня репозитория и перезапустить контейнер** (`Dockerfile` не менялся — `--build` не нужен).
-> - В `cs16-assets-v1.zip` (`858` файлов, `287.34 МБ`, SHA256 `4838af872f40d2fc5867af621cc30290f1029d5fe7f79f39d730dd66233e777f`) добавлены `109` файлов для `de_lake_csgo`, `de_safehouse_csgo`, `go_dizzy` и `scoutzknivez_oasis` (ранее при выборе этих карт сервер молча перекидывал на `de_dust2`).
+> - В `cs16-assets-v1.zip` добавлены `109` файлов для `de_lake_csgo`, `de_safehouse_csgo`, `go_dizzy` и `scoutzknivez_oasis` (ранее при выборе этих карт сервер молча перекидывал на `de_dust2`).
 > - В `cstrike/maps/de_lake_csgo.res` исправлен регистр `barstool01.mdl` → `BarStool01.mdl` (совпадает с `de_lake_csgo.bsp` и именем файла на диске на Linux `ext4`).
 > - Команды обновления сервера: `git pull` → скачать и распаковать `cs16-assets-v1.zip` (`unzip -o cs16-assets-v1.zip -d .` в корне репозитория, не трогая `data/vault/` и `docker-compose.yml`) → `cd server_docker && ./stop.sh && ./start.sh`.
 >

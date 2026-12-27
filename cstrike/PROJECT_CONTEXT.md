@@ -1,7 +1,7 @@
 # Counter-Strike 1.6 (MetaHookSv + ReHLDS + CSLDR) — Единый контекст проекта
 
 > **Назначение:** единая актуальная точка правды по архитектуре, файловой системе, плагинам, шейдерам, сборке, запуску и Git/GitHub-процессу. Заменяет устаревшие `README_CLIENT.md`, `amxmodx/CONTEXT.md`, `amxmodx/METAHOOK_CONTEXT.md`, `amxmodx/README.md`, `metahook/PROJECT.md`, `metahook/SHADER_CONTEXT.md` и `spec_xray_skeleton_prompt.md`.
-> **Актуально на:** 2026-12-27 (`main`, публичный репозиторий `v1.0.0` + High-Ping Optimization + `spec_xray` phantom fix + Scoutsman maps in assets).
+> **Актуально на:** 2026-12-27 (`main`, публичный репозиторий `v1.0.0` + High-Ping Optimization + `spec_xray` phantom fix + Scoutsman maps & `asuka_white` 9-blend fix in assets).
 
 ---
 
@@ -9,8 +9,8 @@
 
 - **Репозиторий (`PUBLIC`):** `https://github.com/prettyotchim/cs16-metahook-project` (ветка `main`, корень репозитория = `Half-Life\`).
 - **Релиз тяжёлых ассетов:** `https://github.com/prettyotchim/cs16-metahook-project/releases/tag/v1.0.0`
-  - Архив **`cs16-assets-v1.zip`** (`858` файлов, `287.34 МБ`, SHA256 `4838af872f40d2fc5867af621cc30290f1029d5fe7f79f39d730dd66233e777f`).
-  - Внутри: 29 карт из `cstrike/mapcycle.txt` + 3 арены Escalation (`gauntlet_arena`, `gauntlet_aqueduct`, `gauntlet_foundry`) + `de_dust2_2x2_xmas` + 4 кастомные карты Flying Scoutsman (`de_lake_csgo`, `de_safehouse_csgo`, `go_dizzy`, `scoutzknivez_oasis`), замыкание их зависимостей по `tools/bsp_deps.py` (WAD, модели, спрайты, звуки, skyboxes, overviews, `.res`/`.txt`; в `de_lake_csgo.res` исправлен регистр `BarStool01.mdl`), ассеты «Снежков» (`snowwars`), `cstrike/models/custom_skins/`, кастомные модели игроков (`asuka`, `asuka_white`, `sas`, `vatb`).
+  - Архив **`cs16-assets-v1.zip`** (`858` файлов, `287.98 МБ`, SHA256 `8dee808a39717e6be83702ef58ced136a13aa531594d4a5d12fca3ce6a90ba46`).
+  - Внутри: 29 карт из `cstrike/mapcycle.txt` + 3 арены Escalation (`gauntlet_arena`, `gauntlet_aqueduct`, `gauntlet_foundry`) + `de_dust2_2x2_xmas` + 4 кастомные карты Flying Scoutsman (`de_lake_csgo`, `de_safehouse_csgo`, `go_dizzy`, `scoutzknivez_oasis`), замыкание их зависимостей по `tools/bsp_deps.py` (WAD, модели, спрайты, звуки, skyboxes, overviews, `.res`/`.txt`; в `de_lake_csgo.res` исправлен регистр `BarStool01.mdl`), ассеты «Снежков» (`snowwars`), `cstrike/models/custom_skins/`, кастомные модели игроков (`asuka`, `asuka_white` — пересобрана в нативную 3×3 `numblends=9` сетку pitch+yaw ±90°, `3 499 836` Б, SHA256 `24ffbcba47c01ead2ffb1076a7d36d6bfb08c4100284ae47179c37337e4fb623`, `sas`, `vatb`).
 - **Allowlist `.gitignore` (`*` по умолчанию):**
   - В Git (~107 МБ, ~800 файлов): скрипты/лаунчеры, `metahook.exe`, `SDL2.dll`, `SDL3.dll`, `extras/csldr/client.dll`, `rehlds_server/` (только 11 файлов ядра без `.mdmp` и junction!), `server_docker/` (без `overlay/` и `data/*`), `tools/bsp_deps.py`, `cstrike/dlls/mp.dll`, `cstrike/fonts/*.ttf`, `cstrike/metahook/` (плагины, исходники, `FreeImage.dll`, `dlls/`, `gamedata/`, `configs/`, `emotes.bin`, PNG для 29 карт + 3 арен Escalation + 4 карт Scoutsman), `cstrike/addons/{metamod,amxmodx,yapb}` (бинарники, модули, конфиги, `.amxx`, `.sma`, `amxxpc.exe`/`amxxpc32.dll`, 29+3+4+1 `.graph`).
   - Вне Git (локальные / игнорируемые): ванильные файлы Steam HL25 (`hl.exe`, `hw.dll`, `steam_api.dll`, `valve/`, `platform/`, `cstrike_hd/`, `cstrike/resource/` включая `TrackerScheme.res` и `background/*.tga`), `cstrike/config.cfg`, `cstrike/addons/amxmodx/data/vault/*`, `cstrike/metahook/valorant/stats_alltime.json`, `cstrike/metahook/emotes_src/*.dae` (исходники анимаций; в игре используется только `emotes.bin`), `server_ip.txt`, логи, дампы, `*_local.dll`, `*.o`, `*.bmp`, `*.ztmp`, `.agent/`, `.agents/`.
