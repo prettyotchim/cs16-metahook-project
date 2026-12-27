@@ -381,8 +381,6 @@ public plugin_precache() {
     precache_sound("weapons/csgo_fire/ak_fire.wav");
     precache_sound("weapons/csgo_fire/awp_fire.wav");
     precache_sound("weapons/csgo_fire/glock18_fire.wav");
-    precache_sound("weapons/csgo_fire/m4a1_fire_nosilencer.wav");
-    precache_sound("weapons/csgo_fire/m4a1_fire_silencer.wav");
     precache_sound("weapons/csgo_fire/usp_fire.wav");
     precache_sound("weapons/csgo_fire/usp_fire_silencer.wav");
 }

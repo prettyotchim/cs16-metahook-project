@@ -231,13 +231,6 @@ static void Hook_EV_PlaySound(int ent, float* origin, int channel, const char* s
                 {
                     outSample = "weapons/csgo_fire/glock18_fire.wav";
                 }
-                else if (PathContainsICase(mname, "m4a1/csgo_"))
-                {
-                    if (_stricmp(sample, "weapons/m4a1-1.wav") == 0)
-                        outSample = "weapons/csgo_fire/m4a1_fire_silencer.wav";
-                    else if (_stricmp(sample, "weapons/m4a1_unsil-1.wav") == 0 || _stricmp(sample, "weapons/m4a1_unsil-2.wav") == 0)
-                        outSample = "weapons/csgo_fire/m4a1_fire_nosilencer.wav";
-                }
                 else if (PathContainsICase(mname, "usp/csgo_"))
                 {
                     if (_stricmp(sample, "weapons/usp1.wav") == 0 || _stricmp(sample, "weapons/usp2.wav") == 0)
