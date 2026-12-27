@@ -2,14 +2,16 @@
 
 Полный **оверлей поверх установленной в Steam Counter-Strike 1.6 (HL25, 25th Anniversary, build ≥ 9884)** с единым ImGui-меню, шейдерами мира, Valorant HUD, X-Ray для спектаторов, кастомным прицелом, скинами (`csldr` `studio_fastpath`), режимами CSDM / Retake / Escalation / DM Upgrades, 29 картами, локальным двухпроцессным сервером ReHLDS и готовым Docker-сервером для Linux.
 
-> **Важно:** репозиторий хранит лёгкий runtime/код/конфиги (`~108 МБ`). Тяжёлые ассеты (29 карт + 3 арены Escalation + 4 кастомные карты Flying Scoutsman + `de_dust2_2x2_xmas`, скины + CS:GO/CS2 раскраски, текстуры, звуки `csgo_fire` / foley, skyboxes — **1181 файл**, 300.10 МБ в zip) упакованы в Release-архив **`cs16-assets-v1.zip`**, чтобы репозиторий оставался быстрым и не упирался в лимиты Git LFS.
+> **Важно:** репозиторий хранит лёгкий runtime/код/конфиги (`~108 МБ`). Тяжёлые ассеты (29 карт + 3 арены Escalation + 4 кастомные карты Flying Scoutsman + `de_dust2_2x2_xmas`, скины + CS:GO/CS2 раскраски, текстуры, звуки `csgo_fire` / foley, skyboxes — **1185 файлов**, 302.58 МБ в zip) упакованы в Release-архив **`cs16-assets-v1.zip`**, чтобы репозиторий оставался быстрым и не упирался в лимиты Git LFS.
 
-> **Последнее обновление (2026-12-27) — Ванильные дефолтные скины/звуки, дефолтные бинды и CS:GO/CS2 скины (`cs16-assets-v1.zip`):**
-> В Release-архиве **`cs16-assets-v1.zip`** (`v1.0.0`, `1181` файл, `300.10 МБ`, SHA256 `e053e216f8c5d17576a0f4de5b2bd3c5fb9702fe3a1dd477324dad66fd983df2`):
-> - Удалены 10 заменённых локальных `cstrike/models/v_*.mdl` (`ak47`, `awp`, `deagle`, `famas`, `glock18`, `knife`, `m3`, `m4a1`, `scout`, `usp`), чтобы чистые установки Steam CS 1.6 HL25 сохраняли родные ванильные модели и звуки оружия.
-> - Добавлены 14 базовых моделей CS:GO/CS2 + 82 BMP-раскраски (без `deagle/csgo_sasek`), 8 звуков стрельбы `cstrike/sound/weapons/csgo_fire/*.wav` (`precache_sound` в `custom_fog.amxx`) и 227 foley-звуков (`22050 Hz` mono).
+> **Последнее обновление (2026-12-27) — +4 AWP CS:GO скина + фиксы `crosshair.dll` и `spec_xray.dll` (`cs16-assets-v1.zip`):**
+> В Release-архиве **`cs16-assets-v1.zip`** (`v1.0.0`, `1185` файлов, `302.58 МБ`, SHA256 `e2d28d2d81173b24f173f4390c6d126d6cac953530001f6b2ce8da1a27a14467`):
+> - Добавлены 4 модели `v_awp.mdl` (`csgo_shore_girl`, `csgo_witchblades` с перенаправленными ванильными звуками `ev5004`, `csgo_grave_house`, `csgo_slaughter_house`), добавлены во вкладку **CS:GO** для AWP в `master_menu.dll`.
+> - В `crosshair.dll` исправлено смещение вертикальной линии прицела AWP/Scout на 1 px (`x = w/2`, нахлёст `gap` `+6` → `+2`).
+> - В `spec_xray.dll` X-Ray отключается для мёртвого локального игрока до респавна (`SpecXRay_IsLocalPlayerDead()`, для наблюдателей остаётся активен) и добавлен FOV/zoom-зависимый расчёт 2D-боксов (`g_flProjScaleY`).
+> - Ранее в `cs16-assets-v1.zip`: удалены 10 заменённых локальных `cstrike/models/v_*.mdl` (сохранены ванильные модели/звуки HL25), добавлены 14 базовых моделей CS:GO/CS2 + 82 BMP-раскраски (без `deagle/csgo_sasek`), 8 звуков `cstrike/sound/weapons/csgo_fire/*.wav` и 227 foley-звуков (`22050 Hz` mono).
 > - В `cstrike/metahook/configs/master_menu.ini` возвращены бинды способностей (`bind_phase=q`, `bind_push=shift`, `bind_teleport=v`, `bind_wall=z`, `bind_recall=c`, `bind_thirdperson=e`, `key=69`; `Ctrl` остаётся под присед); `inspect_key=` оставлен пустым.
-> - В `master_menu.dll` исправлен paint-override для `csldr` (`'csldrmdl'`) и перенаправление звуков выстрелов CS:GO/CS2. Клиентам и серверу нужно перекачать `cs16-assets-v1.zip` и обновить `master_menu.dll` / `crosshair.dll` / `custom_fog.amxx` (подробности в [разделе 4.1](#41-обновление-уже-установленного-сервера-и-клиента-для-ai-агента)).
+> - Клиентам и серверу нужно перекачать `cs16-assets-v1.zip` и обновить `master_menu.dll` / `crosshair.dll` / `spec_xray.dll` / `custom_fog.amxx` (подробности в [разделе 4.1](#41-обновление-уже-установленного-сервера-и-клиента-для-ai-агента)).
 
 ---
 

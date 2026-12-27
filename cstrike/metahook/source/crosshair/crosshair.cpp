@@ -2063,8 +2063,8 @@ void Crosshair_Redraw(float time, int intermission)
 	CrosshairGUI_Render(time);
 
 	// Fill the hardcoded center gap left by CS 1.6 HL25 CHudSniperScope::Draw()
-	// (client_orig.dll calls GetProportionalScaledValue(10) and draws 1px black lines
-	//  at x = w/2 - 1 and y = h/2 + 1 with a ±gap hole around the center).
+	// (client_orig.dll calls GetProportionalScaledValue(10) and in OpenGL mode
+	//  draws 1px black lines at x = w/2 and y = h/2 + 1 with a ±gap hole around the center).
 	if (intermission == 0 && g_bHasClientData && g_ClientData.fov > 0.0f && g_ClientData.fov < 45.0f)
 	{
 		bool isDead = (g_ClientData.deadflag != 0 || g_ClientData.health <= 0.0f);
@@ -2079,11 +2079,11 @@ void Crosshair_Redraw(float time, int intermission)
 			{
 				int bx = sc.iWidth / 2;
 				int by = sc.iHeight / 2;
-				int gap = (int)(10.0f * ((float)sc.iHeight / 480.0f)) + 6;
-				if (gap < 16) gap = 16;
+				int gap = (int)(10.0f * ((float)sc.iHeight / 480.0f)) + 2;
+				if (gap < 12) gap = 12;
 
-				// Exact 1px match to client_orig.dll vertical (x = bx-1) and horizontal (y = by+1) lines
-				DrawBox(bx - 1, by - gap, 1, gap * 2, 0, 0, 0, 255);
+				// Exact 1px match to client_orig.dll OpenGL branch: vertical x = bx, horizontal y = by+1
+				DrawBox(bx, by - gap, 1, gap * 2, 0, 0, 0, 255);
 				DrawBox(bx - gap, by + 1, gap * 2, 1, 0, 0, 0, 255);
 			}
 		}

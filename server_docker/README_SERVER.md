@@ -28,6 +28,11 @@ chmod +x *.sh
 
 ## Обновление уже работающего сервера друга
 
+> **Обновление 2026-12-27 (+4 AWP CS:GO скина в `cs16-assets-v1.zip`, фиксы `crosshair.dll` и `spec_xray.dll`):**
+> **Нужно подтянуть `git pull`, перекачать и распаковать обновлённый `cs16-assets-v1.zip` (`1185` файлов, `302.58 МБ`, SHA256 `e2d28d2d81173b24f173f4390c6d126d6cac953530001f6b2ce8da1a27a14467`) и перезапустить контейнер** (`--build` не нужен).
+> - В `cs16-assets-v1.zip` добавлены 4 модели `cstrike/models/custom_skins/awp/{csgo_shore_girl,csgo_witchblades,csgo_grave_house,csgo_slaughter_house}/v_awp.mdl` (`custom_fog.amxx` прекэшит их динамически).
+> - Обновлены клиентские плагины `master_menu.dll` (вкладка CS:GO для AWP), `crosshair.dll` (1 px фикс вертикальной линии AWP/Scout) и `spec_xray.dll` (отключение X-Ray при смерти локального игрока + FOV/zoom-зависимый масштаб 2D-боксов).
+>
 > **Обновление 2026-12-27 (чистые ванильные дефолтные скины/звуки + CS:GO/CS2 скины и звуки `csgo_fire`):**
 > **Нужно подтянуть `git pull`, перекачать и распаковать обновлённый `cs16-assets-v1.zip` (`1181` файл, `300.10 МБ`, SHA256 `e053e216f8c5d17576a0f4de5b2bd3c5fb9702fe3a1dd477324dad66fd983df2`) и перезапустить контейнер** (`--build` не нужен).
 > - Из `cs16-assets-v1.zip` удалены 10 заменённых `cstrike/models/v_*.mdl` (`ak47`, `awp`, `deagle`, `famas`, `glock18`, `knife`, `m3`, `m4a1`, `scout`, `usp`); добавлены 14 моделей CS:GO/CS2 + 82 BMP-раскраски, 8 звуков `cstrike/sound/weapons/csgo_fire/*.wav` (теперь прекэшатся в `custom_fog.amxx`) и 227 foley-звуков (`22050 Hz` mono).

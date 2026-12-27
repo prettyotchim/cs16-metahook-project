@@ -542,6 +542,7 @@ static PlayerOcclusionCache g_PlayerOcclusionCache[MAX_PLAYERS] = { 0 };
 
 // Cached 3D ViewProjection matrix captured once per frame in HUD_DrawTransparentTriangles
 static float g_matViewProj[16] = { 0 };
+static float g_flProjScaleY = 0.0f; // |matProj[5]| * 0.5f: exact vertical projection scale (accounts for custom FOV & scope zoom)
 static bool  g_bViewProjValid = false;
 static int   g_iViewProjFrame = -1;
 
@@ -1516,6 +1517,7 @@ void SpecXRay_VidInit(void)
 			g_pfnOrigSpecHealth  = g_pMetaHookAPI->HookUserMsg("SpecHealth", __MsgFunc_SpecHealth);
 	}
 	memset(g_PlayerOcclusionCache, 0, sizeof(g_PlayerOcclusionCache));
+	g_flProjScaleY = 0.0f;
 	g_bViewProjValid = false;
 	g_iViewProjFrame = -1;
 	g_iSnapMsgCacheFrame = -1;
@@ -1568,6 +1570,7 @@ void SpecXRay_Reset(void)
 	}
 	memset(g_PlayerBones, 0, sizeof(g_PlayerBones));
 	memset(g_PlayerOcclusionCache, 0, sizeof(g_PlayerOcclusionCache));
+	g_flProjScaleY = 0.0f;
 	g_bViewProjValid = false;
 	g_iViewProjFrame = -1;
 	g_iSnapMsgCacheFrame = -1;
@@ -1716,6 +1719,7 @@ void SpecXRay_CaptureViewProjMatrix(void)
 		}
 	}
 
+	g_flProjScaleY = fabsf(matProj[5]) * 0.5f;
 	g_bViewProjValid = true;
 	g_iViewProjFrame = g_SkeletonFrameCount;
 }
@@ -1745,9 +1749,43 @@ bool SpecXRay_IsSpectator(void)
 	return false;
 }
 
+static bool SpecXRay_IsLocalPlayerDead(void)
+{
+	if (gEngfuncs.IsSpectateOnly && gEngfuncs.IsSpectateOnly())
+		return false;
+
+	cl_entity_t *pLocal = SafeGetLocalPlayer();
+	if (!pLocal)
+		return false;
+
+	int localIdx = pLocal->index;
+	// Keep Caster X-Ray active for pure spectators (team 3), disable only while dead waiting to respawn
+	if (localIdx >= 1 && localIdx < MAX_PLAYERS && g_Players[localIdx].team == 3)
+		return false;
+
+	if (g_bHasClientData)
+	{
+		if (g_ClientData.deadflag != 0 || g_ClientData.iuser1 > OBS_NONE)
+			return true;
+		if (g_ClientData.health <= 0.0f &&
+		    localIdx >= 1 && localIdx < MAX_PLAYERS &&
+		    g_Players[localIdx].hasScoreAttrib && !g_Players[localIdx].alive)
+			return true;
+		return false;
+	}
+
+	if (localIdx >= 1 && localIdx < MAX_PLAYERS && g_Players[localIdx].hasScoreAttrib)
+		return !g_Players[localIdx].alive;
+
+	return false;
+}
+
 bool SpecXRay_IsActive(void)
 {
 	if (SpecXRay_IsEndScreenActive())
+		return false;
+
+	if (SpecXRay_IsLocalPlayerDead())
 		return false;
 
 	if (spec_xray && spec_xray->value > 0.0f)
@@ -2851,9 +2889,10 @@ int SpecXRay_EvaluatePlayerRenderMode(int playerIndex, struct entity_state_s *pp
 		return SPEC_RENDER_SKIP_ALL;
 	}
 
-	// If X-Ray is OFF (and player is neither Kill-Pulse enemy nor Bounty target), skip StudioDrawPlayer completely.
-	bool bNormalXRay = (spec_xray && spec_xray->value > 0.0f);
-	bool bSpecialTarget = SpecXRay_IsBountyTarget(playerIndex) || (SpecXRay_IsKillPulseActive() && SpecXRay_IsPlayerEnemy(playerIndex));
+	// If local player is dead or X-Ray is OFF (and player is neither Kill-Pulse enemy nor Bounty target), skip StudioDrawPlayer completely.
+	bool bLocalDead = SpecXRay_IsLocalPlayerDead();
+	bool bNormalXRay = !bLocalDead && (spec_xray && spec_xray->value > 0.0f);
+	bool bSpecialTarget = !bLocalDead && (SpecXRay_IsBountyTarget(playerIndex) || (SpecXRay_IsKillPulseActive() && SpecXRay_IsPlayerEnemy(playerIndex)));
 	if (!bNormalXRay && !bSpecialTarget)
 	{
 		return SPEC_RENDER_SKIP_ALL;
@@ -3327,6 +3366,9 @@ bool SpecXRay_ShouldGlowPlayer(int playerIndex, struct cl_entity_s *pEnt)
 	if (SpecXRay_IsEndScreenActive())
 		return false;
 
+	if (SpecXRay_IsLocalPlayerDead())
+		return false;
+
 	if (playerIndex < 1 || playerIndex >= MAX_PLAYERS)
 		return false;
 
@@ -3370,6 +3412,9 @@ bool SpecXRay_ShouldGlowPlayer(int playerIndex, struct cl_entity_s *pEnt)
 bool SpecXRay_ShouldGlowPlayerModel(int playerIndex, struct cl_entity_s *pEnt)
 {
 	if (SpecXRay_IsEndScreenActive())
+		return false;
+
+	if (SpecXRay_IsLocalPlayerDead())
 		return false;
 
 	if (playerIndex < 1 || playerIndex >= MAX_PLAYERS)
@@ -3421,6 +3466,9 @@ bool SpecXRay_ShouldGlowPlayerModel(int playerIndex, struct cl_entity_s *pEnt)
 bool SpecXRay_ShouldCaptureBonesForPlayer(int playerIndex, struct cl_entity_s *pEnt)
 {
 	if (SpecXRay_IsEndScreenActive())
+		return false;
+
+	if (SpecXRay_IsLocalPlayerDead())
 		return false;
 
 	if (playerIndex < 1 || playerIndex >= MAX_PLAYERS)
@@ -5719,10 +5767,11 @@ void SpecXRay_RenderInGameHUD(ImDrawList* drawList, int screenW, int screenH, fl
 	if (SpecXRay_IsEndScreenActive())
 		return;
 
-	bool bNormalXRay    = (spec_xray && spec_xray->value > 0.0f);
-	bool bPulseActive   = SpecXRay_IsKillPulseActive();
-	bool bBountyActive  = SpecXRay_IsBountyActive();
-	bool bEscaBoxActive = SpecXRay_IsEscaBoxActive();
+	bool bLocalDead     = SpecXRay_IsLocalPlayerDead();
+	bool bNormalXRay    = !bLocalDead && (spec_xray && spec_xray->value > 0.0f);
+	bool bPulseActive   = !bLocalDead && SpecXRay_IsKillPulseActive();
+	bool bBountyActive  = !bLocalDead && SpecXRay_IsBountyActive();
+	bool bEscaBoxActive = !bLocalDead && SpecXRay_IsEscaBoxActive();
 	bool bXRayActive    = bNormalXRay || bPulseActive || bBountyActive || bEscaBoxActive;
 	bool bTPActive      = SpecXRay_IsThirdPersonActive();
 	bool bRetakeC4      = SpecXRay_IsRetakeC4Active();
@@ -5985,6 +6034,31 @@ void SpecXRay_RenderInGameHUD(ImDrawList* drawList, int screenW, int screenH, fl
 
 	SpecXRay_GetCameraOrigin(viewPos);
 	SpecXRay_GetCameraForward(camFwd);
+
+	// Exact vertical world-height-to-screen-height projection factor for this frame
+	// (automatically tracks custom_fov, sniper scope zoom, aspect ratio, and gl_widescreen_yfov).
+	float projScaleY = 0.666667f;
+	if (g_bViewProjValid && g_iViewProjFrame == g_SkeletonFrameCount && g_flProjScaleY > 0.01f)
+	{
+		projScaleY = g_flProjScaleY;
+	}
+	else
+	{
+		float activeFov = g_flCurrentFOV;
+		if (g_bHasClientData && g_ClientData.fov > 1.0f)
+			activeFov = g_ClientData.fov;
+		if (activeFov < 5.0f) activeFov = 90.0f;
+		if (activeFov > 175.0f) activeFov = 175.0f;
+
+		static cvar_t *s_pCvarWideYfov = NULL;
+		if (!s_pCvarWideYfov && gEngfuncs.pfnGetCvarPointer)
+			s_pCvarWideYfov = gEngfuncs.pfnGetCvarPointer("gl_widescreen_yfov");
+		bool wideYfov = (!s_pCvarWideYfov || s_pCvarWideYfov->value != 0.0f);
+		float aspectScale = wideYfov ? (4.0f / 3.0f) : ((float)screenW / (float)(screenH > 0 ? screenH : 1));
+		float tanHalfH = tanf(activeFov * 0.5f * (3.1415926535f / 180.0f));
+		if (tanHalfH > 0.001f)
+			projScaleY = (aspectScale / tanHalfH) * 0.5f;
+	}
 
 	int maxClients = gEngfuncs.GetMaxClients();
 	if (maxClients > 32) maxClients = 32;
@@ -6362,18 +6436,21 @@ void SpecXRay_RenderInGameHUD(ImDrawList* drawList, int screenW, int screenH, fl
 		}
 
 		float safeDist = (distCam > 20.0f) ? distCam : 20.0f;
-		float expectedH = ((float)screenH * ((topZ - bottomZ) * 0.58f)) / safeDist;
+		float heightSpan = topZ - bottomZ;
+		float topFrac = (heightSpan > 1.0f) ? ((topZ - origin[2]) / heightSpan) : (isDucking ? 0.57f : 0.50f);
+		float expectedH = ((float)screenH * (heightSpan * projScaleY)) / safeDist;
 
 		if (bFeet && bHead)
 		{
 			boxH = fabsf(screenFeetY - screenHeadY);
 			boxY = (screenHeadY < screenFeetY) ? screenHeadY : (screenFeetY - boxH);
 
-			// Protect against projection blowups near camera edges
-			if (boxH < expectedH * 0.45f || boxH > expectedH * 1.85f)
+			// Protect against projection blowups near camera edges (using FOV-aware expectedH)
+			if (boxH < expectedH * 0.20f || boxH > expectedH * 1.85f)
 			{
 				boxH = expectedH;
-				boxY = (screenHeadY < screenFeetY) ? screenHeadY : (screenFeetY - boxH);
+				boxY = bCenter ? (screenCenterY - boxH * topFrac)
+				               : ((screenHeadY < screenFeetY) ? screenHeadY : (screenFeetY - boxH));
 			}
 		}
 		else if (bCenter && bFeet)
@@ -6389,14 +6466,24 @@ void SpecXRay_RenderInGameHUD(ImDrawList* drawList, int screenW, int screenH, fl
 		else if (bCenter)
 		{
 			boxH = expectedH;
-			boxY = screenCenterY - boxH * (isDucking ? 0.57f : 0.50f);
+			boxY = screenCenterY - boxH * topFrac;
+		}
+		else if (bHead)
+		{
+			boxH = expectedH;
+			boxY = screenHeadY;
+		}
+		else if (bFeet)
+		{
+			boxH = expectedH;
+			boxY = screenFeetY - boxH;
 		}
 		else
 		{
 			continue;
 		}
 
-		if (boxH < 3.0f || boxH > (float)screenH * 3.5f)
+		if (boxH < 3.0f || boxH > (float)screenH * 15.0f)
 			continue;
 
 		float boxW = boxH * (isDucking ? 0.70f : 0.48f);

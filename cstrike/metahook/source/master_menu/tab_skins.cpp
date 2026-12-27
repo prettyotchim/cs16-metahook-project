@@ -189,7 +189,7 @@ static const WeaponSkinCategory s_WeaponCategories[] = {
         WEAPON_GROUP_RIFLES
     },
             {
-        "AWP", "AWP", "awp", 9,
+        "AWP", "AWP", "awp", 13,
         {
             // CS:GO
             { "AWP | Asiimov", "AWP | Asiimov", "csgo_v21/paints/asiimov", "models/custom_skins/awp/csgo_v21/v_awp.mdl", "models/custom_skins/awp/csgo_v21/paints/asiimov.bmp", 0x4u, SKIN_COL_CSGO },
@@ -199,6 +199,10 @@ static const WeaponSkinCategory s_WeaponCategories[] = {
             { "AWP | Hyper Beast", "AWP | Hyper Beast", "csgo_v21/paints/hyper_beast", "models/custom_skins/awp/csgo_v21/v_awp.mdl", "models/custom_skins/awp/csgo_v21/paints/hyper_beast.bmp", 0x4u, SKIN_COL_CSGO },
             { "AWP | The Prince", "AWP | The Prince", "csgo_v21/paints/the_prince", "models/custom_skins/awp/csgo_v21/v_awp.mdl", "models/custom_skins/awp/csgo_v21/paints/the_prince.bmp", 0x4u, SKIN_COL_CSGO },
             { "AWP | Wildfire", "AWP | Wildfire", "csgo_v21/paints/wildfire", "models/custom_skins/awp/csgo_v21/v_awp.mdl", "models/custom_skins/awp/csgo_v21/paints/wildfire.bmp", 0x4u, SKIN_COL_CSGO },
+            { "AWP | Shore Girl", "AWP | Shore Girl", "csgo_shore_girl", "models/custom_skins/awp/csgo_shore_girl/v_awp.mdl", nullptr, 0u, SKIN_COL_CSGO },
+            { "AWP | Witchblades", "AWP | Witchblades", "csgo_witchblades", "models/custom_skins/awp/csgo_witchblades/v_awp.mdl", nullptr, 0u, SKIN_COL_CSGO },
+            { "AWP | Grave House", "AWP | Grave House", "csgo_grave_house", "models/custom_skins/awp/csgo_grave_house/v_awp.mdl", nullptr, 0u, SKIN_COL_CSGO },
+            { "AWP | Slaughter House", "AWP | Slaughter House", "csgo_slaughter_house", "models/custom_skins/awp/csgo_slaughter_house/v_awp.mdl", nullptr, 0u, SKIN_COL_CSGO },
             { "Custom AWP", "Custom AWP", "custom", "models/custom_skins/awp/custom/v_awp.mdl", nullptr, 0u, SKIN_COL_VALORANT },
             { "Дефолтный AWP", "Default AWP", "default", "models/v_awp.mdl", nullptr, 0u, SKIN_COL_DEFAULT }
         },
