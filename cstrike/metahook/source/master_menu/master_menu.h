@@ -138,3 +138,8 @@ struct playermove_s;
 void MasterMenu_PrePlayerMove(struct playermove_s *ppmove, int server);
 void MasterMenu_PostPlayerMove(struct playermove_s *ppmove, int server);
 const char* MasterMenu_GetSkinViewModelPath(const char* weaponId, const char* skinId);
+bool MasterMenu_GetSkinPaintInfo(const char* weaponId, const char* skinId, const char** outMdlPath, const char** outPaintPath, unsigned int* outSlotMask);
+void MasterMenu_DirectorMessage(int iSize, void* pbuf);
+struct cl_entity_s;
+bool MasterMenu_BeginViewModelPaintOverride(struct cl_entity_s* entity);
+void MasterMenu_EndViewModelPaintOverride(void);

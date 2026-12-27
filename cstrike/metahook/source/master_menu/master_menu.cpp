@@ -20,7 +20,9 @@
 #include <r_studioint.h>
 #include <math.h>
 #include <vector>
+#include "model_renderer.h"
 #include "HLSDK/engine/studio.h"
+#include <GL/gl.h>
 
 struct MasterMenuSettings g_MasterSettings = {
     MASTER_MENU_DEFAULT_KEY, // 0x4C ('L')
@@ -124,10 +126,346 @@ struct SkinPoolEntry {
     char weaponId[32];
     bool configured;
     int  count;
-    char skinIds[32][64];
+    char skinIds[160][64];
 };
 static SkinPoolEntry s_SkinPools[16];
 static int s_NumSkinPools = 0;
+
+// Server-synced active skins (updated by SK: director messages from custom_fog.sma)
+static EquippedSkinEntry s_ServerSyncedSkins[16];
+static int s_NumServerSyncedSkins = 0;
+
+// Viewmodel live BMP paint override via direct mstudiotexture_t::index swap
+// (bypasses glBindTexture vs glBindTextureEXT, hw.dll currenttexture cache, and csldr GL pointers)
+static bool              s_bVmPaintOverrideActive = false;
+static mstudiotexture_t* s_pVmOverrideTexTable = NULL;
+static int               s_VmOverrideSlots[16] = { 0 };
+static int               s_VmOverrideOrigIndices[16] = { 0 };
+static int               s_iVmOverrideSlotCount = 0;
+
+// Temporary lightweight state-change log for live paint/sound verification
+static int s_iPaintDebugLines = 0;
+static std::vector<std::string> s_LoggedDebugKeys;
+
+static void PaintDebugLog(const char* fmt, ...)
+{
+    if (s_iPaintDebugLines >= 120)
+        return;
+    FILE* f = fopen("cstrike/metahook/paint_debug.log", (s_iPaintDebugLines == 0) ? "w" : "a");
+    if (!f) f = fopen("metahook/paint_debug.log", (s_iPaintDebugLines == 0) ? "w" : "a");
+    if (!f) return;
+    va_list ap;
+    va_start(ap, fmt);
+    vfprintf(f, fmt, ap);
+    va_end(ap);
+    fputc('\n', f);
+    fclose(f);
+    s_iPaintDebugLines++;
+}
+
+static bool ShouldLogDebugKey(const std::string& key)
+{
+    for (size_t i = 0; i < s_LoggedDebugKeys.size(); ++i)
+    {
+        if (s_LoggedDebugKeys[i] == key)
+            return false;
+    }
+    if (s_LoggedDebugKeys.size() < 80)
+        s_LoggedDebugKeys.push_back(key);
+    return true;
+}
+
+// Client-side EV_PlaySound redirection for CS:GO/CS2 custom skin firing sounds
+typedef void (*PFN_EV_PlaySound_t)(int ent, float* origin, int channel, const char* sample, float volume, float attenuation, int fFlags, int pitch);
+static PFN_EV_PlaySound_t s_pfnOrig_EV_PlaySound = NULL;
+static event_api_t*       s_pHookedEventAPI = NULL;
+
+static bool PathContainsICase(const char* hay, const char* needle)
+{
+    if (!hay || !needle) return false;
+    size_t nlen = strlen(needle);
+    for (const char* p = hay; *p; ++p)
+    {
+        size_t i = 0;
+        while (i < nlen && p[i])
+        {
+            char ca = (p[i] == '\\') ? '/' : (char)tolower((unsigned char)p[i]);
+            char cb = (needle[i] == '\\') ? '/' : (char)tolower((unsigned char)needle[i]);
+            if (ca != cb) break;
+            ++i;
+        }
+        if (i == nlen) return true;
+    }
+    return false;
+}
+
+static void Hook_EV_PlaySound(int ent, float* origin, int channel, const char* sample, float volume, float attenuation, int fFlags, int pitch)
+{
+    const char* outSample = sample;
+    if (sample && sample[0] && gEngfuncs.GetLocalPlayer && gEngfuncs.GetViewModel)
+    {
+        cl_entity_t* pLocal = gEngfuncs.GetLocalPlayer();
+        if (pLocal && ent == pLocal->index)
+        {
+            cl_entity_t* vm = gEngfuncs.GetViewModel();
+            const char* mname = (vm && vm->model) ? vm->model->name : NULL;
+            if (mname && PathContainsICase(mname, "custom_skins/"))
+            {
+                if (PathContainsICase(mname, "deagle/csgo_") &&
+                    (_stricmp(sample, "weapons/deagle-1.wav") == 0 || _stricmp(sample, "weapons/deagle-2.wav") == 0))
+                {
+                    outSample = "weapons/csgo_fire/deagle_fire.wav";
+                }
+                else if (PathContainsICase(mname, "ak47/csgo_") &&
+                         (_stricmp(sample, "weapons/ak47-1.wav") == 0 || _stricmp(sample, "weapons/ak47-2.wav") == 0))
+                {
+                    outSample = "weapons/csgo_fire/ak_fire.wav";
+                }
+                else if (PathContainsICase(mname, "awp/csgo_") &&
+                         _stricmp(sample, "weapons/awp1.wav") == 0)
+                {
+                    outSample = "weapons/csgo_fire/awp_fire.wav";
+                }
+                else if (PathContainsICase(mname, "glock18/csgo_") &&
+                         (_stricmp(sample, "weapons/glock18-1.wav") == 0 || _stricmp(sample, "weapons/glock18-2.wav") == 0))
+                {
+                    outSample = "weapons/csgo_fire/glock18_fire.wav";
+                }
+                else if (PathContainsICase(mname, "m4a1/csgo_"))
+                {
+                    if (_stricmp(sample, "weapons/m4a1-1.wav") == 0)
+                        outSample = "weapons/csgo_fire/m4a1_fire_silencer.wav";
+                    else if (_stricmp(sample, "weapons/m4a1_unsil-1.wav") == 0 || _stricmp(sample, "weapons/m4a1_unsil-2.wav") == 0)
+                        outSample = "weapons/csgo_fire/m4a1_fire_nosilencer.wav";
+                }
+                else if (PathContainsICase(mname, "usp/csgo_"))
+                {
+                    if (_stricmp(sample, "weapons/usp1.wav") == 0 || _stricmp(sample, "weapons/usp2.wav") == 0)
+                        outSample = "weapons/csgo_fire/usp_fire_silencer.wav";
+                    else if (_stricmp(sample, "weapons/usp_unsil-1.wav") == 0 || _stricmp(sample, "weapons/usp_unsil-2.wav") == 0)
+                        outSample = "weapons/csgo_fire/usp_fire.wav";
+                }
+
+                if (outSample != sample)
+                {
+                    std::string skey = std::string("snd|") + mname + "|" + sample + "->" + outSample;
+                    if (ShouldLogDebugKey(skey))
+                        PaintDebugLog("[SND] ent=%d %s", ent, skey.c_str());
+                }
+            }
+        }
+    }
+    if (s_pfnOrig_EV_PlaySound)
+        s_pfnOrig_EV_PlaySound(ent, origin, channel, outSample, volume, attenuation, fFlags, pitch);
+}
+
+static void SetServerSyncedSkin(const char* weaponId, const char* skinId)
+{
+    if (!weaponId || !weaponId[0]) return;
+    const char* val = (skinId && skinId[0]) ? skinId : "default";
+    for (int i = 0; i < s_NumServerSyncedSkins; i++)
+    {
+        if (!_stricmp(s_ServerSyncedSkins[i].weaponId, weaponId))
+        {
+            strncpy(s_ServerSyncedSkins[i].skinId, val, sizeof(s_ServerSyncedSkins[i].skinId) - 1);
+            s_ServerSyncedSkins[i].skinId[sizeof(s_ServerSyncedSkins[i].skinId) - 1] = '\0';
+            return;
+        }
+    }
+    if (s_NumServerSyncedSkins < 16)
+    {
+        strncpy(s_ServerSyncedSkins[s_NumServerSyncedSkins].weaponId, weaponId, sizeof(s_ServerSyncedSkins[s_NumServerSyncedSkins].weaponId) - 1);
+        s_ServerSyncedSkins[s_NumServerSyncedSkins].weaponId[sizeof(s_ServerSyncedSkins[s_NumServerSyncedSkins].weaponId) - 1] = '\0';
+        strncpy(s_ServerSyncedSkins[s_NumServerSyncedSkins].skinId, val, sizeof(s_ServerSyncedSkins[s_NumServerSyncedSkins].skinId) - 1);
+        s_ServerSyncedSkins[s_NumServerSyncedSkins].skinId[sizeof(s_ServerSyncedSkins[s_NumServerSyncedSkins].skinId) - 1] = '\0';
+        s_NumServerSyncedSkins++;
+    }
+}
+
+static const char* GetActiveSkinForWeapon(const char* weaponId)
+{
+    if (!weaponId || !weaponId[0]) return "default";
+    for (int i = 0; i < s_NumServerSyncedSkins; i++)
+    {
+        if (!_stricmp(s_ServerSyncedSkins[i].weaponId, weaponId))
+            return s_ServerSyncedSkins[i].skinId;
+    }
+    return MasterMenu_GetEquippedSkin(weaponId);
+}
+
+static bool PathsEqualNormalized(const char* a, const char* b)
+{
+    if (!a || !b) return false;
+    while (*a && *b)
+    {
+        char ca = (*a == '\\') ? '/' : (char)tolower((unsigned char)*a);
+        char cb = (*b == '\\') ? '/' : (char)tolower((unsigned char)*b);
+        if (ca != cb) return false;
+        ++a; ++b;
+    }
+    return (*a == '\0' && *b == '\0');
+}
+
+void MasterMenu_DirectorMessage(int iSize, void* pbuf)
+{
+    if (!pbuf || iSize < 6)
+        return;
+    const unsigned char* data = (const unsigned char*)pbuf;
+    if (data[0] != 6) // DRC_CMD_MESSAGE
+        return;
+
+    for (int i = 1; i <= iSize - 4; i++)
+    {
+        if (data[i] == 'S' && data[i + 1] == 'K' && data[i + 2] == ':')
+        {
+            char payload[128];
+            int rem = iSize - (i + 3);
+            int copyLen = (rem < (int)sizeof(payload) - 1) ? rem : (int)sizeof(payload) - 1;
+            if (copyLen > 0)
+                memcpy(payload, data + i + 3, copyLen);
+            payload[copyLen] = '\0';
+            for (int k = 0; payload[k]; k++)
+            {
+                if (payload[k] == '\r' || payload[k] == '\n')
+                {
+                    payload[k] = '\0';
+                    break;
+                }
+            }
+            char* colon = strchr(payload, ':');
+            if (colon)
+            {
+                *colon = '\0';
+                const char* wpn = payload;
+                const char* sid = colon + 1;
+                if (wpn[0])
+                {
+                    std::string skk = std::string("sk|") + wpn + "|" + (sid[0] ? sid : "default");
+                    if (ShouldLogDebugKey(skk))
+                        PaintDebugLog("[SK] wpn=%s sid=%s", wpn, sid[0] ? sid : "default");
+                    SetServerSyncedSkin(wpn, sid[0] ? sid : "default");
+                }
+            }
+            return;
+        }
+    }
+}
+
+bool MasterMenu_BeginViewModelPaintOverride(struct cl_entity_s* entity)
+{
+    if (s_bVmPaintOverrideActive)
+        return false;
+    if (!entity || !entity->model || !entity->model->name || !entity->model->cache.data)
+        return false;
+
+    const char* mname = entity->model->name;
+    // Fast-path: only viewmodels inside models/custom_skins/<weapon>/... can have BMP paint overrides
+    const char* pSub = strstr(mname, "custom_skins/");
+    if (!pSub) pSub = strstr(mname, "custom_skins\\");
+    if (!pSub) return false;
+
+    cl_entity_t* pVm = gEngfuncs.GetViewModel ? gEngfuncs.GetViewModel() : NULL;
+    bool isVmPtrEq = (pVm != NULL && entity == pVm);
+    if (!isVmPtrEq && !strstr(mname, "/v_") && !strstr(mname, "\\v_"))
+        return false;
+
+    pSub += 13; // skip "custom_skins/"
+
+    char wpnId[32];
+    int wi = 0;
+    while (pSub[wi] && pSub[wi] != '/' && pSub[wi] != '\\' && wi < (int)sizeof(wpnId) - 1)
+    {
+        wpnId[wi] = (char)tolower((unsigned char)pSub[wi]);
+        wi++;
+    }
+    wpnId[wi] = '\0';
+    if (!wpnId[0]) return false;
+
+    const char* activeSkin = GetActiveSkinForWeapon(wpnId);
+    const char* expectedMdl = NULL;
+    const char* paintPath = NULL;
+    unsigned int slotMask = 0u;
+    if (!MasterMenu_GetSkinPaintInfo(wpnId, activeSkin, &expectedMdl, &paintPath, &slotMask))
+    {
+        std::string dk = std::string("nopaint|") + mname + "|" + (activeSkin ? activeSkin : "null");
+        if (ShouldLogDebugKey(dk)) PaintDebugLog("[PAINT] miss=no_paint_info %s", dk.c_str());
+        return false;
+    }
+    if (!expectedMdl || !paintPath || slotMask == 0u)
+        return false;
+    if (!PathsEqualNormalized(expectedMdl, mname))
+    {
+        std::string dk = std::string("mismatch|") + mname + "|" + expectedMdl + "|" + activeSkin;
+        if (ShouldLogDebugKey(dk)) PaintDebugLog("[PAINT] miss=mdl_mismatch %s", dk.c_str());
+        return false;
+    }
+
+    studiohdr_t* hdr = (studiohdr_t*)entity->model->cache.data;
+    // csldr (cstrike/cl_dlls/client.dll) overwrites hdr->id/version with 'csldrmdl' (0x646c7363, 0x6c646d72)
+    // and hdr->length with its internal model table index, leaving numtextures/textureindex/ptex intact.
+    bool isStdHdr = (hdr->id == 0x54534449 && hdr->version == 10);
+    bool isCsldrHdr = (hdr->id == 0x646c7363 && hdr->version == 0x6c646d72);
+    if ((!isStdHdr && !isCsldrHdr) || hdr->numtextures <= 0 || hdr->numtextures > 256 || hdr->textureindex < (int)sizeof(studiohdr_t))
+    {
+        std::string dk = std::string("badhdr|") + mname;
+        if (ShouldLogDebugKey(dk)) PaintDebugLog("[PAINT] miss=bad_hdr id=%x ver=%d numtex=%d texidx=%d", hdr->id, hdr->version, hdr->numtextures, hdr->textureindex);
+        return false;
+    }
+
+    GLuint customTex = ModelRenderer_GetOrLoadPaintTexture(paintPath);
+    if (customTex == 0)
+    {
+        std::string dk = std::string("bmpfail|") + paintPath;
+        if (ShouldLogDebugKey(dk)) PaintDebugLog("[PAINT] miss=bmp_fail path=%s", paintPath);
+        return false;
+    }
+
+    mstudiotexture_t* ptex = (mstudiotexture_t*)((unsigned char*)hdr + hdr->textureindex);
+    int swapped = 0;
+    for (int s = 0; s < hdr->numtextures && s < 32 && swapped < 16; ++s)
+    {
+        if ((slotMask & (1u << s)) != 0u && ptex[s].index > 0)
+        {
+            s_VmOverrideSlots[swapped] = s;
+            s_VmOverrideOrigIndices[swapped] = ptex[s].index;
+            ptex[s].index = (int)customTex;
+            swapped++;
+        }
+    }
+    if (swapped == 0)
+    {
+        std::string dk = std::string("noslot|") + mname + "|" + activeSkin;
+        if (ShouldLogDebugKey(dk)) PaintDebugLog("[PAINT] miss=no_slot numtex=%d mask=0x%x", hdr->numtextures, slotMask);
+        return false;
+    }
+
+    std::string dk = std::string("ok|") + mname + "|" + activeSkin;
+    if (ShouldLogDebugKey(dk))
+    {
+        PaintDebugLog("[PAINT] OK hdr=%s vmEq=%d m=%s skin=%s paint=%s mask=0x%x swapped=%d slot0=%d orig0=%d -> new=%u",
+                      isCsldrHdr ? "csldr" : "std", isVmPtrEq ? 1 : 0, mname, activeSkin, paintPath, slotMask, swapped,
+                      s_VmOverrideSlots[0], s_VmOverrideOrigIndices[0], customTex);
+    }
+
+    s_pVmOverrideTexTable = ptex;
+    s_iVmOverrideSlotCount = swapped;
+    s_bVmPaintOverrideActive = true;
+    return true;
+}
+
+void MasterMenu_EndViewModelPaintOverride(void)
+{
+    if (s_bVmPaintOverrideActive && s_pVmOverrideTexTable)
+    {
+        for (int i = 0; i < s_iVmOverrideSlotCount; ++i)
+        {
+            s_pVmOverrideTexTable[s_VmOverrideSlots[i]].index = s_VmOverrideOrigIndices[i];
+        }
+    }
+    s_bVmPaintOverrideActive = false;
+    s_pVmOverrideTexTable = NULL;
+    s_iVmOverrideSlotCount = 0;
+}
 
 // CVar configuration definition table
 struct CVarConfigDef {
@@ -539,6 +877,7 @@ void MasterMenu_SetEquippedSkin(const char* weaponId, const char* skinId)
 {
     if (!weaponId) return;
     const char* val = (skinId && skinId[0]) ? skinId : "default";
+    SetServerSyncedSkin(weaponId, val);
 
     for (int i = 0; i < s_NumEquippedSkins; i++)
     {
@@ -607,7 +946,7 @@ static void AddSkinToEntryUnique(SkinPoolEntry* entry, const char* skinId)
         if (!strcmp(entry->skinIds[i], skinId))
             return;
     }
-    if (entry->count < 32)
+    if (entry->count < 160)
     {
         strncpy(entry->skinIds[entry->count], skinId, sizeof(entry->skinIds[0]) - 1);
         entry->skinIds[entry->count][sizeof(entry->skinIds[0]) - 1] = '\0';
@@ -1555,6 +1894,7 @@ static void MasterMenu_SyncServerSettings(void)
 
 void MasterMenu_ResetInspect(void)
 {
+    s_NumServerSyncedSkins = 0;
     s_bPendingServerSync = true;
     s_ServerSyncQueue.clear();
     s_flInspectEndTime = 0.0f;
@@ -2559,6 +2899,7 @@ static void Hooked_Connect(void)
 
 void MasterMenu_InitVACShield(void)
 {
+    s_NumServerSyncedSkins = 0;
     s_bPendingServerSync = true;
     if (!s_bWSAInitialized)
     {
@@ -3676,7 +4017,7 @@ void MasterMenu_LoadConfig(void)
         return;
 
     char currentSection[64] = "";
-    char line[2048];
+    char line[8192];
     bool bFoundTpBindV2 = false;
 
     while (fgets(line, sizeof(line), fp))
@@ -3703,9 +4044,9 @@ void MasterMenu_LoadConfig(void)
         }
 
         // Key = Value
-        char key[128], val[1536];
+        char key[128], val[7936];
         val[0] = '\0';
-        int numParsed = sscanf(p, "%127[^=]=%1535[^\r\n]", key, val);
+        int numParsed = sscanf(p, "%127[^=]=%7935[^\r\n]", key, val);
         if (numParsed >= 1)
         {
             if (numParsed == 1) val[0] = '\0';
@@ -3908,6 +4249,7 @@ void MasterMenu_LoadConfig(void)
     MasterMenu_ApplyInspectKey();
     MasterMenu_ApplyCustomFOV();
     MasterMenu_ApplyBhop();
+    s_NumServerSyncedSkins = 0;
     s_bPendingServerSync = true;
 }
 
@@ -3923,11 +4265,39 @@ void MasterMenu_Init(void)
         s_pfnOrigCurWeapon = g_pMetaHookAPI->HookUserMsg("CurWeapon", __MsgFunc_CurWeapon);
     }
 
+    if (gEngfuncs.pEventAPI && gEngfuncs.pEventAPI->EV_PlaySound && gEngfuncs.pEventAPI->EV_PlaySound != Hook_EV_PlaySound)
+    {
+        DWORD oldProt = 0;
+        if (VirtualProtect(gEngfuncs.pEventAPI, sizeof(event_api_t), PAGE_EXECUTE_READWRITE, &oldProt))
+        {
+            s_pHookedEventAPI = gEngfuncs.pEventAPI;
+            s_pfnOrig_EV_PlaySound = gEngfuncs.pEventAPI->EV_PlaySound;
+            gEngfuncs.pEventAPI->EV_PlaySound = Hook_EV_PlaySound;
+            VirtualProtect(gEngfuncs.pEventAPI, sizeof(event_api_t), oldProt, &oldProt);
+        }
+    }
+
+    s_iPaintDebugLines = 0;
+    s_LoggedDebugKeys.clear();
+    PaintDebugLog("[INIT] MasterMenu_Init evHook=%d", s_pfnOrig_EV_PlaySound ? 1 : 0);
+
     MasterMenuGUI_Init();
 }
 
 void MasterMenu_Shutdown(void)
 {
+    MasterMenu_EndViewModelPaintOverride();
+    if (s_pHookedEventAPI && s_pfnOrig_EV_PlaySound)
+    {
+        DWORD oldProt = 0;
+        if (VirtualProtect(s_pHookedEventAPI, sizeof(event_api_t), PAGE_EXECUTE_READWRITE, &oldProt))
+        {
+            s_pHookedEventAPI->EV_PlaySound = s_pfnOrig_EV_PlaySound;
+            VirtualProtect(s_pHookedEventAPI, sizeof(event_api_t), oldProt, &oldProt);
+        }
+        s_pHookedEventAPI = NULL;
+        s_pfnOrig_EV_PlaySound = NULL;
+    }
     MasterMenu_UpdateMenuOpenCVar(false);
     if (s_bConfigDirty && s_bPostConfigSynced)
     {

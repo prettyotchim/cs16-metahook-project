@@ -126,26 +126,29 @@ new bool:g_bPoolConfigured[33][NUM_SKIN_WEAPONS];
 new bool:g_bPendingKillSwap[33][32];
 new bool:g_bPlayerLoaded[33];
 
-new g_szAvailableSkinsKnife[32][64];
+#define MAX_AVAILABLE_SKINS 160
+new g_szAvailableSkinsKnife[MAX_AVAILABLE_SKINS][64];
 new g_iSkinsCountKnife = 0;
-new g_szAvailableSkinsM4A1[32][64];
+new g_szAvailableSkinsM4A1[MAX_AVAILABLE_SKINS][64];
 new g_iSkinsCountM4A1 = 0;
-new g_szAvailableSkinsAK47[32][64];
+new g_szAvailableSkinsAK47[MAX_AVAILABLE_SKINS][64];
 new g_iSkinsCountAK47 = 0;
-new g_szAvailableSkinsDeagle[32][64];
+new g_szAvailableSkinsDeagle[MAX_AVAILABLE_SKINS][64];
 new g_iSkinsCountDeagle = 0;
-new g_szAvailableSkinsFamas[32][64];
+new g_szAvailableSkinsFamas[MAX_AVAILABLE_SKINS][64];
 new g_iSkinsCountFamas = 0;
-new g_szAvailableSkinsUSP[32][64];
+new g_szAvailableSkinsUSP[MAX_AVAILABLE_SKINS][64];
 new g_iSkinsCountUSP = 0;
-new g_szAvailableSkinsGlock[32][64];
+new g_szAvailableSkinsGlock[MAX_AVAILABLE_SKINS][64];
 new g_iSkinsCountGlock = 0;
-new g_szAvailableSkinsScout[32][64];
+new g_szAvailableSkinsScout[MAX_AVAILABLE_SKINS][64];
 new g_iSkinsCountScout = 0;
-new g_szAvailableSkinsAWP[32][64];
+new g_szAvailableSkinsAWP[MAX_AVAILABLE_SKINS][64];
 new g_iSkinsCountAWP = 0;
-new g_szAvailableSkinsM3[32][64];
+new g_szAvailableSkinsM3[MAX_AVAILABLE_SKINS][64];
 new g_iSkinsCountM3 = 0;
+new g_szSkinCandidates[MAX_AVAILABLE_SKINS + 1][64];
+new g_iSkinValidIndices[MAX_AVAILABLE_SKINS + 1];
 
 // ============================================================
 // plugin_init
@@ -373,6 +376,74 @@ public plugin_precache() {
     PrecacheSkins("scout");
     PrecacheSkins("awp");
     PrecacheSkins("m3");
+
+    precache_sound("weapons/csgo_fire/deagle_fire.wav");
+    precache_sound("weapons/csgo_fire/ak_fire.wav");
+    precache_sound("weapons/csgo_fire/awp_fire.wav");
+    precache_sound("weapons/csgo_fire/glock18_fire.wav");
+    precache_sound("weapons/csgo_fire/m4a1_fire_nosilencer.wav");
+    precache_sound("weapons/csgo_fire/m4a1_fire_silencer.wav");
+    precache_sound("weapons/csgo_fire/usp_fire.wav");
+    precache_sound("weapons/csgo_fire/usp_fire_silencer.wav");
+}
+
+stock RegisterAvailableSkin(const szWeaponType[], const szSkinName[]) {
+    if      (equal(szWeaponType, "knife")   && g_iSkinsCountKnife  < MAX_AVAILABLE_SKINS) copy(g_szAvailableSkinsKnife[g_iSkinsCountKnife++],   63, szSkinName);
+    else if (equal(szWeaponType, "m4a1")    && g_iSkinsCountM4A1   < MAX_AVAILABLE_SKINS) copy(g_szAvailableSkinsM4A1[g_iSkinsCountM4A1++],     63, szSkinName);
+    else if (equal(szWeaponType, "ak47")    && g_iSkinsCountAK47   < MAX_AVAILABLE_SKINS) copy(g_szAvailableSkinsAK47[g_iSkinsCountAK47++],     63, szSkinName);
+    else if (equal(szWeaponType, "deagle")  && g_iSkinsCountDeagle < MAX_AVAILABLE_SKINS) copy(g_szAvailableSkinsDeagle[g_iSkinsCountDeagle++], 63, szSkinName);
+    else if (equal(szWeaponType, "famas")   && g_iSkinsCountFamas  < MAX_AVAILABLE_SKINS) copy(g_szAvailableSkinsFamas[g_iSkinsCountFamas++],   63, szSkinName);
+    else if (equal(szWeaponType, "usp")     && g_iSkinsCountUSP    < MAX_AVAILABLE_SKINS) copy(g_szAvailableSkinsUSP[g_iSkinsCountUSP++],       63, szSkinName);
+    else if (equal(szWeaponType, "glock18") && g_iSkinsCountGlock  < MAX_AVAILABLE_SKINS) copy(g_szAvailableSkinsGlock[g_iSkinsCountGlock++],   63, szSkinName);
+    else if (equal(szWeaponType, "scout")   && g_iSkinsCountScout  < MAX_AVAILABLE_SKINS) copy(g_szAvailableSkinsScout[g_iSkinsCountScout++],   63, szSkinName);
+    else if (equal(szWeaponType, "awp")     && g_iSkinsCountAWP    < MAX_AVAILABLE_SKINS) copy(g_szAvailableSkinsAWP[g_iSkinsCountAWP++],       63, szSkinName);
+    else if (equal(szWeaponType, "m3")      && g_iSkinsCountM3     < MAX_AVAILABLE_SKINS) copy(g_szAvailableSkinsM3[g_iSkinsCountM3++],         63, szSkinName);
+}
+
+stock ExtractSkinBaseFolder(const szSkin[], szBase[], maxlen) {
+    new delim = strfind(szSkin, "/paints/");
+    if (delim == -1)
+        delim = strfind(szSkin, "/variant/");
+    if (delim != -1) {
+        new take = (delim < maxlen) ? delim : maxlen;
+        copy(szBase, take, szSkin);
+    } else {
+        copy(szBase, maxlen, szSkin);
+    }
+}
+
+stock GetSkinModelPath(const szWeaponType[], const szSkin[], szOut[], maxlen) {
+    if (!szSkin[0] || equali(szSkin, "default")) {
+        formatex(szOut, maxlen, "models/v_%s.mdl", szWeaponType);
+        return;
+    }
+    if (strfind(szSkin, "/paints/") != -1) {
+        new szBase[64];
+        ExtractSkinBaseFolder(szSkin, szBase, charsmax(szBase));
+        formatex(szOut, maxlen, "models/custom_skins/%s/%s/v_%s.mdl", szWeaponType, szBase, szWeaponType);
+    } else {
+        formatex(szOut, maxlen, "models/custom_skins/%s/%s/v_%s.mdl", szWeaponType, szSkin, szWeaponType);
+    }
+}
+
+stock send_skin_paint(id, const szWeaponType[], const szSkin[]) {
+    if (!is_user_connected(id) || is_user_bot(id)) return;
+    new buffer[96];
+    formatex(buffer, charsmax(buffer), "SK:%s:%s", szWeaponType, (szSkin[0] ? szSkin : "default"));
+
+    message_begin(MSG_ONE, 51, _, id); // SVC_DIRECTOR = 51
+    write_byte(strlen(buffer) + 31);
+    write_byte(6); // DRC_CMD_MESSAGE
+    write_byte(0);
+    write_long(0);
+    write_long(_:-4.0);
+    write_long(_:-4.0);
+    write_long(0);
+    write_long(0);
+    write_long(0);
+    write_long(0);
+    write_string(buffer);
+    message_end();
 }
 
 stock PrecacheSkins(const szWeaponType[]) {
@@ -395,24 +466,39 @@ stock PrecacheSkins(const szWeaponType[]) {
             formatex(szVariantDir, charsmax(szVariantDir), "%s/variant", szPath);
             new bHasVariant = dir_exists(szVariantDir);
 
+            new szPaintsDir[256];
+            formatex(szPaintsDir, charsmax(szPaintsDir), "%s/paints", szPath);
+            new bHasPaints = dir_exists(szPaintsDir);
+
             if (bHasBase) {
                 precache_model(szModelPath);
-                
-                if      (equal(szWeaponType, "knife")   && g_iSkinsCountKnife  < 32) copy(g_szAvailableSkinsKnife[g_iSkinsCountKnife++],   63, filename);
-                else if (equal(szWeaponType, "m4a1")    && g_iSkinsCountM4A1   < 32) copy(g_szAvailableSkinsM4A1[g_iSkinsCountM4A1++],     63, filename);
-                else if (equal(szWeaponType, "ak47")    && g_iSkinsCountAK47   < 32) copy(g_szAvailableSkinsAK47[g_iSkinsCountAK47++],     63, filename);
-                else if (equal(szWeaponType, "deagle")  && g_iSkinsCountDeagle < 32) copy(g_szAvailableSkinsDeagle[g_iSkinsCountDeagle++], 63, filename);
-                else if (equal(szWeaponType, "famas")   && g_iSkinsCountFamas  < 32) copy(g_szAvailableSkinsFamas[g_iSkinsCountFamas++],   63, filename);
-                else if (equal(szWeaponType, "usp")     && g_iSkinsCountUSP    < 32) copy(g_szAvailableSkinsUSP[g_iSkinsCountUSP++],       63, filename);
-                else if (equal(szWeaponType, "glock18") && g_iSkinsCountGlock  < 32) copy(g_szAvailableSkinsGlock[g_iSkinsCountGlock++],   63, filename);
-                else if (equal(szWeaponType, "scout")   && g_iSkinsCountScout  < 32) copy(g_szAvailableSkinsScout[g_iSkinsCountScout++],   63, filename);
-                else if (equal(szWeaponType, "awp")     && g_iSkinsCountAWP    < 32) copy(g_szAvailableSkinsAWP[g_iSkinsCountAWP++],       63, filename);
-                else if (equal(szWeaponType, "m3")      && g_iSkinsCountM3     < 32) copy(g_szAvailableSkinsM3[g_iSkinsCountM3++],         63, filename);
+                if (!bHasPaints) {
+                    RegisterAvailableSkin(szWeaponType, filename);
+                }
             }
 
             new szSoundDir[256];
             formatex(szSoundDir, charsmax(szSoundDir), "%s/sound", szPath);
             if (dir_exists(szSoundDir)) PrecacheDirectory(szSoundDir, "");
+
+            if (bHasBase && bHasPaints) {
+                new pdir = open_dir(szPaintsDir, "", 0);
+                if (pdir) {
+                    new pfile[64], szStem[48], szPaintName[64];
+                    while (next_file(pdir, pfile, charsmax(pfile))) {
+                        if (pfile[0] == '.') continue;
+                        new plen = strlen(pfile);
+                        if (plen > 4 && equali(pfile[plen - 4], ".bmp")) {
+                            new stemLen = plen - 4;
+                            if (stemLen > charsmax(szStem)) stemLen = charsmax(szStem);
+                            copy(szStem, stemLen, pfile);
+                            formatex(szPaintName, charsmax(szPaintName), "%s/paints/%s", filename, szStem);
+                            RegisterAvailableSkin(szWeaponType, szPaintName);
+                        }
+                    }
+                    close_dir(pdir);
+                }
+            }
 
             if (bHasVariant) {
                 new vdir = open_dir(szVariantDir, "", 0);
@@ -427,16 +513,7 @@ stock PrecacheSkins(const szWeaponType[]) {
                             
                             new szVarName[64];
                             formatex(szVarName, charsmax(szVarName), "%s/variant/%s", filename, vfile);
-                            if      (equal(szWeaponType, "knife")   && g_iSkinsCountKnife  < 32) copy(g_szAvailableSkinsKnife[g_iSkinsCountKnife++],   63, szVarName);
-                            else if (equal(szWeaponType, "m4a1")    && g_iSkinsCountM4A1   < 32) copy(g_szAvailableSkinsM4A1[g_iSkinsCountM4A1++],     63, szVarName);
-                            else if (equal(szWeaponType, "ak47")    && g_iSkinsCountAK47   < 32) copy(g_szAvailableSkinsAK47[g_iSkinsCountAK47++],     63, szVarName);
-                            else if (equal(szWeaponType, "deagle")  && g_iSkinsCountDeagle < 32) copy(g_szAvailableSkinsDeagle[g_iSkinsCountDeagle++], 63, szVarName);
-                            else if (equal(szWeaponType, "famas")   && g_iSkinsCountFamas  < 32) copy(g_szAvailableSkinsFamas[g_iSkinsCountFamas++],   63, szVarName);
-                            else if (equal(szWeaponType, "usp")     && g_iSkinsCountUSP    < 32) copy(g_szAvailableSkinsUSP[g_iSkinsCountUSP++],       63, szVarName);
-                            else if (equal(szWeaponType, "glock18") && g_iSkinsCountGlock  < 32) copy(g_szAvailableSkinsGlock[g_iSkinsCountGlock++],   63, szVarName);
-                            else if (equal(szWeaponType, "scout")   && g_iSkinsCountScout  < 32) copy(g_szAvailableSkinsScout[g_iSkinsCountScout++],   63, szVarName);
-                            else if (equal(szWeaponType, "awp")     && g_iSkinsCountAWP    < 32) copy(g_szAvailableSkinsAWP[g_iSkinsCountAWP++],       63, szVarName);
-                            else if (equal(szWeaponType, "m3")      && g_iSkinsCountM3     < 32) copy(g_szAvailableSkinsM3[g_iSkinsCountM3++],         63, szVarName);
+                            RegisterAvailableSkin(szWeaponType, szVarName);
                         }
                     }
                     close_dir(vdir);
@@ -673,21 +750,25 @@ stock LoadAndApplyPlayerSettings(id, bool:bApplyWeaponSkin) {
 stock ApplyPlayerWeaponSkinModel(id, bool:bResetToVanilla) {
     if (!is_user_alive(id)) return;
     new iId = get_user_weapon(id);
-    new szPath[128];
-    szPath[0] = 0;
+    new szPath[128], szWpn[16], szSkin[64];
+    szPath[0] = 0; szWpn[0] = 0; szSkin[0] = 0;
 
-    if      (iId == CSW_KNIFE)   { if (!bResetToVanilla && strlen(g_szSkinKnife[id])  > 0) formatex(szPath, charsmax(szPath), "models/custom_skins/knife/%s/v_knife.mdl",     g_szSkinKnife[id]);  else formatex(szPath, charsmax(szPath), "models/v_knife.mdl"); }
-    else if (iId == CSW_M4A1)    { if (!bResetToVanilla && strlen(g_szSkinM4A1[id])   > 0) formatex(szPath, charsmax(szPath), "models/custom_skins/m4a1/%s/v_m4a1.mdl",       g_szSkinM4A1[id]);   else formatex(szPath, charsmax(szPath), "models/v_m4a1.mdl"); }
-    else if (iId == CSW_AK47)    { if (!bResetToVanilla && strlen(g_szSkinAK47[id])   > 0) formatex(szPath, charsmax(szPath), "models/custom_skins/ak47/%s/v_ak47.mdl",       g_szSkinAK47[id]);   else formatex(szPath, charsmax(szPath), "models/v_ak47.mdl"); }
-    else if (iId == CSW_DEAGLE)  { if (!bResetToVanilla && strlen(g_szSkinDeagle[id]) > 0) formatex(szPath, charsmax(szPath), "models/custom_skins/deagle/%s/v_deagle.mdl",   g_szSkinDeagle[id]); else formatex(szPath, charsmax(szPath), "models/v_deagle.mdl"); }
-    else if (iId == CSW_FAMAS)   { if (!bResetToVanilla && strlen(g_szSkinFamas[id])  > 0) formatex(szPath, charsmax(szPath), "models/custom_skins/famas/%s/v_famas.mdl",     g_szSkinFamas[id]);  else formatex(szPath, charsmax(szPath), "models/v_famas.mdl"); }
-    else if (iId == CSW_USP)     { if (!bResetToVanilla && strlen(g_szSkinUSP[id])    > 0) formatex(szPath, charsmax(szPath), "models/custom_skins/usp/%s/v_usp.mdl",         g_szSkinUSP[id]);    else formatex(szPath, charsmax(szPath), "models/v_usp.mdl"); }
-    else if (iId == CSW_GLOCK18) { if (!bResetToVanilla && strlen(g_szSkinGlock[id])  > 0) formatex(szPath, charsmax(szPath), "models/custom_skins/glock18/%s/v_glock18.mdl", g_szSkinGlock[id]);  else formatex(szPath, charsmax(szPath), "models/v_glock18.mdl"); }
-    else if (iId == CSW_SCOUT)   { if (!bResetToVanilla && strlen(g_szSkinScout[id])  > 0) formatex(szPath, charsmax(szPath), "models/custom_skins/scout/%s/v_scout.mdl",     g_szSkinScout[id]);  else formatex(szPath, charsmax(szPath), "models/v_scout.mdl"); }
-    else if (iId == CSW_AWP)     { if (!bResetToVanilla && strlen(g_szSkinAWP[id])    > 0) formatex(szPath, charsmax(szPath), "models/custom_skins/awp/%s/v_awp.mdl",         g_szSkinAWP[id]);    else formatex(szPath, charsmax(szPath), "models/v_awp.mdl"); }
-    else if (iId == CSW_M3)      { if (!bResetToVanilla && strlen(g_szSkinM3[id])     > 0) formatex(szPath, charsmax(szPath), "models/custom_skins/m3/%s/v_m3.mdl",           g_szSkinM3[id]);     else formatex(szPath, charsmax(szPath), "models/v_m3.mdl"); }
+    if      (iId == CSW_KNIFE)   { copy(szWpn, 15, "knife");   if (!bResetToVanilla) copy(szSkin, 63, g_szSkinKnife[id]); }
+    else if (iId == CSW_M4A1)    { copy(szWpn, 15, "m4a1");    if (!bResetToVanilla) copy(szSkin, 63, g_szSkinM4A1[id]); }
+    else if (iId == CSW_AK47)    { copy(szWpn, 15, "ak47");    if (!bResetToVanilla) copy(szSkin, 63, g_szSkinAK47[id]); }
+    else if (iId == CSW_DEAGLE)  { copy(szWpn, 15, "deagle");  if (!bResetToVanilla) copy(szSkin, 63, g_szSkinDeagle[id]); }
+    else if (iId == CSW_FAMAS)   { copy(szWpn, 15, "famas");   if (!bResetToVanilla) copy(szSkin, 63, g_szSkinFamas[id]); }
+    else if (iId == CSW_USP)     { copy(szWpn, 15, "usp");     if (!bResetToVanilla) copy(szSkin, 63, g_szSkinUSP[id]); }
+    else if (iId == CSW_GLOCK18) { copy(szWpn, 15, "glock18"); if (!bResetToVanilla) copy(szSkin, 63, g_szSkinGlock[id]); }
+    else if (iId == CSW_SCOUT)   { copy(szWpn, 15, "scout");   if (!bResetToVanilla) copy(szSkin, 63, g_szSkinScout[id]); }
+    else if (iId == CSW_AWP)     { copy(szWpn, 15, "awp");     if (!bResetToVanilla) copy(szSkin, 63, g_szSkinAWP[id]); }
+    else if (iId == CSW_M3)      { copy(szWpn, 15, "m3");      if (!bResetToVanilla) copy(szSkin, 63, g_szSkinM3[id]); }
 
-    if (strlen(szPath) > 0) set_pev(id, pev_viewmodel2, szPath);
+    if (szWpn[0]) {
+        GetSkinModelPath(szWpn, szSkin, szPath, charsmax(szPath));
+        set_pev(id, pev_viewmodel2, szPath);
+        send_skin_paint(id, szWpn, szSkin);
+    }
 }
 
 // ============================================================
@@ -856,22 +937,21 @@ stock bool:IsValidSkinForWeapon(wpnIdx, const szSkin[]) {
 }
 
 stock bool:GetNextSkinForPlayer(id, wpnIdx, const szCurrentSkin[], szNextSkin[], maxlen) {
-    new szCandidates[33][64];
     new candCount = 0;
 
     if (g_bPoolConfigured[id][wpnIdx]) {
         if (g_aSkinPool[id][wpnIdx] != Invalid_Array) {
             new arrSize = ArraySize(g_aSkinPool[id][wpnIdx]);
-            for (new i = 0; i < arrSize && candCount < 33; i++) {
-                ArrayGetString(g_aSkinPool[id][wpnIdx], i, szCandidates[candCount], 63);
+            for (new i = 0; i < arrSize && candCount < MAX_AVAILABLE_SKINS + 1; i++) {
+                ArrayGetString(g_aSkinPool[id][wpnIdx], i, g_szSkinCandidates[candCount], 63);
                 candCount++;
             }
         }
     } else {
         // Unconfigured fallback: all precached custom skins (excluding vanilla default)
         new availCount = GetAvailableSkinsCount(wpnIdx);
-        for (new i = 0; i < availCount && candCount < 32; i++) {
-            GetAvailableSkinAt(wpnIdx, i, szCandidates[candCount], 63);
+        for (new i = 0; i < availCount && candCount < MAX_AVAILABLE_SKINS; i++) {
+            GetAvailableSkinAt(wpnIdx, i, g_szSkinCandidates[candCount], 63);
             candCount++;
         }
     }
@@ -881,30 +961,29 @@ stock bool:GetNextSkinForPlayer(id, wpnIdx, const szCurrentSkin[], szNextSkin[],
     new curIdx = -1;
     for (new i = 0; i < candCount; i++) {
         if (!szCurrentSkin[0]) {
-            if (equali(szCandidates[i], "default")) { curIdx = i; break; }
+            if (equali(g_szSkinCandidates[i], "default")) { curIdx = i; break; }
         } else {
-            if (equali(szCandidates[i], szCurrentSkin)) { curIdx = i; break; }
+            if (equali(g_szSkinCandidates[i], szCurrentSkin)) { curIdx = i; break; }
         }
     }
 
     new nextIdx = 0;
     if (g_iRotOrder[id] == 1) {
-        new validIndices[33];
         new validCount = 0;
         for (new i = 0; i < candCount; i++) {
             if (i != curIdx) {
-                validIndices[validCount++] = i;
+                g_iSkinValidIndices[validCount++] = i;
             }
         }
-        nextIdx = (validCount > 0) ? validIndices[random(validCount)] : 0;
+        nextIdx = (validCount > 0) ? g_iSkinValidIndices[random(validCount)] : 0;
     } else {
         nextIdx = (curIdx == -1) ? 0 : (curIdx + 1) % candCount;
     }
 
-    if (equali(szCandidates[nextIdx], "default")) {
+    if (equali(g_szSkinCandidates[nextIdx], "default")) {
         szNextSkin[0] = 0;
     } else {
-        copy(szNextSkin, maxlen, szCandidates[nextIdx]);
+        copy(szNextSkin, maxlen, g_szSkinCandidates[nextIdx]);
     }
     return true;
 }
@@ -976,18 +1055,24 @@ public fw_ItemDeploy_Post(ent) {
         }
     }
 
-    if      (iId == CSW_KNIFE)   { if (strlen(g_szSkinKnife[id])  > 0) formatex(szPath, charsmax(szPath), "models/custom_skins/knife/%s/v_knife.mdl",   g_szSkinKnife[id]);  else formatex(szPath, charsmax(szPath), "models/v_knife.mdl"); }
-    else if (iId == CSW_M4A1)    { if (strlen(g_szSkinM4A1[id])   > 0) formatex(szPath, charsmax(szPath), "models/custom_skins/m4a1/%s/v_m4a1.mdl",     g_szSkinM4A1[id]);   else formatex(szPath, charsmax(szPath), "models/v_m4a1.mdl"); }
-    else if (iId == CSW_AK47)    { if (strlen(g_szSkinAK47[id])   > 0) formatex(szPath, charsmax(szPath), "models/custom_skins/ak47/%s/v_ak47.mdl",     g_szSkinAK47[id]);   else formatex(szPath, charsmax(szPath), "models/v_ak47.mdl"); }
-    else if (iId == CSW_DEAGLE)  { if (strlen(g_szSkinDeagle[id]) > 0) formatex(szPath, charsmax(szPath), "models/custom_skins/deagle/%s/v_deagle.mdl", g_szSkinDeagle[id]); else formatex(szPath, charsmax(szPath), "models/v_deagle.mdl"); }
-    else if (iId == CSW_FAMAS)   { if (strlen(g_szSkinFamas[id])  > 0) formatex(szPath, charsmax(szPath), "models/custom_skins/famas/%s/v_famas.mdl",   g_szSkinFamas[id]);  else formatex(szPath, charsmax(szPath), "models/v_famas.mdl"); }
-    else if (iId == CSW_USP)     { if (strlen(g_szSkinUSP[id])    > 0) formatex(szPath, charsmax(szPath), "models/custom_skins/usp/%s/v_usp.mdl",       g_szSkinUSP[id]);    else formatex(szPath, charsmax(szPath), "models/v_usp.mdl"); }
-    else if (iId == CSW_GLOCK18) { if (strlen(g_szSkinGlock[id])  > 0) formatex(szPath, charsmax(szPath), "models/custom_skins/glock18/%s/v_glock18.mdl", g_szSkinGlock[id]); else formatex(szPath, charsmax(szPath), "models/v_glock18.mdl"); }
-    else if (iId == CSW_SCOUT)   { if (strlen(g_szSkinScout[id])  > 0) formatex(szPath, charsmax(szPath), "models/custom_skins/scout/%s/v_scout.mdl",     g_szSkinScout[id]); else formatex(szPath, charsmax(szPath), "models/v_scout.mdl"); }
-    else if (iId == CSW_AWP)     { if (strlen(g_szSkinAWP[id])    > 0) formatex(szPath, charsmax(szPath), "models/custom_skins/awp/%s/v_awp.mdl",         g_szSkinAWP[id]);   else formatex(szPath, charsmax(szPath), "models/v_awp.mdl"); }
-    else if (iId == CSW_M3)      { if (strlen(g_szSkinM3[id])     > 0) formatex(szPath, charsmax(szPath), "models/custom_skins/m3/%s/v_m3.mdl",           g_szSkinM3[id]);    else formatex(szPath, charsmax(szPath), "models/v_m3.mdl"); }
+    new szWpn[16], szSkin[64];
+    szWpn[0] = 0; szSkin[0] = 0;
+    if      (iId == CSW_KNIFE)   { copy(szWpn, 15, "knife");   copy(szSkin, 63, g_szSkinKnife[id]); }
+    else if (iId == CSW_M4A1)    { copy(szWpn, 15, "m4a1");    copy(szSkin, 63, g_szSkinM4A1[id]); }
+    else if (iId == CSW_AK47)    { copy(szWpn, 15, "ak47");    copy(szSkin, 63, g_szSkinAK47[id]); }
+    else if (iId == CSW_DEAGLE)  { copy(szWpn, 15, "deagle");  copy(szSkin, 63, g_szSkinDeagle[id]); }
+    else if (iId == CSW_FAMAS)   { copy(szWpn, 15, "famas");   copy(szSkin, 63, g_szSkinFamas[id]); }
+    else if (iId == CSW_USP)     { copy(szWpn, 15, "usp");     copy(szSkin, 63, g_szSkinUSP[id]); }
+    else if (iId == CSW_GLOCK18) { copy(szWpn, 15, "glock18"); copy(szSkin, 63, g_szSkinGlock[id]); }
+    else if (iId == CSW_SCOUT)   { copy(szWpn, 15, "scout");   copy(szSkin, 63, g_szSkinScout[id]); }
+    else if (iId == CSW_AWP)     { copy(szWpn, 15, "awp");     copy(szSkin, 63, g_szSkinAWP[id]); }
+    else if (iId == CSW_M3)      { copy(szWpn, 15, "m3");      copy(szSkin, 63, g_szSkinM3[id]); }
 
-    if (strlen(szPath) > 0) set_pev(id, pev_viewmodel2, szPath);
+    if (szWpn[0]) {
+        GetSkinModelPath(szWpn, szSkin, szPath, charsmax(szPath));
+        set_pev(id, pev_viewmodel2, szPath);
+        send_skin_paint(id, szWpn, szSkin);
+    }
     return HAM_IGNORED;
 }
 
@@ -1017,10 +1102,9 @@ public fw_EmitSound(id, channel, const sample[], Float:volume, Float:attn, flags
         formatex(szCheckPath, charsmax(szCheckPath), "models/custom_skins/%s/%s/sound/%s", szWeaponType, szSkin, sample);
         
         if (!TrieKeyExists(g_trieSounds, szCheckPath)) {
-            new delim = strfind(szSkin, "/variant/");
-            if (delim != -1) {
-                new szBaseSkin[64];
-                copy(szBaseSkin, delim, szSkin);
+            new szBaseSkin[64];
+            ExtractSkinBaseFolder(szSkin, szBaseSkin, charsmax(szBaseSkin));
+            if (!equal(szBaseSkin, szSkin)) {
                 formatex(szCheckPath, charsmax(szCheckPath), "models/custom_skins/%s/%s/sound/%s", szWeaponType, szBaseSkin, sample);
             }
         }
@@ -1523,41 +1607,24 @@ public cmd_set_skin_ext(id) {
         else if (equali(szWpn, "m3")) { formatex(szKey, charsmax(szKey), "%s_skin_m3", szAuthID); nvault_set(g_hVault, szKey, g_szSkinM3[id]); }
     }
     
+    send_skin_paint(id, equali(szWpn, "glock") ? "glock18" : szWpn, bReset ? "default" : szSkin);
+
     if (is_user_alive(id)) {
         new curWpn = get_user_weapon(id);
-        new szPath[128]; szPath[0] = 0;
-        if (curWpn == CSW_KNIFE && equali(szWpn, "knife")) {
-            if (strlen(g_szSkinKnife[id]) > 0) formatex(szPath, charsmax(szPath), "models/custom_skins/knife/%s/v_knife.mdl", g_szSkinKnife[id]);
-            else formatex(szPath, charsmax(szPath), "models/v_knife.mdl");
-        } else if (curWpn == CSW_M4A1 && equali(szWpn, "m4a1")) {
-            if (strlen(g_szSkinM4A1[id]) > 0) formatex(szPath, charsmax(szPath), "models/custom_skins/m4a1/%s/v_m4a1.mdl", g_szSkinM4A1[id]);
-            else formatex(szPath, charsmax(szPath), "models/v_m4a1.mdl");
-        } else if (curWpn == CSW_AK47 && equali(szWpn, "ak47")) {
-            if (strlen(g_szSkinAK47[id]) > 0) formatex(szPath, charsmax(szPath), "models/custom_skins/ak47/%s/v_ak47.mdl", g_szSkinAK47[id]);
-            else formatex(szPath, charsmax(szPath), "models/v_ak47.mdl");
-        } else if (curWpn == CSW_DEAGLE && equali(szWpn, "deagle")) {
-            if (strlen(g_szSkinDeagle[id]) > 0) formatex(szPath, charsmax(szPath), "models/custom_skins/deagle/%s/v_deagle.mdl", g_szSkinDeagle[id]);
-            else formatex(szPath, charsmax(szPath), "models/v_deagle.mdl");
-        } else if (curWpn == CSW_FAMAS && equali(szWpn, "famas")) {
-            if (strlen(g_szSkinFamas[id]) > 0) formatex(szPath, charsmax(szPath), "models/custom_skins/famas/%s/v_famas.mdl", g_szSkinFamas[id]);
-            else formatex(szPath, charsmax(szPath), "models/v_famas.mdl");
-        } else if (curWpn == CSW_USP && equali(szWpn, "usp")) {
-            if (strlen(g_szSkinUSP[id]) > 0) formatex(szPath, charsmax(szPath), "models/custom_skins/usp/%s/v_usp.mdl", g_szSkinUSP[id]);
-            else formatex(szPath, charsmax(szPath), "models/v_usp.mdl");
-        } else if (curWpn == CSW_GLOCK18 && (equali(szWpn, "glock18") || equali(szWpn, "glock"))) {
-            if (strlen(g_szSkinGlock[id]) > 0) formatex(szPath, charsmax(szPath), "models/custom_skins/glock18/%s/v_glock18.mdl", g_szSkinGlock[id]);
-            else formatex(szPath, charsmax(szPath), "models/v_glock18.mdl");
-        } else if (curWpn == CSW_SCOUT && equali(szWpn, "scout")) {
-            if (strlen(g_szSkinScout[id]) > 0) formatex(szPath, charsmax(szPath), "models/custom_skins/scout/%s/v_scout.mdl", g_szSkinScout[id]);
-            else formatex(szPath, charsmax(szPath), "models/v_scout.mdl");
-        } else if (curWpn == CSW_AWP && equali(szWpn, "awp")) {
-            if (strlen(g_szSkinAWP[id]) > 0) formatex(szPath, charsmax(szPath), "models/custom_skins/awp/%s/v_awp.mdl", g_szSkinAWP[id]);
-            else formatex(szPath, charsmax(szPath), "models/v_awp.mdl");
-        } else if (curWpn == CSW_M3 && equali(szWpn, "m3")) {
-            if (strlen(g_szSkinM3[id]) > 0) formatex(szPath, charsmax(szPath), "models/custom_skins/m3/%s/v_m3.mdl", g_szSkinM3[id]);
-            else formatex(szPath, charsmax(szPath), "models/v_m3.mdl");
-        }
-        if (strlen(szPath) > 0) {
+        new szPath[128], szNormWpn[16], szCurSkin[64];
+        szPath[0] = 0; szNormWpn[0] = 0; szCurSkin[0] = 0;
+        if      (curWpn == CSW_KNIFE   && equali(szWpn, "knife"))   { copy(szNormWpn, 15, "knife");   copy(szCurSkin, 63, g_szSkinKnife[id]); }
+        else if (curWpn == CSW_M4A1    && equali(szWpn, "m4a1"))    { copy(szNormWpn, 15, "m4a1");    copy(szCurSkin, 63, g_szSkinM4A1[id]); }
+        else if (curWpn == CSW_AK47    && equali(szWpn, "ak47"))    { copy(szNormWpn, 15, "ak47");    copy(szCurSkin, 63, g_szSkinAK47[id]); }
+        else if (curWpn == CSW_DEAGLE  && equali(szWpn, "deagle"))  { copy(szNormWpn, 15, "deagle");  copy(szCurSkin, 63, g_szSkinDeagle[id]); }
+        else if (curWpn == CSW_FAMAS   && equali(szWpn, "famas"))   { copy(szNormWpn, 15, "famas");   copy(szCurSkin, 63, g_szSkinFamas[id]); }
+        else if (curWpn == CSW_USP     && equali(szWpn, "usp"))     { copy(szNormWpn, 15, "usp");     copy(szCurSkin, 63, g_szSkinUSP[id]); }
+        else if (curWpn == CSW_GLOCK18 && (equali(szWpn, "glock18") || equali(szWpn, "glock"))) { copy(szNormWpn, 15, "glock18"); copy(szCurSkin, 63, g_szSkinGlock[id]); }
+        else if (curWpn == CSW_SCOUT   && equali(szWpn, "scout"))   { copy(szNormWpn, 15, "scout");   copy(szCurSkin, 63, g_szSkinScout[id]); }
+        else if (curWpn == CSW_AWP     && equali(szWpn, "awp"))     { copy(szNormWpn, 15, "awp");     copy(szCurSkin, 63, g_szSkinAWP[id]); }
+        else if (curWpn == CSW_M3      && equali(szWpn, "m3"))      { copy(szNormWpn, 15, "m3");      copy(szCurSkin, 63, g_szSkinM3[id]); }
+        if (szNormWpn[0]) {
+            GetSkinModelPath(szNormWpn, szCurSkin, szPath, charsmax(szPath));
             set_pev(id, pev_viewmodel2, szPath);
         }
     }
@@ -1705,7 +1772,7 @@ public cmd_skin_pool_add_ext(id) {
                 break;
             }
         }
-        if (!bExists && arrSize < 33) {
+        if (!bExists && arrSize < MAX_AVAILABLE_SKINS + 1) {
             ArrayPushString(g_aSkinPool[id][wpnIdx], szToken);
         }
     }

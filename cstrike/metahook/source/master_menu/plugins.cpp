@@ -45,6 +45,7 @@ void IPluginsV4::LoadClient(cl_exportfuncs_t *pExportFunc)
     pExportFunc->IN_Accumulate = HUD_IN_Accumulate;
     pExportFunc->CL_CreateMove = HUD_CL_CreateMove;
     pExportFunc->HUD_PostRunCmd = HUD_PostRunCmd;
+    pExportFunc->HUD_DirectorMessage = HUD_DirectorMessage;
     pExportFunc->HUD_GetStudioModelInterface = HUD_GetStudioModelInterface;
 }
 
@@ -180,25 +181,38 @@ void HUD_PostRunCmd(struct local_state_s *from, struct local_state_s *to, struct
     MasterMenu_PostRunCmd(from, to, cmd, runfuncs, time, random_seed);
 }
 
+void HUD_DirectorMessage(int iSize, void *pbuf)
+{
+    MasterMenu_DirectorMessage(iSize, pbuf);
+
+    if (gExportfuncs.HUD_DirectorMessage)
+        gExportfuncs.HUD_DirectorMessage(iSize, pbuf);
+}
+
 static r_studio_interface_t g_StudioInterfaceHook = { 0 };
 engine_studio_api_t* g_pEngineStudio = NULL;
 static int (*g_pfnStudioDrawModel)(int flags) = NULL;
 
 static int Hook_StudioDrawModel(int flags)
 {
+    cl_entity_t *entity = NULL;
     if (g_pEngineStudio && g_pEngineStudio->GetCurrentEntity && g_pEngineStudio->GetViewEntity)
     {
-        cl_entity_t *entity = g_pEngineStudio->GetCurrentEntity();
+        entity = g_pEngineStudio->GetCurrentEntity();
         if (entity && entity == g_pEngineStudio->GetViewEntity())
         {
             MasterMenu_InspectThink();
         }
     }
 
+    bool bPaintOverride = MasterMenu_BeginViewModelPaintOverride(entity);
+    int ret = 0;
     if (g_pfnStudioDrawModel)
-        return g_pfnStudioDrawModel(flags);
+        ret = g_pfnStudioDrawModel(flags);
+    if (bPaintOverride)
+        MasterMenu_EndViewModelPaintOverride();
 
-    return 0;
+    return ret;
 }
 
 int HUD_GetStudioModelInterface(int version, struct r_studio_interface_s **ppinterface, struct engine_studio_api_s *pstudio)

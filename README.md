@@ -2,10 +2,14 @@
 
 Полный **оверлей поверх установленной в Steam Counter-Strike 1.6 (HL25, 25th Anniversary, build ≥ 9884)** с единым ImGui-меню, шейдерами мира, Valorant HUD, X-Ray для спектаторов, кастомным прицелом, скинами (`csldr` `studio_fastpath`), режимами CSDM / Retake / Escalation / DM Upgrades, 29 картами, локальным двухпроцессным сервером ReHLDS и готовым Docker-сервером для Linux.
 
-> **Важно:** репозиторий хранит лёгкий runtime/код/конфиги (`~108 МБ`). Тяжёлые ассеты (29 карт + 3 арены Escalation + 4 кастомные карты Flying Scoutsman + `de_dust2_2x2_xmas`, скины, текстуры, звуки, skyboxes — **858 файлов**, 287.98 МБ в zip) упакованы в Release-архив **`cs16-assets-v1.zip`**, чтобы репозиторий оставался быстрым и не упирался в лимиты Git LFS.
+> **Важно:** репозиторий хранит лёгкий runtime/код/конфиги (`~108 МБ`). Тяжёлые ассеты (29 карт + 3 арены Escalation + 4 кастомные карты Flying Scoutsman + `de_dust2_2x2_xmas`, скины + CS:GO/CS2 раскраски, текстуры, звуки `csgo_fire` / foley, skyboxes — **1181 файл**, 300.10 МБ в zip) упакованы в Release-архив **`cs16-assets-v1.zip`**, чтобы репозиторий оставался быстрым и не упирался в лимиты Git LFS.
 
-> **Последнее обновление (2026-12-27) — Фикс модели `asuka_white.mdl` (3×3 pitch + yaw) в `cs16-assets-v1.zip`:**
-> В Release-архиве **`cs16-assets-v1.zip`** (`v1.0.0`, `858` файлов, `287.98 МБ`, SHA256 `8dee808a39717e6be83702ef58ced136a13aa531594d4a5d12fca3ce6a90ba46`) обновлён `cstrike/models/player/asuka_white/asuka_white.mdl`: все 62 `2-blend` блока (119 последовательностей) пересобраны в нативную CS 1.6 сетку `numblends = 9` (pitch `UP / MID / DOWN` × yaw `+90° / 0° / -90°` по позвоночнику `Bip01 Spine..Spine3`), исправлены взгляд вниз/вверх и отсутствие поворота туловища за камерой. Клиентам нужно перекачать `cs16-assets-v1.zip` (или заменить `asuka_white.mdl`); сервер перезапускать не обязательно (подробности в [разделе 4.1](#41-обновление-уже-установленного-сервера-и-клиента-для-ai-агента)).
+> **Последнее обновление (2026-12-27) — Ванильные дефолтные скины/звуки, дефолтные бинды и CS:GO/CS2 скины (`cs16-assets-v1.zip`):**
+> В Release-архиве **`cs16-assets-v1.zip`** (`v1.0.0`, `1181` файл, `300.10 МБ`, SHA256 `e053e216f8c5d17576a0f4de5b2bd3c5fb9702fe3a1dd477324dad66fd983df2`):
+> - Удалены 10 заменённых локальных `cstrike/models/v_*.mdl` (`ak47`, `awp`, `deagle`, `famas`, `glock18`, `knife`, `m3`, `m4a1`, `scout`, `usp`), чтобы чистые установки Steam CS 1.6 HL25 сохраняли родные ванильные модели и звуки оружия.
+> - Добавлены 14 базовых моделей CS:GO/CS2 + 82 BMP-раскраски (без `deagle/csgo_sasek`), 8 звуков стрельбы `cstrike/sound/weapons/csgo_fire/*.wav` (`precache_sound` в `custom_fog.amxx`) и 227 foley-звуков (`22050 Hz` mono).
+> - В `cstrike/metahook/configs/master_menu.ini` очищены переопределения игровых клавиш (`bind_phase=`, `bind_push=`, `bind_teleport=`, `bind_wall=`, `bind_recall=`, `bind_thirdperson=`, `inspect_key=`, `key=0`), чтобы не перезатирать дефолтные бинды CS 1.6.
+> - В `master_menu.dll` исправлен paint-override для `csldr` (`'csldrmdl'`) и перенаправление звуков выстрелов CS:GO/CS2. Клиентам и серверу нужно перекачать `cs16-assets-v1.zip` и обновить `master_menu.dll` / `crosshair.dll` / `custom_fog.amxx` (подробности в [разделе 4.1](#41-обновление-уже-установленного-сервера-и-клиента-для-ai-агента)).
 
 ---
 
@@ -21,7 +25,7 @@
 - **CSLDR ([mikkokko/csldr](https://github.com/mikkokko/csldr)):** лежит в `extras/csldr/client.dll` и безопасно устанавливается скриптом с автоматическим бэкапом оригинального `client.dll` → `client_orig.dll` (даёт `studio_fastpath` GPU-ускорение скинов, `viewmodel_fov`, `cl_bob*`).
 - **Серверный стек:** ReHLDS + ReGameDLL (`mp.dll` / `cs.so`) + Metamod-R + AMX Mod X 1.10 + YaPB (боты) + режимы **CSDM**, **Retake**, **Escalation**, **DM Upgrades**, способности (**Phase**, **Push**, **Recall**, **Teleport**).
 - **29 карт** из `cstrike/mapcycle.txt` + **3 арены Escalation** (`gauntlet_arena`, `gauntlet_aqueduct`, `gauntlet_foundry`) с превью и навигационными графами `.graph` (примечание: у `de_svo` отсутствуют `.spawns.cfg` и `.png`, CSDM использует стандартные спавны карты).
-- **Стартовый авторский конфиг:** `cstrike/metahook/configs/master_menu.ini`, `world_mod.ini`, `map_menu.ini`, `crosshair.cfg`, `spec_xray.cfg`, `userconfig.cfg` уже настроены ровно так, как у автора.
+- **Стартовый конфиг:** `cstrike/metahook/configs/master_menu.ini`, `world_mod.ini`, `map_menu.ini`, `crosshair.cfg`, `spec_xray.cfg` настроены с дефолтными скинами CS 1.6 и дефолтными биндами (`config.cfg` / `userconfig.cfg` / `csdm_user.cfg` не отслеживаются в Git, чтобы не перезатирать бинды игроков).
   - *Если на слабом GPU или Steam Deck просядет FPS или не нужен Motion Blur*, откройте меню клавишей **`L`** → вкладка *Мир* и отключите *Master Switch* / *Motion Blur*.
 
 ---
@@ -107,6 +111,11 @@ MetaHookSv и клиентские `.dll` собраны под Windows, поэ�
 Если у пользователя **уже установлена** сборка и/или запущен Linux Docker-сервер (до обновления от 2026-12-27 со Scoutsman-картами), нужно подтянуть репозиторий **и** распаковать обновлённый `cs16-assets-v1.zip` (если нужны 4 кастомные карты Flying Scoutsman; переустанавливать CSLDR **не нужно**):
 
 1. **Что именно обновилось:**
+   - **2026-12-27 — Ванильные дефолтные модели/звуки, дефолтные бинды и CS:GO/CS2 скины:**
+     - Из `cs16-assets-v1.zip` (`1181` файл, `300.10 МБ`, SHA256 `e053e216f8c5d17576a0f4de5b2bd3c5fb9702fe3a1dd477324dad66fd983df2`) удалены 10 заменённых `cstrike/models/v_*.mdl` (`ak47`, `awp`, `deagle`, `famas`, `glock18`, `knife`, `m3`, `m4a1`, `scout`, `usp`); добавлены 14 моделей CS:GO/CS2 + 82 BMP-раскраски, 8 звуков `cstrike/sound/weapons/csgo_fire/*.wav` и 227 foley-звуков (`22050 Hz` mono).
+     - Обновлены `master_menu.dll` (paint-override для `csldr`, перенаправление звуков выстрелов CS:GO/CS2), `crosshair.dll` (игнор `SK:`), `custom_fog.amxx` (`precache_sound` для `csgo_fire/`, синк `SK:`) и репозиторный `master_menu.ini` (дефолтные бинды CS 1.6 без перезаписи `Ctrl`/`Shift`/`Q`/`E`/`F`/`C`/`V`).
+     - На сервере: `git pull` → распаковать обновлённый `cs16-assets-v1.zip` поверх корня → `cd server_docker && ./stop.sh && ./start.sh`.
+     - Если у клиента ранее распаковывался старый архив с заменёнными `v_*.mdl`, для возврата ванильных моделей выполните проверку целостности файлов в Steam (затем при необходимости повторно запустите `install_windows.bat` для возврата `csldr`).
    - **2026-12-27 — Фикс `asuka_white.mdl` (3×3 pitch + yaw) в `cs16-assets-v1.zip`:**
      - В Release-архиве **`cs16-assets-v1.zip`** (`v1.0.0`, `858` файлов, `287.98 МБ`, SHA256 `8dee808a39717e6be83702ef58ced136a13aa531594d4a5d12fca3ce6a90ba46`) обновлён `cstrike/models/player/asuka_white/asuka_white.mdl` (`3 499 836` Б, SHA256 `24ffbcba47c01ead2ffb1076a7d36d6bfb08c4100284ae47179c37337e4fb623`): 62 `2-blend` блока (119 последовательностей) пересобраны в нативную CS 1.6 сетку `numblends = 9` (pitch `UP / MID / DOWN` × yaw `+90° / 0° / -90°` по `Bip01 Spine..Spine3`).
      - Клиентам достаточно обновить `asuka_white.mdl` из `cs16-assets-v1.zip` (перезапуск CS 1.6); выделенный сервер обновлять/перезапускать не обязательно (остальные 857 файлов архива не менялись).

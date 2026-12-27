@@ -28,6 +28,11 @@ chmod +x *.sh
 
 ## Обновление уже работающего сервера друга
 
+> **Обновление 2026-12-27 (чистые ванильные дефолтные скины/звуки + CS:GO/CS2 скины и звуки `csgo_fire`):**
+> **Нужно подтянуть `git pull`, перекачать и распаковать обновлённый `cs16-assets-v1.zip` (`1181` файл, `300.10 МБ`, SHA256 `e053e216f8c5d17576a0f4de5b2bd3c5fb9702fe3a1dd477324dad66fd983df2`) и перезапустить контейнер** (`--build` не нужен).
+> - Из `cs16-assets-v1.zip` удалены 10 заменённых `cstrike/models/v_*.mdl` (`ak47`, `awp`, `deagle`, `famas`, `glock18`, `knife`, `m3`, `m4a1`, `scout`, `usp`); добавлены 14 моделей CS:GO/CS2 + 82 BMP-раскраски, 8 звуков `cstrike/sound/weapons/csgo_fire/*.wav` (теперь прекэшатся в `custom_fog.amxx`) и 227 foley-звуков (`22050 Hz` mono).
+> - Обновлён `cstrike/addons/amxmodx/plugins/custom_fog.amxx` (плюс клиентские `master_menu.dll`, `crosshair.dll` и дефолтные бинды в `master_menu.ini`).
+>
 > **Обновление 2026-12-27 (фикс `asuka_white.mdl` в `cs16-assets-v1.zip`):**
 > **Сервер обновлять/перезапускать НЕ обязательно** — изменена только клиентская анимация модели `cstrike/models/player/asuka_white/asuka_white.mdl` (`3 499 836` Б, пересобрана в нативную 3×3 `numblends = 9` сетку pitch+yaw ±90°; `cs16-assets-v1.zip`: `858` файлов, `287.98 МБ`, SHA256 `8dee808a39717e6be83702ef58ced136a13aa531594d4a5d12fca3ce6a90ba46`). Остальные 857 файлов архива не менялись.
 >

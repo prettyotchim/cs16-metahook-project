@@ -1,7 +1,7 @@
 # Counter-Strike 1.6 (MetaHookSv + ReHLDS + CSLDR) — Единый контекст проекта
 
 > **Назначение:** единая актуальная точка правды по архитектуре, файловой системе, плагинам, шейдерам, сборке, запуску и Git/GitHub-процессу. Заменяет устаревшие `README_CLIENT.md`, `amxmodx/CONTEXT.md`, `amxmodx/METAHOOK_CONTEXT.md`, `amxmodx/README.md`, `metahook/PROJECT.md`, `metahook/SHADER_CONTEXT.md` и `spec_xray_skeleton_prompt.md`.
-> **Актуально на:** 2026-12-27 (`main`, публичный репозиторий `v1.0.0` + High-Ping Optimization + `spec_xray` phantom fix + Scoutsman maps & `asuka_white` 9-blend fix in assets).
+> **Актуально на:** 2026-12-27 (`main`, публичный репозиторий `v1.0.0` + High-Ping Optimization + `spec_xray` phantom fix + Scoutsman maps + `asuka_white` 9-blend + CS:GO/CS2 skins/paints & clean vanilla defaults).
 
 ---
 
@@ -9,8 +9,8 @@
 
 - **Репозиторий (`PUBLIC`):** `https://github.com/prettyotchim/cs16-metahook-project` (ветка `main`, корень репозитория = `Half-Life\`).
 - **Релиз тяжёлых ассетов:** `https://github.com/prettyotchim/cs16-metahook-project/releases/tag/v1.0.0`
-  - Архив **`cs16-assets-v1.zip`** (`858` файлов, `287.98 МБ`, SHA256 `8dee808a39717e6be83702ef58ced136a13aa531594d4a5d12fca3ce6a90ba46`).
-  - Внутри: 29 карт из `cstrike/mapcycle.txt` + 3 арены Escalation (`gauntlet_arena`, `gauntlet_aqueduct`, `gauntlet_foundry`) + `de_dust2_2x2_xmas` + 4 кастомные карты Flying Scoutsman (`de_lake_csgo`, `de_safehouse_csgo`, `go_dizzy`, `scoutzknivez_oasis`), замыкание их зависимостей по `tools/bsp_deps.py` (WAD, модели, спрайты, звуки, skyboxes, overviews, `.res`/`.txt`; в `de_lake_csgo.res` исправлен регистр `BarStool01.mdl`), ассеты «Снежков» (`snowwars`), `cstrike/models/custom_skins/`, кастомные модели игроков (`asuka`, `asuka_white` — пересобрана в нативную 3×3 `numblends=9` сетку pitch+yaw ±90°, `3 499 836` Б, SHA256 `24ffbcba47c01ead2ffb1076a7d36d6bfb08c4100284ae47179c37337e4fb623`, `sas`, `vatb`).
+  - Архив **`cs16-assets-v1.zip`** (`1181` файл, `300.10 МБ`, SHA256 `e053e216f8c5d17576a0f4de5b2bd3c5fb9702fe3a1dd477324dad66fd983df2`).
+  - Внутри: 29 карт из `cstrike/mapcycle.txt` + 3 арены Escalation (`gauntlet_arena`, `gauntlet_aqueduct`, `gauntlet_foundry`) + `de_dust2_2x2_xmas` + 4 кастомные карты Flying Scoutsman (`de_lake_csgo`, `de_safehouse_csgo`, `go_dizzy`, `scoutzknivez_oasis`), замыкание их зависимостей по `tools/bsp_deps.py` (WAD, модели, спрайты, звуки, skyboxes, overviews, `.res`/`.txt`; в `de_lake_csgo.res` исправлен регистр `BarStool01.mdl`), ассеты «Снежков» (`snowwars`), `cstrike/models/custom_skins/` (включая 14 базовых моделей CS:GO/CS2 + 82 BMP-раскраски, без `deagle/csgo_sasek`), звуки `cstrike/sound/weapons/csgo_fire/` (8 файлов) + foley (`csgo/`, `csgoclassy/`, `valorant/`, `usp_silencer_*`), кастомные модели игроков (`asuka`, `asuka_white` — пересобрана в нативную 3×3 `numblends=9` сетку pitch+yaw ±90°, `3 499 836` Б, SHA256 `24ffbcba47c01ead2ffb1076a7d36d6bfb08c4100284ae47179c37337e4fb623`, `sas`, `vatb`). Ванильные `cstrike/models/v_*.mdl` и ванильные звуки оружия Steam CS 1.6 в архив НЕ включены.
 - **Allowlist `.gitignore` (`*` по умолчанию):**
   - В Git (~107 МБ, ~800 файлов): скрипты/лаунчеры, `metahook.exe`, `SDL2.dll`, `SDL3.dll`, `extras/csldr/client.dll`, `rehlds_server/` (только 11 файлов ядра без `.mdmp` и junction!), `server_docker/` (без `overlay/` и `data/*`), `tools/bsp_deps.py`, `cstrike/dlls/mp.dll`, `cstrike/fonts/*.ttf`, `cstrike/metahook/` (плагины, исходники, `FreeImage.dll`, `dlls/`, `gamedata/`, `configs/`, `emotes.bin`, PNG для 29 карт + 3 арен Escalation + 4 карт Scoutsman), `cstrike/addons/{metamod,amxmodx,yapb}` (бинарники, модули, конфиги, `.amxx`, `.sma`, `amxxpc.exe`/`amxxpc32.dll`, 29+3+4+1 `.graph`).
   - Вне Git (локальные / игнорируемые): ванильные файлы Steam HL25 (`hl.exe`, `hw.dll`, `steam_api.dll`, `valve/`, `platform/`, `cstrike_hd/`, `cstrike/resource/` включая `TrackerScheme.res` и `background/*.tga`), `cstrike/config.cfg`, `cstrike/addons/amxmodx/data/vault/*`, `cstrike/metahook/valorant/stats_alltime.json`, `cstrike/metahook/emotes_src/*.dae` (исходники анимаций; в игре используется только `emotes.bin`), `server_ip.txt`, логи, дампы, `*_local.dll`, `*.o`, `*.bmp`, `*.ztmp`, `.agent/`, `.agents/`.
@@ -63,7 +63,7 @@
    - При подключении к серверу `MasterMenu_SyncServerSettings()` ставит команды (в т. ч. `amx_bhop_enable`, `snow_gravity`, скины и пулы) в очередь и отправляет по 2 команды за кадр (без всплеска `stringcmd`).
    - В `HUD_PlayerMove` реализовано синхронное предсказание авто-bhop (`mm_bhop_predict`, обход безусловного `1.2 * maxspeed / 0.65` и сброс `fuser2` **после** `client_orig.dll`).
    - Команды `mm_smart_primary` / `mm_smart_secondary` / `mm_smart_knife` выбирают оружие по битовой маске `from->client.weapons` (1 команда вместо 19/7) и поддерживают мгновенный `Optimistic Weapon Switch` (`mm_opt_weapon_switch`).
-   - Конфиги с дефолтами автора в Git: `master_menu.ini`, `world_mod.ini`, `map_menu.ini`, `crosshair.cfg`, `spec_xray.cfg`, `userconfig.cfg`.
+   - Конфиги с дефолтами в Git: `master_menu.ini` (дефолтные скины `default` и пустые бинды способностей/осмотра/3-го лица, чтобы не перезатирать бинды CS 1.6), `world_mod.ini`, `map_menu.ini`, `crosshair.cfg`, `spec_xray.cfg` (`config.cfg`, `userconfig.cfg`, `csdm_user.cfg` игнорируются в `.gitignore`).
 2. **`world_mod.dll`** — Шейдерный пайплайн (`cstrike/metahook/source/world_mod/`):
    - `world_studio.{h,cpp}`: GPU VBO smooth normals через `csldr` (`studio_fastpath = 1`, `Hook_glShaderSource` + `glLinkProgram` + `glUseProgram`, защита `GL_COMBINE` / `spec_xray`), fallback через `R_GLStudioDrawPoints` (RVA `0x1F4B60`).
    - `world_shader.{h,cpp}`: Scene FBO (`GL_RGBA8` без bloom, `GL_RGBA16F` с bloom), нулевой overhead-байпас при выключенных FBO-эффектах, multi-channel stencil mask (`0x01->R` sky, `0x04->G` brush entities через `R_DrawBrushModel` RVA `0x249960`, `0x08->B` viewmodel, `0x02->A` water), `wm_3k_autoscale` (default `2`, native 3K HUD/menu через `Hook_glViewport`), sky-guarded Motion Blur & Sharpen (`ch_mb_*`), indoor-safe puddles SSR (`u_hasSky`), Neon Tron Grid (`isSky = depth >= 0.9985 || camDist >= 1950`, `grazingFade`, `nearFade`, `edgeFade`).
@@ -74,7 +74,7 @@
 3. **`valorant_hud.dll`** — Valorant Ribbon HUD, киллфид с аватарками Steam, Combat Report, CS2-style End-of-Match Top-5 lineup с Mixamo-эмоциями (`valorant_endscreen.cpp` читает только `cstrike/metahook/emotes.bin`, при анимации ставит `studio_fastpath` на паузу). В `valorant_render.cpp` пути разрешаются относительно `GetModuleFileNameA(NULL, ...)` (без хардкода `C:\Program Files (x86)\...`).
 4. **`spec_xray.dll`** — Spectator/Caster X-Ray (3D OBB, кости скелета, хитбоксы головы, трассировочные лучи, 3D studio preview для `master_menu`; фильтрация устаревших PVS-сущностей по свежести `messagenum`, защита от фантомов при респавне вне PVS и от ложной процедурной ходьбы ног).
 5. **`crosshair.dll`** — Кастомный прицел, Follow Recoil (приоритет мгновенного клиентского `punchangle`, `TR:` fallback), RGB Chroma, floating damage counter.
-6. **`map_menu.dll`** — Быстрое меню карт (клавиша `M`, `map_menu.ini`).
+6. **`map_menu.dll`** — Быстрое меню карт (клавиша `P` по умолчанию в `map_menu.ini`).
 7. **`frametime.dll`** — Сглаженный график FPS/ms + 1ms таймер Windows.
 
 ---

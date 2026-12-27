@@ -269,6 +269,7 @@ struct CachedModel
 };
 
 static std::map<std::string, CachedModel> g_ModelCache;
+static std::map<std::string, GLuint> g_PaintTexCache;
 
 static void LoadGLExtensions(void)
 {
@@ -486,6 +487,203 @@ void ModelRenderer_ClearCache(void)
 		}
 	}
 	g_ModelCache.clear();
+
+	for (auto& pair : g_PaintTexCache)
+	{
+		if (pair.second) glDeleteTextures(1, &pair.second);
+	}
+	g_PaintTexCache.clear();
+}
+
+static FILE* OpenAssetFile(const std::string& path)
+{
+	FILE* f = fopen(path.c_str(), "rb");
+	if (!f && path.find("cstrike/") != 0)
+	{
+		std::string csPath = "cstrike/" + path;
+		f = fopen(csPath.c_str(), "rb");
+	}
+	if (!f && path.find("cstrike/") == 0)
+	{
+		std::string stripPath = path.substr(8);
+		f = fopen(stripPath.c_str(), "rb");
+	}
+	return f;
+}
+
+static GLuint LoadBmpTextureFromFile(const std::string& path)
+{
+	FILE* f = OpenAssetFile(path);
+	if (!f) return 0;
+
+	fseek(f, 0, SEEK_END);
+	long fileSize = ftell(f);
+	fseek(f, 0, SEEK_SET);
+	if (fileSize < 54 || fileSize > 16 * 1024 * 1024)
+	{
+		fclose(f);
+		return 0;
+	}
+
+	std::vector<byte> buf(fileSize);
+	if (fread(buf.data(), 1, fileSize, f) != (size_t)fileSize)
+	{
+		fclose(f);
+		return 0;
+	}
+	fclose(f);
+
+	if (buf[0] != 'B' || buf[1] != 'M')
+		return 0;
+
+	unsigned int dataOffset = *(const unsigned int*)(buf.data() + 10);
+	unsigned int dibSize    = *(const unsigned int*)(buf.data() + 14);
+	if (dibSize < 40 || (size_t)(14 + dibSize) > buf.size())
+		return 0;
+
+	int width  = *(const int*)(buf.data() + 18);
+	int height = *(const int*)(buf.data() + 22);
+	unsigned short bpp = *(const unsigned short*)(buf.data() + 28);
+	unsigned int compression = *(const unsigned int*)(buf.data() + 30);
+	unsigned int clrUsed = *(const unsigned int*)(buf.data() + 46);
+
+	if (width <= 0 || height == 0 || width > 4096 || abs(height) > 4096)
+		return 0;
+	if (compression != 0)
+		return 0;
+
+	bool topDown = (height < 0);
+	int h = abs(height);
+	std::vector<byte> rgba((size_t)width * (size_t)h * 4);
+
+	if (bpp == 8)
+	{
+		unsigned int palCount = (clrUsed > 0 && clrUsed <= 256) ? clrUsed : 256;
+		size_t palOffset = 14 + dibSize;
+		if (palOffset + palCount * 4 > buf.size())
+			return 0;
+		const byte* pal = buf.data() + palOffset;
+		size_t rowStride = ((size_t)width + 3u) & ~3u;
+		if (dataOffset + rowStride * (size_t)h > buf.size())
+			return 0;
+
+		for (int y = 0; y < h; y++)
+		{
+			int srcY = topDown ? y : (h - 1 - y);
+			const byte* srcRow = buf.data() + dataOffset + (size_t)srcY * rowStride;
+			byte* dstRow = rgba.data() + (size_t)y * (size_t)width * 4;
+			for (int x = 0; x < width; x++)
+			{
+				unsigned int idx = srcRow[x];
+				if (idx >= palCount) idx = 0;
+				dstRow[x * 4 + 0] = pal[idx * 4 + 2];
+				dstRow[x * 4 + 1] = pal[idx * 4 + 1];
+				dstRow[x * 4 + 2] = pal[idx * 4 + 0];
+				dstRow[x * 4 + 3] = 255;
+			}
+		}
+	}
+	else if (bpp == 24)
+	{
+		size_t rowStride = ((size_t)width * 3u + 3u) & ~3u;
+		if (dataOffset + rowStride * (size_t)h > buf.size())
+			return 0;
+
+		for (int y = 0; y < h; y++)
+		{
+			int srcY = topDown ? y : (h - 1 - y);
+			const byte* srcRow = buf.data() + dataOffset + (size_t)srcY * rowStride;
+			byte* dstRow = rgba.data() + (size_t)y * (size_t)width * 4;
+			for (int x = 0; x < width; x++)
+			{
+				dstRow[x * 4 + 0] = srcRow[x * 3 + 2];
+				dstRow[x * 4 + 1] = srcRow[x * 3 + 1];
+				dstRow[x * 4 + 2] = srcRow[x * 3 + 0];
+				dstRow[x * 4 + 3] = 255;
+			}
+		}
+	}
+	else if (bpp == 32)
+	{
+		size_t rowStride = (size_t)width * 4u;
+		if (dataOffset + rowStride * (size_t)h > buf.size())
+			return 0;
+
+		for (int y = 0; y < h; y++)
+		{
+			int srcY = topDown ? y : (h - 1 - y);
+			const byte* srcRow = buf.data() + dataOffset + (size_t)srcY * rowStride;
+			byte* dstRow = rgba.data() + (size_t)y * (size_t)width * 4;
+			for (int x = 0; x < width; x++)
+			{
+				dstRow[x * 4 + 0] = srcRow[x * 4 + 2];
+				dstRow[x * 4 + 1] = srcRow[x * 4 + 1];
+				dstRow[x * 4 + 2] = srcRow[x * 4 + 0];
+				dstRow[x * 4 + 3] = 255;
+			}
+		}
+	}
+	else
+	{
+		return 0;
+	}
+
+	if (!wglGetCurrentContext())
+		return 0;
+
+	LoadGLExtensions();
+
+	GLint savedActiveTex = GL_TEXTURE0;
+	glGetIntegerv(GL_ACTIVE_TEXTURE, &savedActiveTex);
+	if (pglActiveTexture && savedActiveTex != GL_TEXTURE0)
+		pglActiveTexture(GL_TEXTURE0);
+
+	GLint savedTex = 0;
+	glGetIntegerv(GL_TEXTURE_BINDING_2D, &savedTex);
+
+	GLint savedUnpackAlign = 4, savedUnpackRowLen = 0, savedUnpackSkipRows = 0, savedUnpackSkipPixels = 0;
+	glGetIntegerv(GL_UNPACK_ALIGNMENT, &savedUnpackAlign);
+	glGetIntegerv(GL_UNPACK_ROW_LENGTH, &savedUnpackRowLen);
+	glGetIntegerv(GL_UNPACK_SKIP_ROWS, &savedUnpackSkipRows);
+	glGetIntegerv(GL_UNPACK_SKIP_PIXELS, &savedUnpackSkipPixels);
+	glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+	glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+	glPixelStorei(GL_UNPACK_SKIP_ROWS, 0);
+	glPixelStorei(GL_UNPACK_SKIP_PIXELS, 0);
+
+	GLuint texId = 0;
+	glGenTextures(1, &texId);
+	glBindTexture(GL_TEXTURE_2D, texId);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, width, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
+
+	glPixelStorei(GL_UNPACK_ALIGNMENT, savedUnpackAlign);
+	glPixelStorei(GL_UNPACK_ROW_LENGTH, savedUnpackRowLen);
+	glPixelStorei(GL_UNPACK_SKIP_ROWS, savedUnpackSkipRows);
+	glPixelStorei(GL_UNPACK_SKIP_PIXELS, savedUnpackSkipPixels);
+	glBindTexture(GL_TEXTURE_2D, (GLuint)savedTex);
+	if (pglActiveTexture && savedActiveTex != GL_TEXTURE0)
+		pglActiveTexture((GLenum)savedActiveTex);
+	return texId;
+}
+
+GLuint ModelRenderer_GetOrLoadPaintTexture(const char* paintPath)
+{
+	if (!paintPath || !paintPath[0])
+		return 0;
+
+	std::string key(paintPath);
+	auto it = g_PaintTexCache.find(key);
+	if (it != g_PaintTexCache.end() && it->second != 0)
+		return it->second;
+
+	GLuint texId = LoadBmpTextureFromFile(key);
+	if (texId != 0)
+		g_PaintTexCache[key] = texId;
+	return texId;
 }
 
 static bool LoadModelData(const std::string& path, CachedModel& outModel);
@@ -567,17 +765,7 @@ static bool LoadModelData(const std::string& path, CachedModel& outModel)
 	outModel.nextActionTime = 0.0;
 	outModel.isActionPlaying = false;
 
-	FILE* f = fopen(path.c_str(), "rb");
-	if (!f && path.find("cstrike/") != 0)
-	{
-		std::string csPath = "cstrike/" + path;
-		f = fopen(csPath.c_str(), "rb");
-	}
-	if (!f && path.find("cstrike/") == 0)
-	{
-		std::string stripPath = path.substr(8);
-		f = fopen(stripPath.c_str(), "rb");
-	}
+	FILE* f = OpenAssetFile(path);
 	if (!f) return false;
 
 	fseek(f, 0, SEEK_END);
@@ -807,7 +995,7 @@ static bool LoadModelData(const std::string& path, CachedModel& outModel)
 	return true;
 }
 
-GLuint ModelRenderer_RenderModel(const std::string& mdlPath, float yaw, float pitch, float zoom, bool showHands, int viewW, int viewH)
+GLuint ModelRenderer_RenderModel(const std::string& mdlPath, float yaw, float pitch, float zoom, bool showHands, int viewW, int viewH, const char* paintPath, unsigned int paintSlotMask)
 {
 	(void)showHands;
 
@@ -1146,6 +1334,8 @@ GLuint ModelRenderer_RenderModel(const std::string& mdlPath, float yaw, float pi
 	short* pskinref = (hdr->numskinref > 0 && hdr->skinindex > 0 && hdr->skinindex + hdr->numskinref * 2 <= (int)model.fileData.size()) ?
 		(short*)(model.fileData.data() + hdr->skinindex) : NULL;
 
+	GLuint paintTex = (paintPath && paintPath[0] && paintSlotMask != 0u) ? ModelRenderer_GetOrLoadPaintTexture(paintPath) : 0;
+
 	for (int bp = 0; bp < hdr->numbodyparts; bp++)
 	{
 		if (pbodyparts[bp].modelindex < 0 || (size_t)pbodyparts[bp].modelindex >= model.fileData.size())
@@ -1204,7 +1394,11 @@ GLuint ModelRenderer_RenderModel(const std::string& mdlPath, float yaw, float pi
 					texIdx = pskinref[skinref];
 				}
 
-				if (texIdx >= 0 && texIdx < (int)model.textures.size() && model.textures[texIdx])
+				if (paintTex != 0 && texIdx >= 0 && texIdx < 32 && (paintSlotMask & (1u << texIdx)) != 0u)
+				{
+					glBindTexture(GL_TEXTURE_2D, paintTex);
+				}
+				else if (texIdx >= 0 && texIdx < (int)model.textures.size() && model.textures[texIdx])
 				{
 					glBindTexture(GL_TEXTURE_2D, model.textures[texIdx]);
 				}
