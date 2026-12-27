@@ -4471,18 +4471,28 @@ void SpecXRay_CapturePlayerBones(int playerIndex, struct cl_entity_s *pEnt, void
 	if (headHitboxIdx != -1 && pbboxes && headHitboxIdx < pStudioHdr->numhitboxes)
 	{
 		headBone = pbboxes[headHitboxIdx].bone;
-		headMin[0] = pbboxes[headHitboxIdx].bbmin[0];
-		headMin[1] = pbboxes[headHitboxIdx].bbmin[1];
-		headMin[2] = pbboxes[headHitboxIdx].bbmin[2];
-		headMax[0] = pbboxes[headHitboxIdx].bbmax[0];
-		headMax[1] = pbboxes[headHitboxIdx].bbmax[1];
-		headMax[2] = pbboxes[headHitboxIdx].bbmax[2];
+		if (pbboxes[headHitboxIdx].group == 1)
+		{
+			headMin[0] = pbboxes[headHitboxIdx].bbmin[0];
+			headMin[1] = pbboxes[headHitboxIdx].bbmin[1];
+			headMin[2] = pbboxes[headHitboxIdx].bbmin[2];
+			headMax[0] = pbboxes[headHitboxIdx].bbmax[0];
+			headMax[1] = pbboxes[headHitboxIdx].bbmax[1];
+			headMax[2] = pbboxes[headHitboxIdx].bbmax[2];
+		}
+		else
+		{
+			// Models compiled without $hbox (e.g. asuka / asuka_white) emit group=0
+			// auto-generated boxes that wrap long hair down to the chest; use CS 1.6 HITGROUP_HEAD bounds.
+			headMin[0] = -0.33f; headMin[1] = -4.50f; headMin[2] = -2.50f;
+			headMax[0] =  8.00f; headMax[1] =  4.50f; headMax[2] =  2.50f;
+		}
 	}
 	else if (cache.bones.head != -1)
 	{
 		headBone = cache.bones.head;
-		headMin[0] = -0.3f; headMin[1] = -4.5f; headMin[2] = -2.5f;
-		headMax[0] =  8.0f; headMax[1] =  4.5f; headMax[2] =  2.5f;
+		headMin[0] = -0.33f; headMin[1] = -4.50f; headMin[2] = -2.50f;
+		headMax[0] =  8.00f; headMax[1] =  4.50f; headMax[2] =  2.50f;
 	}
 
 	if (headBone >= 0 && headBone < numBones)
