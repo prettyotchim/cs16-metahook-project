@@ -2,10 +2,10 @@
 
 Полный **оверлей поверх установленной в Steam Counter-Strike 1.6 (HL25, 25th Anniversary, build ≥ 9884)** с единым ImGui-меню, шейдерами мира, Valorant HUD, X-Ray для спектаторов, кастомным прицелом, скинами (`csldr` `studio_fastpath`), режимами CSDM / Retake / Escalation / DM Upgrades, 29 картами, локальным двухпроцессным сервером ReHLDS и готовым Docker-сервером для Linux.
 
-> **Важно:** репозиторий хранит лёгкий runtime/код/конфиги (`~108 МБ`). Тяжёлые ассеты (29 карт + 3 арены Escalation, скины, текстуры, звуки, skyboxes — **749 файлов**, ~257 МБ в zip) упакованы в Release-архив **`cs16-assets-v1.zip`**, чтобы репозиторий оставался быстрым и не упирался в лимиты Git LFS.
+> **Важно:** репозиторий хранит лёгкий runtime/код/конфиги (`~108 МБ`). Тяжёлые ассеты (29 карт + 3 арены Escalation + 4 кастомные карты Flying Scoutsman + `de_dust2_2x2_xmas`, скины, текстуры, звуки, skyboxes — **858 файлов**, 287.34 МБ в zip) упакованы в Release-архив **`cs16-assets-v1.zip`**, чтобы репозиторий оставался быстрым и не упирался в лимиты Git LFS.
 
-> **Последнее обновление (2026-12-27) — Фикс фантомного ВХ (`spec_xray.dll`):**
-> Исправлены фантомные статичные/«бегущие на месте» рамки и скелеты в мультиплеере. Фикс **только клиентский** — сервер и Docker-образ обновлять не нужно, перекачивать `cs16-assets-v1.zip` не нужно. Игрокам достаточно обновиться (`git pull` + `Unblock-File` на `cstrike/metahook/plugins/spec_xray.dll`). См. [раздел 4.1](#41-обновление-уже-установленного-сервера-и-клиента-для-ai-агента) и [server_docker/README_SERVER.md](server_docker/README_SERVER.md).
+> **Последнее обновление (2026-12-27) — Карты Flying Scoutsman в `cs16-assets-v1.zip`:**
+> В Release-архив **`cs16-assets-v1.zip`** добавлены 4 кастомные карты Flying Scoutsman (`de_lake_csgo`, `de_safehouse_csgo`, `go_dizzy`, `scoutzknivez_oasis`) и все их зависимости (`+109` файлов; в `de_lake_csgo.res` исправлен регистр `BarStool01.mdl` для Linux), а их `.png` и `.graph` добавлены в Git. Ранее на серверах без этих карт выбор запускал `de_dust2`. **Для работающего сервера и новых установок** нужно перекачать и распаковать обновлённый `cs16-assets-v1.zip` (и выполнить `./stop.sh && ./start.sh` в `server_docker/`). См. [раздел 4.1](#41-обновление-уже-установленного-сервера-и-клиента-для-ai-агента) и [server_docker/README_SERVER.md](server_docker/README_SERVER.md).
 
 ---
 
@@ -104,9 +104,14 @@ MetaHookSv и клиентские `.dll` собраны под Windows, поэ�
 
 ### 4.1 Обновление уже установленного сервера и клиента (для AI-агента)
 
-Если у пользователя **уже установлена** сборка и/или запущен Linux Docker-сервер (`cs16-assets-v1.zip` уже распакован), перекачивать ассеты и заново ставить CSLDR **не нужно**:
+Если у пользователя **уже установлена** сборка и/или запущен Linux Docker-сервер (до обновления от 2026-12-27 со Scoutsman-картами), нужно подтянуть репозиторий **и** распаковать обновлённый `cs16-assets-v1.zip` (если нужны 4 кастомные карты Flying Scoutsman; переустанавливать CSLDR **не нужно**):
 
 1. **Что именно обновилось:**
+   - **2026-12-27 — 4 кастомные карты Flying Scoutsman в `cs16-assets-v1.zip`:**
+     - В Release-архив **`cs16-assets-v1.zip`** (`v1.0.0`, `858` файлов, `287.34 МБ`, SHA256 `4838af872f40d2fc5867af621cc30290f1029d5fe7f79f39d730dd66233e777f`) добавлены `109` файлов для `de_lake_csgo`, `de_safehouse_csgo`, `go_dizzy` и `scoutzknivez_oasis` (`.bsp`, `.res`, `.txt`, `_detail.txt`, модели, спрайты, звуки, skyboxes, overviews).
+     - В `cstrike/maps/de_lake_csgo.res` исправлен регистр `barstool01.mdl` → `BarStool01.mdl` (совпадает с `de_lake_csgo.bsp` и файлом на диске для Linux `ext4`).
+     - В Git добавлены превью `cstrike/metahook/maps/*.png` и графы `cstrike/addons/yapb/data/graph/*.graph` для этих 4 карт.
+     - На сервере: скачать обновлённый `cs16-assets-v1.zip`, распаковать поверх корня репозитория (не трогая `server_docker/data/vault/` и `docker-compose.yml`), затем `cd server_docker && ./stop.sh && ./start.sh`.
    - **2026-12-27 — Фикс фантомного ВХ (только клиент, сервер трогать не нужно):**
      - `cstrike/metahook/plugins/spec_xray.dll` (+ исходники `cstrike/metahook/source/spec_xray/{plugins.cpp,spec_xray.cpp}`): фильтрация устаревших PVS-сущностей по актуальному `messagenum`, защита от воскрешения старой позиции при респавне вне PVS, отключение ложной ходьбы ног по `gaitsequence` и очистка пустых слотов.
      - На сервере ничего менять не нужно (`caster_pvs_unblock` остаётся `1` — честный режим; значение `2` нужно только если намеренно хотите полный ВХ по всей карте для живых игроков, см. `server_docker/README_SERVER.md`).

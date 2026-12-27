@@ -147,6 +147,10 @@ cstrike/metahook/maps/*
 !cstrike/metahook/maps/gauntlet_arena.png
 !cstrike/metahook/maps/gauntlet_aqueduct.png
 !cstrike/metahook/maps/gauntlet_foundry.png
+!cstrike/metahook/maps/de_lake_csgo.png
+!cstrike/metahook/maps/de_safehouse_csgo.png
+!cstrike/metahook/maps/go_dizzy.png
+!cstrike/metahook/maps/scoutzknivez_oasis.png
 
 # Addons (Metamod, AMX Mod X, YaPB) — ULTRAKILL excluded
 !cstrike/addons/
@@ -238,3 +242,7 @@ cstrike/addons/yapb/data/graph/*
 !cstrike/addons/yapb/data/graph/gauntlet_aqueduct.graph
 !cstrike/addons/yapb/data/graph/gauntlet_foundry.graph
 !cstrike/addons/yapb/data/graph/de_dust2_2x2_xmas.graph
+!cstrike/addons/yapb/data/graph/de_lake_csgo.graph
+!cstrike/addons/yapb/data/graph/de_safehouse_csgo.graph
+!cstrike/addons/yapb/data/graph/go_dizzy.graph
+!cstrike/addons/yapb/data/graph/scoutzknivez_oasis.graph
