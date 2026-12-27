@@ -441,6 +441,7 @@ void MasterMenuGUI_VidInit(void)
 {
     ClearMapTextureCache();
     ClearAbilityTextureCache();
+    ClearKnifeIconTextureCache();
     ClearWeaponSpriteCache();
 
     SCREENINFO scrinfo;
@@ -496,6 +497,7 @@ void MasterMenuGUI_Shutdown(void)
 {
     ClearMapTextureCache();
     ClearAbilityTextureCache();
+    ClearKnifeIconTextureCache();
     ClearWeaponSpriteCache();
     ModelRenderer_Shutdown();
     PlayerPreview_Shutdown();

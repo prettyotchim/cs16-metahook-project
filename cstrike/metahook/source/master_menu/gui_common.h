@@ -24,10 +24,19 @@ void ExecCmd(const char* cmd);
 bool Tac_KeybindRow(const char* id, const char* label, const char* keyDisplay, bool isWaiting, bool* outClearClicked = nullptr);
 
 // Texture caches
-GLuint GetMapThumbnailTexture(const char* mapName);
-void   ClearMapTextureCache(void);
-GLuint GetAbilityTexture(const char* id);
-void   ClearAbilityTextureCache(void);
+struct TextureInfo
+{
+    GLuint texId;
+    int    width;
+    int    height;
+};
+
+GLuint      GetMapThumbnailTexture(const char* mapName);
+void        ClearMapTextureCache(void);
+GLuint      GetAbilityTexture(const char* id);
+void        ClearAbilityTextureCache(void);
+TextureInfo GetKnifeIconTexture(const char* knifeKey);
+void        ClearKnifeIconTextureCache(void);
 
 // Async Explorer dialogs (Skybox & Particle PNG)
 void StartSkyboxAsyncDialog(void);

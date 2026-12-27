@@ -43,7 +43,7 @@ new g_pCvarGravity;
 new g_pCvarAirAccel;
 new g_pCvarAirAccuracy;
 new g_pCvarBotCount;
-new g_pCvarBotFairness; // 0=Chill, 1=Balanced, 2=Tough(Fair), 3=Classic YaPB
+new g_pCvarBotFairness; // 0=Chill, 1=Balanced, 2=Tough(Fair), 3=Classic YaPB, 4=Global (bot_skill 1-100)
 new g_pCvarFFA;
 
 // Saved original server/YaPB cvars (restored cleanly on deactivation)
@@ -338,7 +338,7 @@ stock ApplyConfigFromArgs()
 		g_iManualBotOverride = -1;
 		g_bBotsKicked = (bc == 0);
 	}
-	if (a5[0]) set_pcvar_num(g_pCvarBotFairness, clamp(str_to_num(a5), 0, 3));
+	if (a5[0]) set_pcvar_num(g_pCvarBotFairness, clamp(str_to_num(a5), 0, 4));
 
 	new bool:oldFFA = IsFFA();
 	if (a6[0]) set_pcvar_num(g_pCvarFFA, str_to_num(a6) > 0 ? 1 : 0);
@@ -875,7 +875,7 @@ stock ApplyPhysicsAndBotCvars()
 {
 	new grav = clamp(get_pcvar_num(g_pCvarGravity), 100, 800);
 	new airaccel = clamp(get_pcvar_num(g_pCvarAirAccel), 10, 2000);
-	new fairness = clamp(get_pcvar_num(g_pCvarBotFairness), 0, 3);
+	new fairness = clamp(get_pcvar_num(g_pCvarBotFairness), 0, 4);
 	new bool:ffa = IsFFA();
 
 	set_cvar_num("sv_gravity", grav);
@@ -926,6 +926,13 @@ stock ApplyPhysicsAndBotCvars()
 	else if (fairness == 2)
 	{
 		server_cmd("yb_difficulty 3");
+		server_cmd("yb_shoots_thru_walls 0");
+	}
+	else if (fairness == 4)
+	{
+		new gSkill = GetGlobalBotSkill();
+		new ybDiff = (gSkill >= 90) ? 4 : ((gSkill >= 70) ? 3 : 2);
+		server_cmd("yb_difficulty %d", ybDiff);
 		server_cmd("yb_shoots_thru_walls 0");
 	}
 	else
@@ -1150,6 +1157,11 @@ stock bool:BotCanSeeTarget(bot, target, bool:checkCone)
 	return (frac >= 0.985);
 }
 
+stock GetGlobalBotSkill()
+{
+	return cvar_exists("bot_skill") ? clamp(get_cvar_num("bot_skill"), 1, 100) : 50;
+}
+
 stock GetReactionRange(fairness, &Float:minR, &Float:maxR)
 {
 	switch (fairness)
@@ -1157,6 +1169,12 @@ stock GetReactionRange(fairness, &Float:minR, &Float:maxR)
 		case 0: { minR = 0.78; maxR = 1.12; } // Chill
 		case 1: { minR = 0.46; maxR = 0.72; } // Balanced
 		case 2: { minR = 0.26; maxR = 0.44; } // Tough (Fair)
+		case 4:
+		{
+			new Float:t = float(GetGlobalBotSkill() - 1) / 99.0;
+			minR = 0.92 + (0.14 - 0.92) * t;
+			maxR = 1.28 + (0.28 - 1.28) * t;
+		}
 		default: { minR = 0.0; maxR = 0.0; }
 	}
 }
@@ -1166,8 +1184,8 @@ public Task_BotVision()
 	if (!g_bModeActive || IsEndScreenActive())
 		return;
 
-	new fairness = clamp(get_pcvar_num(g_pCvarBotFairness), 0, 3);
-	if (fairness >= 3)
+	new fairness = clamp(get_pcvar_num(g_pCvarBotFairness), 0, 4);
+	if (fairness == 3)
 		return;
 
 	new Float:minR, Float:maxR;
@@ -1328,13 +1346,18 @@ stock TryBotScoutFire(id, Float:now, &buttons)
 	if (get_pdata_float(weapon, m_flNextPrimaryAttack, XO_WEAPON) > 0.0)
 		return;
 
-	new fairness = clamp(get_pcvar_num(g_pCvarBotFairness), 0, 3);
+	new fairness = clamp(get_pcvar_num(g_pCvarBotFairness), 0, 4);
 	new Float:coneMin = 0.990;
 	switch (fairness)
 	{
 		case 0: coneMin = 0.985; // ~9.9 deg
 		case 1: coneMin = 0.990; // ~8.1 deg
 		case 2: coneMin = 0.993; // ~6.8 deg
+		case 4:
+		{
+			new Float:t = float(GetGlobalBotSkill() - 1) / 99.0;
+			coneMin = 0.983 + (0.994 - 0.983) * t;
+		}
 		default: coneMin = 0.994; // ~6.3 deg
 	}
 
@@ -1438,7 +1461,7 @@ stock TryBotScoutFire(id, Float:now, &buttons)
 	}
 
 	// Respect custom reaction delay before pulling the trigger
-	if (fairness < 3)
+	if (fairness != 3)
 	{
 		if (now - g_flBotLastSeen[id][bestTarget] > 0.45)
 		{
@@ -1572,13 +1595,18 @@ public Fwd_CmdStart_Pre(id, uc_handle, seed)
 	// 3. Schedule crisp bunnyhop jumps on landing
 	if (g_bBotWasAir[id] && onGround)
 	{
-		new fairness = clamp(get_pcvar_num(g_pCvarBotFairness), 0, 3);
+		new fairness = clamp(get_pcvar_num(g_pCvarBotFairness), 0, 4);
 		if (canStand && headroom >= 115.0)
 		{
 			if (fairness == 0)
 				g_flBotNextJump[id] = now + random_float(0.32, 0.90);
 			else if (fairness == 1)
 				g_flBotNextJump[id] = now + random_float(0.14, 0.55);
+			else if (fairness == 4)
+			{
+				new Float:t = float(GetGlobalBotSkill() - 1) / 99.0;
+				g_flBotNextJump[id] = now + random_float(0.32 + (0.08 - 0.32) * t, 0.90 + (0.42 - 0.90) * t);
+			}
 			else
 				g_flBotNextJump[id] = now + random_float(0.08, 0.42);
 		}
@@ -1878,10 +1906,13 @@ public OnPlayerTraceAttack_Pre(victim, attacker, Float:damage, Float:direction[3
 		// Control bot headshot rate vs humans BEFORE 4x headshot multiplier runs!
 		if (is_user_bot(attacker) && !is_user_bot(victim) && (damagebits & DMG_BULLET))
 		{
-			new fairness = clamp(get_pcvar_num(g_pCvarBotFairness), 0, 3);
-			if (fairness < 3 && get_tr2(tracehandle, TR_iHitgroup) == HIT_HEAD)
+			new fairness = clamp(get_pcvar_num(g_pCvarBotFairness), 0, 4);
+			if (fairness != 3 && get_tr2(tracehandle, TR_iHitgroup) == HIT_HEAD)
 			{
-				new hsChance = (fairness == 0) ? 0 : ((fairness == 1) ? 15 : 35);
+				new hsChance = 0;
+				if (fairness == 1) hsChance = 15;
+				else if (fairness == 2) hsChance = 35;
+				else if (fairness == 4) hsChance = clamp(floatround(float(GetGlobalBotSkill() - 1) * 65.0 / 99.0), 0, 65);
 				if (random(100) >= hsChance)
 				{
 					set_tr2(tracehandle, TR_iHitgroup, HIT_CHEST);
@@ -1913,7 +1944,7 @@ public OnPlayerTakeDamage_Pre(victim, inflictor, attacker, Float:damage, damageb
 		// Bot fairness damage tuning vs human players
 		if (is_user_bot(attacker) && !is_user_bot(victim))
 		{
-			new fairness = clamp(get_pcvar_num(g_pCvarBotFairness), 0, 3);
+			new fairness = clamp(get_pcvar_num(g_pCvarBotFairness), 0, 4);
 			if (fairness == 0)
 			{
 				if (damage > 42.0)
@@ -1922,6 +1953,17 @@ public OnPlayerTakeDamage_Pre(victim, inflictor, attacker, Float:damage, damageb
 			else if (fairness == 1)
 			{
 				SetHamParamFloat(4, floatmin(damage * 0.85, 62.0));
+			}
+			else if (fairness == 4)
+			{
+				new gSkill = GetGlobalBotSkill();
+				if (gSkill < 55)
+				{
+					new Float:t = float(gSkill - 1) / 54.0;
+					new Float:dmgCap = 40.0 + (75.0 - 40.0) * t;
+					new Float:dmgMult = 0.65 + (1.0 - 0.65) * t;
+					SetHamParamFloat(4, floatmin(damage * dmgMult, dmgCap));
+				}
 			}
 		}
 	}
@@ -2002,11 +2044,11 @@ public OnScoutPrimaryAttack_Pre(weapon)
 			}
 		}
 
-		new fairness = clamp(get_pcvar_num(g_pCvarBotFairness), 0, 3);
+		new fairness = clamp(get_pcvar_num(g_pCvarBotFairness), 0, 4);
 		new Float:tDist = 800.0;
 		new human = FindBotTargetHuman(id, tDist);
 
-		if (fairness < 3 && human > 0)
+		if (fairness != 3 && human > 0)
 		{
 			new Float:now = get_gametime();
 			// Enforce genuine human-like reaction delay after bot first acquires LoS
@@ -2042,6 +2084,13 @@ public OnScoutPrimaryAttack_Pre(weapon)
 		else if (fairness == 2)
 		{
 			baseWobble = 0.95; botAirWobble = 0.65; targetAirWobble = 0.50;
+		}
+		else if (fairness == 4)
+		{
+			new Float:t = float(GetGlobalBotSkill() - 1) / 99.0;
+			baseWobble      = 4.00 + (0.40 - 4.00) * t;
+			botAirWobble    = 2.00 + (0.35 - 2.00) * t;
+			targetAirWobble = 1.40 + (0.30 - 1.40) * t;
 		}
 		else
 		{
@@ -2131,7 +2180,7 @@ public OnScoutPrimaryAttack_Post(weapon)
 			set_pev(id, pev_punchangle, g_vBotSavedPunch[id]);
 		}
 
-		new fairness = clamp(get_pcvar_num(g_pCvarBotFairness), 0, 3);
+		new fairness = clamp(get_pcvar_num(g_pCvarBotFairness), 0, 4);
 		new Float:nextAtk = get_pdata_float(weapon, m_flNextPrimaryAttack, XO_WEAPON);
 		if (nextAtk > 0.5)
 		{
@@ -2141,6 +2190,13 @@ public OnScoutPrimaryAttack_Post(weapon)
 				set_pdata_float(weapon, m_flNextPrimaryAttack, nextAtk + 0.35, XO_WEAPON);
 			else if (fairness == 2)
 				set_pdata_float(weapon, m_flNextPrimaryAttack, nextAtk + 0.10, XO_WEAPON);
+			else if (fairness == 4)
+			{
+				new Float:t = float(GetGlobalBotSkill() - 1) / 99.0;
+				new Float:extra = (1.0 - t) * 0.85;
+				if (extra > 0.02)
+					set_pdata_float(weapon, m_flNextPrimaryAttack, nextAtk + extra, XO_WEAPON);
+			}
 		}
 	}
 }

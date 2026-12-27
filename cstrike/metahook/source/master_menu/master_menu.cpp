@@ -823,6 +823,9 @@ static const CVarConfigDef s_CVarConfigTable[] = {
     { "CSDM", "sm_bot_count", "sm_bot_count", "6" },
     { "CSDM", "sm_bot_fairness", "sm_bot_fairness", "1" },
     { "CSDM", "sm_ffa", "sm_ffa", "1" },
+    { "CSDM", "bot_skill", "bot_skill", "50" },
+    { "CSDM", "bot_anticamp", "bot_anticamp", "1" },
+    { "CSDM", "bot_personality", "bot_personality", "2" },
     { "CSDM", "snow_ffa", "snow_ffa", "0" },
     { "CSDM", "snow_oneshot", "snow_oneshot", "0" },
     { "CSDM", "snow_rmb_mode", "snow_rmb_mode", "0" },
@@ -1770,9 +1773,18 @@ static void MasterMenu_SyncServerSettings(void)
         if (smBots > 12) smBots = 12;
         int smFair = (int)(GetCVF("sm_bot_fairness", 1.0f) + 0.5f);
         if (smFair < 0) smFair = 0;
-        if (smFair > 3) smFair = 3;
+        if (smFair > 4) smFair = 4;
         int smFFA = (GetCVF("sm_ffa", 1.0f) > 0.0f) ? 1 : 0;
         snprintf(cmd, sizeof(cmd), "scoutsman_set_config %d %d %d %d %d %d\n", smGrav, smAir, smAirAcc, smBots, smFair, smFFA);
+        QueueServerCmd(cmd);
+        int botSkill = (int)(GetCVF("bot_skill", 50.0f) + 0.5f);
+        if (botSkill < 1) botSkill = 1;
+        if (botSkill > 100) botSkill = 100;
+        int botAntiCamp = (GetCVF("bot_anticamp", 1.0f) > 0.0f) ? 1 : 0;
+        int botPers = (int)(GetCVF("bot_personality", 2.0f) + 0.5f);
+        if (botPers < 0) botPers = 0;
+        if (botPers > 2) botPers = 2;
+        snprintf(cmd, sizeof(cmd), "amx_set_bot_ai %d %d %d\n", botSkill, botAntiCamp, botPers);
         QueueServerCmd(cmd);
         int snFFA = (GetCVF("snow_ffa", 0.0f) > 0.0f) ? 1 : 0;
         int snOne = (GetCVF("snow_oneshot", 0.0f) > 0.0f) ? 1 : 0;

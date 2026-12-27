@@ -271,6 +271,130 @@ static float s_flModelZoom = 1.0f;
 static bool  s_bViewportHovered = false;
 static char  s_szSkinSearch[64] = "";
 
+enum KnifeTypeId
+{
+    KNIFE_TYPE_ALL        = 0,
+    KNIFE_TYPE_KARAMBIT   = 1,
+    KNIFE_TYPE_BUTTERFLY  = 2,
+    KNIFE_TYPE_M9_BAYONET = 3,
+    KNIFE_TYPE_BAYONET    = 4,
+    KNIFE_TYPE_FLIP       = 5,
+    KNIFE_TYPE_STILETTO   = 6,
+    KNIFE_TYPE_SKELETON   = 7,
+    KNIFE_TYPE_NOMAD      = 8,
+    KNIFE_TYPE_KATANA     = 9,
+    KNIFE_TYPE_XENOHUNTER = 10,
+    KNIFE_TYPE_COUNT      = 11
+};
+
+struct KnifeTypeDef
+{
+    KnifeTypeId id;
+    const char* nameRu;
+    const char* nameEn;
+    const char* iconKey;
+};
+
+static const KnifeTypeDef s_KnifeTypes[KNIFE_TYPE_COUNT] = {
+    { KNIFE_TYPE_ALL,        "Все ножи",   "All Knives", nullptr      },
+    { KNIFE_TYPE_KARAMBIT,   "Karambit",   "Karambit",   "karambit"   },
+    { KNIFE_TYPE_BUTTERFLY,  "Butterfly",  "Butterfly",  "butterfly"  },
+    { KNIFE_TYPE_M9_BAYONET, "M9 Bayonet", "M9 Bayonet", "m9_bayonet" },
+    { KNIFE_TYPE_BAYONET,    "Bayonet",    "Bayonet",    "bayonet"    },
+    { KNIFE_TYPE_FLIP,       "Flip",       "Flip",       "flip"       },
+    { KNIFE_TYPE_STILETTO,   "Stiletto",   "Stiletto",   "stiletto"   },
+    { KNIFE_TYPE_SKELETON,   "Skeleton",   "Skeleton",   "skeleton"   },
+    { KNIFE_TYPE_NOMAD,      "Nomad",      "Nomad",      "nomad"      },
+    { KNIFE_TYPE_KATANA,     "Katana",     "Katana",     "katana"     },
+    { KNIFE_TYPE_XENOHUNTER, "Xenohunter", "Xenohunter", "xenohunter" }
+};
+
+static int s_SelectedKnifeType = KNIFE_TYPE_ALL;
+
+static KnifeTypeId GetKnifeTypeForSkin(const CustomSkinItem& item)
+{
+    if (item.collection == SKIN_COL_DEFAULT || !item.skinId || !item.skinId[0])
+        return KNIFE_TYPE_ALL;
+    const char* id = item.skinId;
+    if (strncmp(id, "csgo_kara", 9) == 0 || strcmp(id, "champions") == 0)
+        return KNIFE_TYPE_KARAMBIT;
+    if (strncmp(id, "csgo_bfly", 9) == 0 || strncmp(id, "csgo_butterfly", 14) == 0 || strncmp(id, "butterfly", 9) == 0)
+        return KNIFE_TYPE_BUTTERFLY;
+    if (strncmp(id, "csgo_m9", 7) == 0)
+        return KNIFE_TYPE_M9_BAYONET;
+    if (strncmp(id, "csgo_bayonet", 12) == 0)
+        return KNIFE_TYPE_BAYONET;
+    if (strncmp(id, "csgo_flip", 9) == 0)
+        return KNIFE_TYPE_FLIP;
+    if (strncmp(id, "csgo_stiletto", 13) == 0)
+        return KNIFE_TYPE_STILETTO;
+    if (strncmp(id, "csgo_skeleton", 13) == 0)
+        return KNIFE_TYPE_SKELETON;
+    if (strncmp(id, "csgo_nomad", 10) == 0)
+        return KNIFE_TYPE_NOMAD;
+    if (strcmp(id, "katana") == 0 || strcmp(id, "onikatana") == 0 || strcmp(id, "anarchia") == 0)
+        return KNIFE_TYPE_KATANA;
+    if (strcmp(id, "xenohunter") == 0)
+        return KNIFE_TYPE_XENOHUNTER;
+    return KNIFE_TYPE_ALL;
+}
+
+static bool MatchesKnifeType(const CustomSkinItem& item, int knifeType)
+{
+    if (knifeType == KNIFE_TYPE_ALL)
+        return true;
+    if (item.collection == SKIN_COL_DEFAULT)
+        return false;
+    return (int)GetKnifeTypeForSkin(item) == knifeType;
+}
+
+static int FindEquippedKnifeType(const WeaponSkinCategory& cat, const char* equippedId)
+{
+    if (!equippedId || !equippedId[0] || strcmp(equippedId, "default") == 0)
+        return KNIFE_TYPE_ALL;
+    for (int i = 0; i < cat.skinCount; ++i)
+    {
+        if (strcmp(cat.skins[i].skinId, equippedId) == 0)
+            return (int)GetKnifeTypeForSkin(cat.skins[i]);
+    }
+    return KNIFE_TYPE_ALL;
+}
+
+static int CountKnifeSkinsByType(const WeaponSkinCategory& cat, int knifeType, int colFilter, bool poolOnly)
+{
+    int count = 0;
+    for (int i = 0; i < cat.skinCount; ++i)
+    {
+        const CustomSkinItem& item = cat.skins[i];
+        if (item.collection == SKIN_COL_DEFAULT)
+            continue;
+        if (colFilter >= 0 && (int)item.collection != colFilter)
+            continue;
+        if (!MatchesKnifeType(item, knifeType))
+            continue;
+        if (poolOnly && !MasterMenu_IsSkinInPool(cat.weaponId, item.skinId))
+            continue;
+        ++count;
+    }
+    return count;
+}
+
+static void DrawFitTexture(ImDrawList* dl, const TextureInfo& tex, const ImVec2& boxMin, const ImVec2& boxMax, ImU32 tintCol)
+{
+    if (tex.texId == 0 || tex.width <= 0 || tex.height <= 0)
+        return;
+    float bw = ImMax(1.0f, boxMax.x - boxMin.x);
+    float bh = ImMax(1.0f, boxMax.y - boxMin.y);
+    float sx = bw / (float)tex.width;
+    float sy = bh / (float)tex.height;
+    float s = ImMin(sx, sy);
+    float dw = (float)tex.width * s;
+    float dh = (float)tex.height * s;
+    ImVec2 iMin(boxMin.x + (bw - dw) * 0.5f, boxMin.y + (bh - dh) * 0.5f);
+    ImVec2 iMax(iMin.x + dw, iMin.y + dh);
+    dl->AddImage((ImTextureID)(intptr_t)tex.texId, iMin, iMax, ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f), tintCol);
+}
+
 static bool MatchesSkinFilter(const CustomSkinItem& item, const char* filter)
 {
     if (!filter || !filter[0])
@@ -293,19 +417,32 @@ static bool MatchesSkinFilter(const CustomSkinItem& item, const char* filter)
     return containsCI(nameEn, filter) || containsCI(nameRu, filter) || containsCI(idStr, filter);
 }
 
-static int CountSkinsInCollection(const WeaponSkinCategory& cat, int col)
+static int CountSkinsInCollection(const WeaponSkinCategory& cat, int col, int knifeTypeFilter = KNIFE_TYPE_ALL)
 {
     int count = 0;
+    bool applyKnifeFilter = (cat.group == WEAPON_GROUP_KNIVES && knifeTypeFilter != KNIFE_TYPE_ALL);
     for (int i = 0; i < cat.skinCount; ++i)
     {
-        if ((int)cat.skins[i].collection == col)
-            ++count;
+        if ((int)cat.skins[i].collection != col)
+            continue;
+        if (applyKnifeFilter && !MatchesKnifeType(cat.skins[i], knifeTypeFilter))
+            continue;
+        ++count;
     }
     return count;
 }
 
-static int FindFirstSkinInCollection(const WeaponSkinCategory& cat, int col)
+static int FindFirstSkinInCollection(const WeaponSkinCategory& cat, int col, int knifeTypeFilter = KNIFE_TYPE_ALL)
 {
+    bool applyKnifeFilter = (cat.group == WEAPON_GROUP_KNIVES && knifeTypeFilter != KNIFE_TYPE_ALL);
+    for (int i = 0; i < cat.skinCount; ++i)
+    {
+        if ((int)cat.skins[i].collection != col)
+            continue;
+        if (applyKnifeFilter && !MatchesKnifeType(cat.skins[i], knifeTypeFilter))
+            continue;
+        return i;
+    }
     for (int i = 0; i < cat.skinCount; ++i)
     {
         if ((int)cat.skins[i].collection == col)
@@ -369,13 +506,17 @@ static void EnsureAllPoolsInitialized(void)
     }
 }
 
-static int CountPoolSkinsInCollection(const WeaponSkinCategory& cat, int col)
+static int CountPoolSkinsInCollection(const WeaponSkinCategory& cat, int col, int knifeTypeFilter = KNIFE_TYPE_ALL)
 {
     int count = 0;
+    bool applyKnifeFilter = (cat.group == WEAPON_GROUP_KNIVES && knifeTypeFilter != KNIFE_TYPE_ALL);
     for (int i = 0; i < cat.skinCount; ++i)
     {
-        if ((int)cat.skins[i].collection == col &&
-            MasterMenu_IsSkinInPool(cat.weaponId, cat.skins[i].skinId))
+        if ((int)cat.skins[i].collection != col)
+            continue;
+        if (applyKnifeFilter && !MatchesKnifeType(cat.skins[i], knifeTypeFilter))
+            continue;
+        if (MasterMenu_IsSkinInPool(cat.weaponId, cat.skins[i].skinId))
             ++count;
     }
     return count;
@@ -515,6 +656,9 @@ static void SelectWeaponCategory(int nextCat, int& catIdx, int& skinIdx, int& co
     catIdx = nextCat;
     const WeaponSkinCategory& cat = s_WeaponCategories[catIdx];
 
+    if (cat.group == WEAPON_GROUP_KNIVES)
+        s_SelectedKnifeType = KNIFE_TYPE_ALL;
+
     // If current collection has no skins for this weapon, fall back to Valorant
     if (CountSkinsInCollection(cat, colIdx) == 0)
     {
@@ -596,8 +740,185 @@ void DrawTab_Skins(float scale, bool* pbWaitingInspectBind)
             }
         }
 
-        // 2. Level 2 Horizontal Weapon Chips (skipped for Knives so all height goes to knife skins)
-        if (activeGroup != WEAPON_GROUP_KNIVES)
+        // 2. Level 2 Horizontal Weapon Chips (or Knife Type Preview Grid for Knives)
+        if (activeGroup == WEAPON_GROUP_KNIVES)
+        {
+            if (s_SelectedKnifeType < 0 || s_SelectedKnifeType >= KNIFE_TYPE_COUNT)
+                s_SelectedKnifeType = KNIFE_TYPE_ALL;
+
+            const WeaponSkinCategory& knifeCat = s_WeaponCategories[catIdx];
+            const char* equippedKnifeId = MasterMenu_GetEquippedSkin(knifeCat.weaponId);
+            int equippedKnifeType = FindEquippedKnifeType(knifeCat, equippedKnifeId);
+            bool bKnifeRot = IsGroupRotating(WEAPON_GROUP_KNIVES);
+
+            const int cols = 4;
+            const float gridGap = 5.0f * scale;
+            const float tileH = 48.0f * scale;
+            float gridAvailW = ImMax(1.0f, ImGui::GetContentRegionAvail().x);
+            float tileW = floorf((gridAvailW - gridGap * (float)(cols - 1)) / (float)cols);
+            if (tileW < 24.0f * scale) tileW = 24.0f * scale;
+
+            ImVec2 gridStart = ImGui::GetCursorScreenPos();
+            ImDrawList* kdl = ImGui::GetWindowDrawList();
+
+            // 4x3 balanced layout: "All Knives" spans 2 cols in Row 0 so all 12 slots are filled cleanly
+            ImGui::PushID("knife_type_grid");
+            for (int i = 0; i < KNIFE_TYPE_COUNT; ++i)
+            {
+                const KnifeTypeDef& def = s_KnifeTypes[i];
+                int slotIdx = (i == 0) ? 0 : (i + 1); // i=0 occupies slots 0..1
+                int row = slotIdx / cols;
+                int col = slotIdx % cols;
+                float x0 = gridStart.x + (float)col * (tileW + gridGap);
+                float y0 = gridStart.y + (float)row * (tileH + gridGap);
+                float w = (i == 0) ? (tileW * 2.0f + gridGap)
+                                   : ((col == cols - 1) ? ImMax(tileW, (gridStart.x + gridAvailW) - x0) : tileW);
+                ImVec2 tMin(x0, y0);
+                ImVec2 tMax(x0 + w, y0 + tileH);
+
+                ImGui::SetCursorScreenPos(tMin);
+                ImGui::PushID(i);
+                bool clicked = ImGui::InvisibleButton("##ktype", ImVec2(w, tileH));
+                bool hovered = ImGui::IsItemHovered();
+                ImGui::PopID();
+
+                bool isActive = (s_SelectedKnifeType == (int)def.id);
+                int cntInActiveCol = CountKnifeSkinsByType(knifeCat, (int)def.id, colIdx, false);
+                int cntTotal = CountKnifeSkinsByType(knifeCat, (int)def.id, -1, false);
+                int poolTotal = bKnifeRot ? CountKnifeSkinsByType(knifeCat, (int)def.id, -1, true) : 0;
+                bool hasInActiveCol = (cntInActiveCol > 0);
+                bool hasEquippedHere = (def.id != KNIFE_TYPE_ALL && equippedKnifeType == (int)def.id);
+
+                if (!isActive)
+                {
+                    float sh = 1.0f * scale;
+                    kdl->AddRectFilled(ImVec2(tMin.x + sh, tMin.y + sh),
+                                       ImVec2(tMax.x + sh, tMax.y + sh),
+                                       ImGui::GetColorU32(p.ShadowHard));
+                }
+
+                ImVec4 bgCol = isActive ? p.HeaderBg : (hovered ? p.PanelHi : p.Panel);
+                ImVec4 bdCol = isActive ? p.Accent : (hovered ? p.Accent : p.LineSoft);
+                kdl->AddRectFilled(tMin, tMax, ImGui::GetColorU32(bgCol));
+                kdl->AddRect(tMin, tMax, ImGui::GetColorU32(bdCol), 0.0f, 0, isActive ? 1.5f : 1.0f);
+                if (isActive)
+                {
+                    float barH = ImMax(2.0f, 2.5f * scale);
+                    kdl->AddRectFilled(ImVec2(tMin.x, tMax.y - barH), tMax, ImGui::GetColorU32(p.Accent));
+                }
+
+                // Semi-transparent knife preview silhouette band
+                float labelBandH = 15.0f * scale;
+                float imgPadX = 5.0f * scale;
+                float imgPadTop = 3.0f * scale;
+                ImVec2 imgBoxMin(tMin.x + imgPadX, tMin.y + imgPadTop);
+                ImVec2 imgBoxMax(tMax.x - imgPadX, tMax.y - labelBandH - 1.0f * scale);
+
+                int alphaByte = isActive ? 255 : (hovered ? 245 : (hasInActiveCol ? 198 : 112));
+                ImU32 tintCol = IM_COL32(255, 255, 255, alphaByte);
+
+                if (def.id == KNIFE_TYPE_ALL)
+                {
+                    // Three crisp silhouettes side by side representing the full catalog
+                    static const char* s_AllKeys[3] = { "karambit", "m9_bayonet", "katana" };
+                    float subGap = 6.0f * scale;
+                    float availPreviewW = ImMax(12.0f, (imgBoxMax.x - imgBoxMin.x) - 18.0f * scale);
+                    float subW = floorf((availPreviewW - subGap * 2.0f) / 3.0f);
+                    float totalSubW = subW * 3.0f + subGap * 2.0f;
+                    float startSubX = imgBoxMin.x + ((imgBoxMax.x - imgBoxMin.x) - totalSubW) * 0.5f;
+                    int allAlpha = isActive ? 242 : (hovered ? 225 : 165);
+                    ImU32 allTint = IM_COL32(255, 255, 255, allAlpha);
+                    for (int k = 0; k < 3; ++k)
+                    {
+                        TextureInfo tex = GetKnifeIconTexture(s_AllKeys[k]);
+                        ImVec2 sMin(startSubX + (float)k * (subW + subGap), imgBoxMin.y);
+                        ImVec2 sMax(sMin.x + subW, imgBoxMax.y);
+                        DrawFitTexture(kdl, tex, sMin, sMax, allTint);
+                    }
+                }
+                else
+                {
+                    TextureInfo tex = GetKnifeIconTexture(def.iconKey);
+                    DrawFitTexture(kdl, tex, imgBoxMin, imgBoxMax, tintCol);
+                }
+
+                // Equipped indicator dot (top-left)
+                if (hasEquippedHere)
+                {
+                    kdl->AddCircleFilled(ImVec2(tMin.x + 6.0f * scale, tMin.y + 6.0f * scale),
+                                         2.8f * scale, ImGui::GetColorU32(p.Success));
+                }
+
+                // Tiny count or pool badge (top-right)
+                char cntBuf[16];
+                if (bKnifeRot)
+                    snprintf(cntBuf, sizeof(cntBuf), "%d", poolTotal);
+                else
+                    snprintf(cntBuf, sizeof(cntBuf), "%d", cntTotal);
+                float cFontSz = ImMin(monoBold->FontSize, 9.5f * scale);
+                ImVec2 cSz = monoBold->CalcTextSizeA(cFontSz, FLT_MAX, 0.0f, cntBuf);
+                ImVec4 cCol = isActive
+                    ? p.Accent
+                    : (bKnifeRot ? (poolTotal >= 2 ? p.Accent : p.Muted) : (hasInActiveCol ? p.Muted : ImVec4(p.Muted.x, p.Muted.y, p.Muted.z, 0.65f)));
+                kdl->AddText(monoBold, cFontSz,
+                             ImVec2(tMax.x - cSz.x - 4.0f * scale, tMin.y + 2.5f * scale),
+                             ImGui::GetColorU32(cCol), cntBuf);
+
+                // Knife family name centered at bottom
+                const char* typeName = Loc(def.nameRu, def.nameEn);
+                ImFont* lblFont = isActive ? boldFont : regFont;
+                float lblSz = ImMin(lblFont->FontSize, 10.5f * scale);
+                float lblMaxW = ImMax(10.0f, w - 6.0f * scale);
+                ImVec2 tSz = lblFont->CalcTextSizeA(lblSz, FLT_MAX, 0.0f, typeName);
+                float tx = (tSz.x <= lblMaxW) ? (tMin.x + (w - tSz.x) * 0.5f) : (tMin.x + 3.0f * scale);
+                float ty = tMax.y - labelBandH + (labelBandH - lblSz) * 0.5f - (isActive ? 1.5f * scale : 0.5f * scale);
+                ImVec4 lblCol = isActive ? p.HeaderText : (hovered ? p.Ink : (hasInActiveCol ? p.InkSoft : p.Muted));
+
+                bool truncated = false;
+                Tac_DrawTruncatedText(kdl, lblFont, lblSz, ImVec2(tx, ty), lblMaxW, ImGui::GetColorU32(lblCol), typeName, &truncated);
+                if (hovered && (truncated || def.id != KNIFE_TYPE_ALL))
+                {
+                    int cVal = CountKnifeSkinsByType(knifeCat, (int)def.id, SKIN_COL_VALORANT, false);
+                    int cCs  = CountKnifeSkinsByType(knifeCat, (int)def.id, SKIN_COL_CSGO, false);
+                    ImGui::BeginTooltip();
+                    ImGui::Text("%s", typeName);
+                    if (cVal > 0 && cCs > 0)
+                        ImGui::TextDisabled("VALORANT: %d  |  CS:GO: %d", cVal, cCs);
+                    else if (cCs > 0)
+                        ImGui::TextDisabled("CS:GO: %d", cCs);
+                    else if (cVal > 0)
+                        ImGui::TextDisabled("VALORANT: %d", cVal);
+                    ImGui::EndTooltip();
+                }
+
+                if (clicked)
+                {
+                    MasterMenu_PlayClickSFX();
+                    s_SelectedKnifeType = (int)def.id;
+                    s_szSkinSearch[0] = '\0';
+
+                    if (def.id != KNIFE_TYPE_ALL && CountSkinsInCollection(knifeCat, colIdx, s_SelectedKnifeType) == 0)
+                    {
+                        int altCol = (colIdx == SKIN_COL_VALORANT) ? SKIN_COL_CSGO : SKIN_COL_VALORANT;
+                        if (CountSkinsInCollection(knifeCat, altCol, s_SelectedKnifeType) > 0)
+                        {
+                            colIdx = altCol;
+                            g_MasterSettings.selected_skin_collection = altCol;
+                        }
+                    }
+
+                    skinIdx = FindFirstSkinInCollection(knifeCat, colIdx, s_SelectedKnifeType);
+                    g_MasterSettings.selected_skin_idx = skinIdx;
+                    MasterMenu_MarkDirty(true);
+                }
+            }
+            ImGui::PopID();
+
+            float totalGridH = 3.0f * tileH + 2.0f * gridGap;
+            ImGui::SetCursorScreenPos(ImVec2(gridStart.x, gridStart.y + totalGridH));
+            ImGui::Dummy(ImVec2(gridAvailW, 0.0f));
+        }
+        else
         {
             const char* chipNames[8] = { nullptr };
             int chipCatIndices[8] = { 0 };
@@ -681,13 +1002,14 @@ void DrawTab_Skins(float scale, bool* pbWaitingInspectBind)
             skinIdx = FindFirstSkinInCollection(activeCat, colIdx);
             g_MasterSettings.selected_skin_idx = skinIdx;
         }
+        int activeKnifeFilter = (activeGroup == WEAPON_GROUP_KNIVES) ? s_SelectedKnifeType : KNIFE_TYPE_ALL;
         const char* equippedForCat = MasterMenu_GetEquippedSkin(activeCat.weaponId);
         int equippedCol = FindEquippedCollection(activeCat, equippedForCat);
-        int countVal = CountSkinsInCollection(activeCat, SKIN_COL_VALORANT);
-        int countCsgo = CountSkinsInCollection(activeCat, SKIN_COL_CSGO);
+        int countVal = CountSkinsInCollection(activeCat, SKIN_COL_VALORANT, activeKnifeFilter);
+        int countCsgo = CountSkinsInCollection(activeCat, SKIN_COL_CSGO, activeKnifeFilter);
         bool bActiveCatRotating = IsGroupRotating((int)activeCat.group);
-        int poolCountVal = bActiveCatRotating ? CountPoolSkinsInCollection(activeCat, SKIN_COL_VALORANT) : 0;
-        int poolCountCsgo = bActiveCatRotating ? CountPoolSkinsInCollection(activeCat, SKIN_COL_CSGO) : 0;
+        int poolCountVal = bActiveCatRotating ? CountPoolSkinsInCollection(activeCat, SKIN_COL_VALORANT, activeKnifeFilter) : 0;
+        int poolCountCsgo = bActiveCatRotating ? CountPoolSkinsInCollection(activeCat, SKIN_COL_CSGO, activeKnifeFilter) : 0;
         int poolTotalCat = bActiveCatRotating ? CountPoolSkinsForCategory(activeCat) : 0;
 
         // 3. Dynamic Pinned Footer Height Calculation (never clips!)
@@ -835,8 +1157,14 @@ void DrawTab_Skins(float scale, bool* pbWaitingInspectBind)
                     colIdx = t;
                     g_MasterSettings.selected_skin_collection = t;
                     s_szSkinSearch[0] = '\0';
-                    // Select first skin belonging to the new collection (or keep current if it's default)
-                    int nextIdx = FindFirstSkinInCollection(activeCat, t);
+                    if (activeGroup == WEAPON_GROUP_KNIVES && s_SelectedKnifeType != KNIFE_TYPE_ALL &&
+                        CountSkinsInCollection(activeCat, t, s_SelectedKnifeType) == 0)
+                    {
+                        s_SelectedKnifeType = KNIFE_TYPE_ALL;
+                        activeKnifeFilter = KNIFE_TYPE_ALL;
+                    }
+                    // Select first skin belonging to the new collection (and knife filter if active)
+                    int nextIdx = FindFirstSkinInCollection(activeCat, t, activeKnifeFilter);
                     skinIdx = nextIdx;
                     g_MasterSettings.selected_skin_idx = nextIdx;
                     MasterMenu_MarkDirty(true);
@@ -871,9 +1199,11 @@ void DrawTab_Skins(float scale, bool* pbWaitingInspectBind)
                 float rightPad = 10.0f * scale;
                 float ptX = wellPos.x + wellW - rightPad - ptSz.x;
 
-                const char* selAllLbl = (colIdx == SKIN_COL_CSGO)
-                    ? Loc("Выбрать все (CS:GO)", "Select all (CS:GO)")
-                    : Loc("Выбрать все (Valorant)", "Select all (Valorant)");
+                const char* selAllLbl = (activeKnifeFilter != KNIFE_TYPE_ALL)
+                    ? Loc("Выбрать видимые", "Select visible")
+                    : ((colIdx == SKIN_COL_CSGO)
+                        ? Loc("Выбрать все (CS:GO)", "Select all (CS:GO)")
+                        : Loc("Выбрать все (Valorant)", "Select all (Valorant)"));
                 float btnW = ImMax(40.0f * scale, ptX - wellPos.x - 10.0f * scale);
 
                 ImGui::SetCursorScreenPos(ImVec2(wellPos.x, barY));
@@ -915,8 +1245,11 @@ void DrawTab_Skins(float scale, bool* pbWaitingInspectBind)
                     int colIdCount = 0;
                     for (int v = 0; v < activeCat.skinCount && colIdCount < 160; ++v)
                     {
-                        if ((int)activeCat.skins[v].collection == colIdx)
-                            colIds[colIdCount++] = activeCat.skins[v].skinId;
+                        if ((int)activeCat.skins[v].collection != colIdx)
+                            continue;
+                        if (activeKnifeFilter != KNIFE_TYPE_ALL && !MatchesKnifeType(activeCat.skins[v], activeKnifeFilter))
+                            continue;
+                        colIds[colIdCount++] = activeCat.skins[v].skinId;
                     }
                     bool targetInPool = (triState != 1);
                     MasterMenu_SetSkinPoolBulk(activeCat.weaponId, colIds, colIdCount, targetInPool);
@@ -999,9 +1332,11 @@ void DrawTab_Skins(float scale, bool* pbWaitingInspectBind)
                         bool isDefaultItem = (item.collection == SKIN_COL_DEFAULT);
                         if (pass == 0 && (isDefaultItem || (int)item.collection != colIdx))
                             continue;
+                        if (pass == 0 && activeKnifeFilter != KNIFE_TYPE_ALL && !MatchesKnifeType(item, activeKnifeFilter))
+                            continue;
                         if (pass == 0 && bShowSearch && !MatchesSkinFilter(item, s_szSkinSearch))
                             continue;
-                        if (pass == 1 && !isDefaultItem)
+                        if (pass == 1 && (!isDefaultItem || activeKnifeFilter != KNIFE_TYPE_ALL))
                             continue;
                         if (pass == 0)
                             ++shownCustomCount;

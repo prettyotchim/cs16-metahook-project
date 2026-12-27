@@ -628,6 +628,70 @@ void ClearAbilityTextureCache(void)
     s_AbilityTextureCache.clear();
 }
 
+static std::unordered_map<std::string, TextureInfo> s_KnifeIconTextureCache;
+
+TextureInfo GetKnifeIconTexture(const char* knifeKey)
+{
+    TextureInfo empty = { 0, 0, 0 };
+    if (!knifeKey || !knifeKey[0])
+        return empty;
+
+    auto it = s_KnifeIconTextureCache.find(knifeKey);
+    if (it != s_KnifeIconTextureCache.end())
+        return it->second;
+
+    char path[260];
+    snprintf(path, sizeof(path), "cstrike/metahook/textures/knives/%s.png", knifeKey);
+
+    int w = 0, h = 0, comp = 0;
+    stbi_set_flip_vertically_on_load(false);
+    unsigned char* data = stbi_load(path, &w, &h, &comp, 4);
+    if (!data)
+    {
+        snprintf(path, sizeof(path), "metahook/textures/knives/%s.png", knifeKey);
+        data = stbi_load(path, &w, &h, &comp, 4);
+    }
+
+    if (!data)
+    {
+        s_KnifeIconTextureCache[knifeKey] = empty;
+        return empty;
+    }
+
+    GLint lastTex = 0;
+    GLint lastUnpack = 4;
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &lastTex);
+    glGetIntegerv(GL_UNPACK_ALIGNMENT, &lastUnpack);
+
+    GLuint texId = 0;
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glGenTextures(1, &texId);
+    glBindTexture(GL_TEXTURE_2D, texId);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, data);
+    stbi_image_free(data);
+
+    glBindTexture(GL_TEXTURE_2D, (GLuint)lastTex);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, lastUnpack);
+
+    TextureInfo info = { texId, w, h };
+    s_KnifeIconTextureCache[knifeKey] = info;
+    return info;
+}
+
+void ClearKnifeIconTextureCache(void)
+{
+    for (auto& pair : s_KnifeIconTextureCache)
+    {
+        if (pair.second.texId != 0)
+            glDeleteTextures(1, &pair.second.texId);
+    }
+    s_KnifeIconTextureCache.clear();
+}
+
 // -----------------------------------------------------------------------------
 // Async Explorer Dialogs (Skybox & Particle PNG)
 // -----------------------------------------------------------------------------

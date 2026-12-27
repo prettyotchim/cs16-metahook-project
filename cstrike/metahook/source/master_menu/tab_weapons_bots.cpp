@@ -1282,6 +1282,244 @@ void DrawTab_WeaponsBots(float scale)
             }
         }
         Tac_EndModuleCard();
+
+        ImGui::Spacing();
+
+        if (Tac_BeginModuleCard("BotAiCard", Loc("СЛОЖНОСТЬ И ПОВЕДЕНИЕ БОТОВ", "BOT DIFFICULTY & BEHAVIOR")))
+        {
+            static double s_flLastBotAiSend = -10.0;
+            static bool   s_bPendingBotAiSend = false;
+
+            int botSkill = ImClamp(GetCVarInt("bot_skill", 50), 1, 100);
+            bool bAntiCamp = GetCVarBool("bot_anticamp", true);
+            int botPers = ImClamp(GetCVarInt("bot_personality", 2), 0, 2);
+
+            auto SendBotAiNow = [&](int sk, bool ac, int pr)
+            {
+                char cmd[96];
+                snprintf(cmd, sizeof(cmd), "amx_set_bot_ai %d %d %d", sk, ac ? 1 : 0, pr);
+                ExecCmd(cmd);
+                s_flLastBotAiSend = ImGui::GetTime();
+                s_bPendingBotAiSend = false;
+            };
+
+            const char* tierLbl = "";
+            if (botSkill < 20)       tierLbl = Loc("Новичок", "Recruit");
+            else if (botSkill < 40)  tierLbl = Loc("Лёгкий", "Easy");
+            else if (botSkill < 50)  tierLbl = Loc("Средний-", "Normal-");
+            else if (botSkill == 50) tierLbl = Loc("База", "Baseline");
+            else if (botSkill < 70)  tierLbl = Loc("Средний+", "Normal+");
+            else if (botSkill < 85)  tierLbl = Loc("Сложный", "Hard");
+            else if (botSkill < 100) tierLbl = Loc("Мастер", "Master");
+            else                     tierLbl = Loc("Эксперт", "Expert");
+
+            char sliderFmt[48];
+            snprintf(sliderFmt, sizeof(sliderFmt), "%%d | %s", tierLbl);
+
+            bool bAiChanged = false;
+            int prevSkill = botSkill;
+            if (Tac_SliderInt(Loc("Сложность ботов", "Bot Difficulty"), &botSkill, 1, 100, sliderFmt, 1))
+            {
+                if (botSkill != prevSkill)
+                {
+                    SetCVarInt("bot_skill", botSkill);
+                    MasterMenu_MarkDirty(false);
+                    bAiChanged = true;
+                }
+            }
+            if (ImGui::IsItemHovered())
+            {
+                ImGui::SetTooltip("%s", Loc(
+                    "1-100 с плавной настройкой реакции, хэдшотов, разброса, пауз и урона.\n"
+                    "50 = зафиксированная текущая сложность (DM Normal / yb_difficulty 2).\n"
+                    "На низких значениях движение YaPB остаётся активным — боты не сидят по углам.",
+                    "1-100 smooth tuning of reaction, headshots, aim wobble, burst delay & damage.\n"
+                    "50 = saved current baseline (DM Normal / yb_difficulty 2).\n"
+                    "Movement stays active even at low values — bots won't hide in corners."));
+            }
+
+            // Flush throttled slider updates at ~12 Hz during drag or immediately on release
+            double nowTime = ImGui::GetTime();
+            if (bAiChanged)
+            {
+                if (nowTime - s_flLastBotAiSend >= 0.08)
+                    SendBotAiNow(botSkill, bAntiCamp, botPers);
+                else
+                    s_bPendingBotAiSend = true;
+            }
+            else if (s_bPendingBotAiSend && (!ImGui::IsMouseDown(ImGuiMouseButton_Left) || nowTime - s_flLastBotAiSend >= 0.08))
+            {
+                SendBotAiNow(botSkill, bAntiCamp, botPers);
+            }
+
+            // Quick presets (50* marks the captured baseline)
+            static const int s_PresetVals[5] = { 15, 30, 50, 75, 95 };
+            const char* presetLabels[5] = {
+                "15", "30", Loc("50*", "50*"), "75", "95"
+            };
+            int activePreset = -1;
+            for (int k = 0; k < 5; ++k)
+            {
+                if (botSkill == s_PresetVals[k])
+                {
+                    activePreset = k;
+                    break;
+                }
+            }
+            if (Tac_PresetGrid("BotSkillPresets", &activePreset, presetLabels, 5, 5, 24.0f) &&
+                activePreset >= 0 && activePreset < 5)
+            {
+                botSkill = s_PresetVals[activePreset];
+                SetCVarInt("bot_skill", botSkill);
+                SendBotAiNow(botSkill, bAntiCamp, botPers);
+                MasterMenu_MarkDirty(true);
+            }
+            if (ImGui::IsItemHovered())
+            {
+                ImGui::SetTooltip("%s", Loc("15 Новичок | 30 Лёгкий | 50* Текущая база | 75 Сложный | 95 Эксперт",
+                                            "15 Recruit | 30 Easy | 50* Saved Baseline | 75 Hard | 95 Expert"));
+            }
+
+            ImGui::Spacing();
+
+            // Live computed telemetry box mirroring bot_ai_controller.sma math
+            {
+                float rMin = 0.40f, rMax = 0.60f, wobble = 0.0f, dmgPct = 100.0f;
+                int hsPct = 50, ybDiff = 2, wall = 2;
+                const char* ybName = "Normal";
+                if (botSkill < 50)
+                {
+                    float t = (float)(botSkill - 1) / 49.0f;
+                    ybDiff = 2; ybName = "Normal"; wall = (botSkill >= 40) ? 1 : 0;
+                    rMin = 1.10f + (0.42f - 1.10f) * t;
+                    rMax = 1.50f + (0.62f - 1.50f) * t;
+                    hsPct = (int)(49.0f * t + 0.5f);
+                    wobble = 4.20f + (0.12f - 4.20f) * (t > 0.0f ? powf(t, 0.85f) : 0.0f);
+                    dmgPct = (0.45f + (1.00f - 0.45f) * t) * 100.0f;
+                }
+                else if (botSkill == 50)
+                {
+                    ybDiff = 2; ybName = "Normal"; wall = 2;
+                    rMin = 0.40f; rMax = 0.60f; hsPct = 50; wobble = 0.0f; dmgPct = 100.0f;
+                }
+                else if (botSkill < 75)
+                {
+                    float t = (float)(botSkill - 51) / 24.0f;
+                    ybDiff = 3; ybName = "Hard"; wall = 2;
+                    rMin = 0.40f + (0.21f - 0.40f) * t;
+                    rMax = 0.59f + (0.41f - 0.59f) * t;
+                    hsPct = (int)(51.0f + 23.0f * t + 0.5f);
+                    wobble = 0.75f + (0.03f - 0.75f) * t;
+                    dmgPct = 100.0f;
+                }
+                else if (botSkill == 75)
+                {
+                    ybDiff = 3; ybName = "Hard"; wall = 2;
+                    rMin = 0.20f; rMax = 0.40f; hsPct = 75; wobble = 0.0f; dmgPct = 100.0f;
+                }
+                else if (botSkill < 100)
+                {
+                    float t = (float)(botSkill - 76) / 24.0f;
+                    ybDiff = 4; ybName = "Expert"; wall = 2;
+                    rMin = 0.20f + (0.11f - 0.20f) * t;
+                    rMax = 0.39f + (0.21f - 0.39f) * t;
+                    hsPct = (int)(76.0f + 23.0f * t + 0.5f);
+                    wobble = 0.25f + (0.01f - 0.25f) * t;
+                    dmgPct = 100.0f;
+                }
+                else
+                {
+                    ybDiff = 4; ybName = "Expert"; wall = 2;
+                    rMin = 0.10f; rMax = 0.20f; hsPct = 100; wobble = 0.0f; dmgPct = 100.0f;
+                }
+
+                ImDrawList* dl = ImGui::GetWindowDrawList();
+                ImFont* mono = MasterTheme_GetFontMonoBold();
+                if (!mono) mono = ImGui::GetFont();
+                float lineSz = ImMin(mono->FontSize, 10.6f * scale);
+                float boxW = ImMax(1.0f, ImGui::GetContentRegionAvail().x);
+                float boxH = 38.0f * scale;
+                ImVec2 bPos = ImGui::GetCursorScreenPos();
+                ImGui::Dummy(ImVec2(boxW, boxH));
+
+                dl->AddRectFilled(bPos, ImVec2(bPos.x + boxW, bPos.y + boxH), ImGui::GetColorU32(p.Well));
+                dl->AddRectFilled(bPos, ImVec2(bPos.x + 3.0f * scale, bPos.y + boxH), ImGui::GetColorU32(p.Accent));
+                dl->AddRect(bPos, ImVec2(bPos.x + boxW, bPos.y + boxH), ImGui::GetColorU32(p.BorderInk), 0.0f, 0, 1.0f);
+
+                char row1[96], row2[96];
+                snprintf(row1, sizeof(row1), Loc("Реакц: %.2f-%.2fс  |  HS: %d%%  |  Урон: %.0f%%",
+                                                 "React: %.2f-%.2fs  |  HS: %d%%  |  DMG: %.0f%%"),
+                         rMin, rMax, hsPct, dmgPct);
+                snprintf(row2, sizeof(row2), Loc("YaPB: %s (%d)  |  Разбр: %.1f°  |  Простр: %d",
+                                                 "YaPB: %s (%d)  |  Wobble: %.1f°  |  Wall: %d"),
+                         ybName, ybDiff, wobble, wall);
+
+                float tx = bPos.x + 9.0f * scale;
+                float maxTW = ImMax(10.0f, boxW - 14.0f * scale);
+                Tac_DrawTruncatedText(dl, mono, lineSz, ImVec2(tx, bPos.y + 5.0f * scale), maxTW, ImGui::GetColorU32(p.Ink), row1);
+                Tac_DrawTruncatedText(dl, mono, lineSz, ImVec2(tx, bPos.y + 20.0f * scale), maxTW, ImGui::GetColorU32(p.InkSoft), row2);
+            }
+
+            ImGui::Spacing();
+            ImGui::Separator();
+            ImGui::Spacing();
+
+            if (Tac_Toggle(Loc("Без кемпа (активные боты)", "Anti-Camp (Active Bots)"), &bAntiCamp))
+            {
+                SetCVarBool("bot_anticamp", bAntiCamp);
+                SendBotAiNow(botSkill, bAntiCamp, botPers);
+                MasterMenu_MarkDirty(true);
+            }
+            if (ImGui::IsItemHovered())
+            {
+                ImGui::SetTooltip("%s", Loc(
+                    "Запрещает ботам сидеть по углам и красться на Shift, повышает YaPB think FPS до 50.\n"
+                    "В Retake защита плента сохраняется, вентиляции не ломаются.",
+                    "Stops corner camping and slow shift-walking, raises YaPB think FPS to 50.\n"
+                    "Preserves C4 site defense in Retake and safe crouching inside vents."));
+            }
+
+            ImGui::Spacing();
+            ImGui::TextColored(p.InkSoft, "%s", Loc("Характер ботов (для новых):", "Bot personality (new bots):"));
+            const char* persItems[3] = {
+                Loc("Обычный", "Normal"),
+                Loc("Смешан.", "Mixed"),
+                Loc("Агрессия", "Rusher")
+            };
+            if (Tac_Segmented("BotPersonalitySeg", &botPers, persItems, 3, 25.0f))
+            {
+                SetCVarInt("bot_personality", botPers);
+                SendBotAiNow(botSkill, bAntiCamp, botPers);
+                MasterMenu_MarkDirty(true);
+            }
+            if (ImGui::IsItemHovered())
+            {
+                ImGui::SetTooltip("%s", Loc(
+                    "Агрессия (rusher) исключает осторожных кемперов. Применяется к новым ботам (кик + добавить).",
+                    "Rusher prevents 'careful' campers. Applies to newly added bots (kick & re-add)."));
+            }
+
+            // Helpful 1-click link when Scoutsman is using a fixed fairness preset instead of 1-100
+            if (GetCVarInt("amx_gamemode", 0) == 3 && GetCVarInt("sm_bot_fairness", 1) != 4)
+            {
+                ImGui::Spacing();
+                float wBtn = ImMax(1.0f, ImGui::GetContentRegionAvail().x);
+                if (Tac_Button(Loc("Подключить 1–100 к Scoutsman", "Use 1–100 in Scoutsman"), ImVec2(wBtn, 26.0f * scale), TAC_BTN_SECONDARY))
+                {
+                    SetCVarInt("sm_bot_fairness", 4);
+                    int smGrav = ImClamp(GetCVarInt("sm_gravity", 230), 100, 800);
+                    int smAir = ImClamp(GetCVarInt("sm_airaccel", 477), 10, 2000);
+                    int smAirAcc = GetCVarBool("sm_air_accuracy", true) ? 1 : 0;
+                    int smBots = ImClamp(GetCVarInt("sm_bot_count", 6), 0, 12);
+                    int smFFA = GetCVarBool("sm_ffa", true) ? 1 : 0;
+                    char cmd[128];
+                    snprintf(cmd, sizeof(cmd), "scoutsman_set_config %d %d %d %d 4 %d", smGrav, smAir, smAirAcc, smBots, smFFA);
+                    ExecCmd(cmd);
+                    MasterMenu_MarkDirty(true);
+                }
+            }
+        }
+        Tac_EndModuleCard();
     }
     ImGui::EndChild();
 }

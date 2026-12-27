@@ -78,7 +78,7 @@ void DrawTab_Match(float scale, int* pMapLaunchMode)
                     int smAir = ImClamp(GetCVarInt("sm_airaccel", 477), 10, 2000);
                     int smAirAcc = GetCVarBool("sm_air_accuracy", true) ? 1 : 0;
                     int smBots = ImClamp(GetCVarInt("sm_bot_count", 6), 0, 12);
-                    int smFair = ImClamp(GetCVarInt("sm_bot_fairness", 1), 0, 3);
+                    int smFair = ImClamp(GetCVarInt("sm_bot_fairness", 1), 0, 4);
                     int smFFA = GetCVarBool("sm_ffa", true) ? 1 : 0;
                     snprintf(cmd, sizeof(cmd), "scoutsman_set_config %d %d %d %d %d %d", smGrav, smAir, smAirAcc, smBots, smFair, smFFA);
                     ExecCmd(cmd);
@@ -198,7 +198,7 @@ void DrawTab_Match(float scale, int* pMapLaunchMode)
                 int smAir = ImClamp(GetCVarInt("sm_airaccel", 477), 10, 2000);
                 bool bAirAcc = GetCVarBool("sm_air_accuracy", true);
                 int smBots = ImClamp(GetCVarInt("sm_bot_count", 6), 0, 12);
-                int smFair = ImClamp(GetCVarInt("sm_bot_fairness", 1), 0, 3);
+                int smFair = ImClamp(GetCVarInt("sm_bot_fairness", 1), 0, 4);
                 int smFFA = GetCVarBool("sm_ffa", true) ? 1 : 0;
 
                 auto SendScoutsmanConfig = [&]()
@@ -245,13 +245,14 @@ void DrawTab_Match(float scale, int* pMapLaunchMode)
                     SendScoutsmanConfig();
                 }
 
-                const char* fairModes[4] = {
+                const char* fairModes[5] = {
                     Loc("Лёгкий (чиловый)", "Easy (Chill)"),
                     Loc("Сбалансированный", "Balanced"),
                     Loc("Жёсткий (без аимбота)", "Tough (Fair Aim)"),
-                    Loc("Классический YaPB", "Classic YaPB")
+                    Loc("Классический YaPB", "Classic YaPB"),
+                    Loc("По слайдеру (1-100)", "Global (1-100)")
                 };
-                if (Tac_Combo(Loc("Баланс ботов", "Bot Fairness"), &smFair, fairModes, 4))
+                if (Tac_Combo(Loc("Баланс ботов", "Bot Fairness"), &smFair, fairModes, 5))
                 {
                     SetCVarInt("sm_bot_fairness", smFair);
                     SendScoutsmanConfig();
