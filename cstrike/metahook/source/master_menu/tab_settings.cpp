@@ -12,6 +12,13 @@
 #include <string.h>
 
 static int   s_iSubTabSettings = 0;
+
+void TabSettings_SetSubTab(int idx)
+{
+    if (idx < 0) idx = 0;
+    if (idx > 4) idx = 4;
+    s_iSubTabSettings = idx;
+}
 static char  s_szConfigFeedback[160] = "";
 static float s_flConfigFeedbackTimer = 0.0f;
 

@@ -681,6 +681,31 @@ static void SelectWeaponCategory(int nextCat, int& catIdx, int& skinIdx, int& co
     MasterMenu_MarkDirty(true);
 }
 
+void TabSkins_SetGroup(int groupIdx)
+{
+    if (groupIdx < WEAPON_GROUP_RIFLES || groupIdx > WEAPON_GROUP_KNIVES)
+        return;
+
+    int curCat = g_MasterSettings.selected_skin_cat;
+    if (curCat >= 0 && curCat < s_NumWeaponCategories && (int)s_WeaponCategories[curCat].group == groupIdx)
+        return;
+
+    int colIdx = g_MasterSettings.selected_skin_collection;
+    if (colIdx != SKIN_COL_VALORANT && colIdx != SKIN_COL_CSGO)
+        colIdx = SKIN_COL_VALORANT;
+
+    for (int w = 0; w < s_NumWeaponCategories; ++w)
+    {
+        if ((int)s_WeaponCategories[w].group == groupIdx)
+        {
+            int nextCat = w;
+            int nextSkin = 0;
+            SelectWeaponCategory(w, nextCat, nextSkin, colIdx);
+            break;
+        }
+    }
+}
+
 void DrawTab_Skins(float scale, bool* pbWaitingInspectBind)
 {
     const TacPalette& p = MasterTheme_GetPalette();

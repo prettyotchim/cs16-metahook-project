@@ -1,5 +1,6 @@
 #include "master_menu_gui.h"
 #include "master_menu.h"
+#include "master_search.h"
 #include "master_theme.h"
 #include "master_widgets.h"
 #include "gui_common.h"
@@ -104,6 +105,402 @@ static void ResetAllWaitingStates(void)
     s_bWaitingForXRayKey = false;
     s_iWaitingForAbilityBind = -1;
     s_bWaitingForInspectBind = false;
+}
+
+// Global Settings Search State
+static char s_szSearchQuery[128] = "";
+static char s_szLastSearchQuery[128] = "";
+static int  s_iLastSearchLang = -1;
+static int  s_iSelectedResultIdx = 0;
+static bool s_bFocusSearchNextFrame = false;
+static bool s_bSearchScrollToSel = false;
+static std::vector<MasterSearchResult> s_SearchResults;
+
+static bool IsSearchQueryActive(void)
+{
+    const char* s = s_szSearchQuery;
+    while (*s == ' ' || *s == '\t' || *s == '\r' || *s == '\n')
+        s++;
+    return (*s != '\0');
+}
+
+static void ClearSearchState(void)
+{
+    s_szSearchQuery[0] = '\0';
+    s_szLastSearchQuery[0] = '\0';
+    s_iSelectedResultIdx = 0;
+    s_bSearchScrollToSel = false;
+    s_SearchResults.clear();
+}
+
+static bool MasterMenuGUI_ClearSearchIfActive(void)
+{
+    if (!IsSearchQueryActive())
+        return false;
+    ClearSearchState();
+    return true;
+}
+
+static void RefreshSearchResultsIfNeeded(void)
+{
+    if (strcmp(s_szSearchQuery, s_szLastSearchQuery) == 0 && s_iLastSearchLang == g_MasterSettings.language)
+        return;
+
+    strncpy(s_szLastSearchQuery, s_szSearchQuery, sizeof(s_szLastSearchQuery) - 1);
+    s_szLastSearchQuery[sizeof(s_szLastSearchQuery) - 1] = '\0';
+    s_iLastSearchLang = g_MasterSettings.language;
+    s_iSelectedResultIdx = 0;
+    s_bSearchScrollToSel = true;
+
+    if (IsSearchQueryActive())
+        MasterSearch_Query(s_szSearchQuery, g_MasterSettings.language, s_SearchResults, 24);
+    else
+        s_SearchResults.clear();
+}
+
+static void NavigateToSearchResult(const MasterSearchEntry& entry)
+{
+    MasterMenu_PlayClickSFX();
+    ResetAllWaitingStates();
+    TabMaps_CancelDrag();
+
+    int targetTab = entry.tabIdx;
+    if (targetTab < 0 || targetTab > 9)
+        targetTab = 0;
+
+    switch (targetTab)
+    {
+    case 0: TabCrosshair_SetSubTab(entry.subTabIdx); break;
+    case 1: TabVisuals_SetSubTab(entry.subTabIdx); break;
+    case 2: TabWorld_SetSubTab(entry.subTabIdx); break;
+    case 3: TabInterface_SetSubTab(entry.subTabIdx); break;
+    case 7:
+        if (entry.subTabIdx == 5)
+            TabMaps_SetView(true, 1, s_iMapLaunchMode, &s_iMapLaunchMode);
+        else if (entry.subTabIdx == 4)
+            TabMaps_SetView(true, 0, s_iMapLaunchMode, &s_iMapLaunchMode);
+        else
+            TabMaps_SetView(false, 0, entry.subTabIdx, &s_iMapLaunchMode);
+        break;
+    case 8:
+        if (entry.subTabIdx >= 0)
+            TabSkins_SetGroup(entry.subTabIdx);
+        break;
+    case 9: TabSettings_SetSubTab(entry.subTabIdx); break;
+    default: break;
+    }
+
+    g_iActiveTab = targetTab;
+    g_MasterSettings.active_tab = targetTab;
+    MasterMenu_MarkDirty(true);
+
+    if (entry.cardId && entry.cardId[0])
+        Tac_HighlightCard(entry.cardId, 2.6f);
+    else
+        Tac_ClearCardHighlight();
+
+    ClearSearchState();
+    ImGui::ClearActiveID();
+}
+
+static void DrawSearchIcon(ImDrawList* dl, ImVec2 center, float r, ImU32 color, float thick)
+{
+    dl->AddCircle(ImVec2(center.x - r * 0.16f, center.y - r * 0.16f), r * 0.68f, color, 14, thick);
+    dl->AddLine(ImVec2(center.x + r * 0.34f, center.y + r * 0.34f),
+                ImVec2(center.x + r * 0.92f, center.y + r * 0.92f), color, thick);
+}
+
+static void DrawSearchResultsWorkspace(float scale)
+{
+    const TacPalette& p = MasterTheme_GetPalette();
+    ImFont* regFont = MasterTheme_GetFontRegular();
+    if (!regFont) regFont = ImGui::GetFont();
+    ImFont* boldFont = MasterTheme_GetFontBold();
+    if (!boldFont) boldFont = regFont;
+    ImFont* monoBold = MasterTheme_GetFontMonoBold();
+    if (!monoBold) monoBold = boldFont;
+
+    ImDrawList* wdl = ImGui::GetWindowDrawList();
+    float availW = ImMax(1.0f, ImGui::GetContentRegionAvail().x);
+    int count = (int)s_SearchResults.size();
+
+    // Clamp selected index cleanly
+    if (count > 0)
+    {
+        if (s_iSelectedResultIdx < 0) s_iSelectedResultIdx = 0;
+        if (s_iSelectedResultIdx >= count) s_iSelectedResultIdx = count - 1;
+    }
+    else
+    {
+        s_iSelectedResultIdx = 0;
+    }
+
+    // Compact keyboard shortcut hint + right-aligned result count & clear button
+    float infoH = 26.0f * scale;
+    ImVec2 infoPos = ImGui::GetCursorScreenPos();
+    float clrBtnW = 92.0f * scale;
+    float badgeGap = 8.0f * scale;
+    char cntTxt[48];
+    if (g_MasterSettings.language == 1)
+        snprintf(cntTxt, sizeof(cntTxt), "%d FOUND", count);
+    else
+        snprintf(cntTxt, sizeof(cntTxt), "%d НАЙДЕНО", count);
+
+    float cntFontSz = ImMin(monoBold->FontSize, 11.5f * scale);
+    ImVec2 cntSz = monoBold->CalcTextSizeA(cntFontSz, FLT_MAX, 0.0f, cntTxt);
+    float cntPadX = 8.0f * scale;
+    float cntBadgeW = cntSz.x + cntPadX * 2.0f;
+    float cntBadgeH = 22.0f * scale;
+    float clrX = infoPos.x + availW - clrBtnW;
+    float cntX = clrX - badgeGap - cntBadgeW;
+    float cntY = infoPos.y + (infoH - cntBadgeH) * 0.5f;
+
+    const char* hintTxt = Loc("Стрелки — выбор  •  Enter — перейти  •  Esc — сбросить",
+                              "Arrows — select  •  Enter — jump  •  Esc — clear");
+    Tac_DrawTruncatedText(wdl, regFont, ImMin(regFont->FontSize, 12.5f * scale),
+                          ImVec2(infoPos.x, infoPos.y + (infoH - ImMin(regFont->FontSize, 12.5f * scale)) * 0.5f),
+                          ImMax(10.0f, cntX - infoPos.x - 12.0f * scale),
+                          ImGui::GetColorU32(p.Muted), hintTxt);
+
+    wdl->AddRectFilled(ImVec2(cntX, cntY), ImVec2(cntX + cntBadgeW, cntY + cntBadgeH), ImGui::GetColorU32(p.HeaderBg));
+    wdl->AddRect(ImVec2(cntX, cntY), ImVec2(cntX + cntBadgeW, cntY + cntBadgeH),
+                 ImGui::GetColorU32(count > 0 ? p.Accent : p.BorderInk), 0.0f, 0, 1.0f);
+    wdl->AddText(monoBold, cntFontSz,
+                 ImVec2(cntX + cntPadX, cntY + (cntBadgeH - cntFontSz) * 0.5f),
+                 ImGui::GetColorU32(count > 0 ? p.Accent : p.Muted), cntTxt);
+
+    ImGui::SetCursorScreenPos(ImVec2(clrX, infoPos.y));
+    if (Tac_Button(Loc("Очистить", "Clear"), ImVec2(clrBtnW, infoH), TAC_BTN_SECONDARY))
+    {
+        ClearSearchState();
+        return;
+    }
+
+    ImGui::SetCursorScreenPos(ImVec2(infoPos.x, infoPos.y + infoH + 6.0f * scale));
+    ImGui::Dummy(ImVec2(1.0f, 0.0f));
+
+    // Handle keyboard navigation (works even while search InputText has focus, since single-line InputText ignores Up/Down)
+    if (count > 0)
+    {
+        if (ImGui::IsKeyPressed(ImGuiKey_DownArrow, true))
+        {
+            s_iSelectedResultIdx = (s_iSelectedResultIdx + 1) % count;
+            s_bSearchScrollToSel = true;
+        }
+        else if (ImGui::IsKeyPressed(ImGuiKey_UpArrow, true))
+        {
+            s_iSelectedResultIdx = (s_iSelectedResultIdx - 1 + count) % count;
+            s_bSearchScrollToSel = true;
+        }
+    }
+
+    float listAvailH = ImMax(80.0f * scale, ImGui::GetContentRegionAvail().y);
+    ImGui::BeginChild("MasterSearchResultsList", ImVec2(availW, listAvailH), false, ImGuiWindowFlags_NoScrollbar);
+    {
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        float rowW = ImMax(1.0f, ImGui::GetContentRegionAvail().x - 3.0f * scale);
+
+        if (count == 0)
+        {
+            ImVec2 boxPos = ImGui::GetCursorScreenPos();
+            float boxH = 152.0f * scale;
+            dl->AddRectFilled(boxPos, ImVec2(boxPos.x + rowW, boxPos.y + boxH), ImGui::GetColorU32(p.Panel), 2.0f * scale);
+            dl->AddRect(boxPos, ImVec2(boxPos.x + rowW, boxPos.y + boxH), ImGui::GetColorU32(p.BorderInk), 2.0f * scale, 0, 1.5f);
+            dl->AddRectFilled(boxPos, ImVec2(boxPos.x + 4.0f * scale, boxPos.y + boxH), ImGui::GetColorU32(p.Muted));
+
+            char msgBuf[220];
+            snprintf(msgBuf, sizeof(msgBuf),
+                     Loc("По запросу \"%s\" ничего не найдено", "No settings found for \"%s\""),
+                     s_szSearchQuery);
+            Tac_DrawTruncatedText(dl, boldFont, boldFont->FontSize,
+                                  ImVec2(boxPos.x + 18.0f * scale, boxPos.y + 22.0f * scale),
+                                  ImMax(40.0f, rowW - 36.0f * scale),
+                                  ImGui::GetColorU32(p.Ink), msgBuf);
+
+            const char* tipBuf = Loc("Попробуйте другое слово, английское название или нажмите на быстрый запрос:",
+                                     "Try another word, a shorter stem, or click a quick suggestion:");
+            Tac_DrawTruncatedText(dl, regFont, regFont->FontSize,
+                                  ImVec2(boxPos.x + 18.0f * scale, boxPos.y + 50.0f * scale),
+                                  ImMax(40.0f, rowW - 36.0f * scale),
+                                  ImGui::GetColorU32(p.InkSoft), tipBuf);
+
+            static const char* s_ChipsRU[6] = { "Блюр", "FOV", "ВХ", "Погода", "Скины", "Бхоп" };
+            static const char* s_ChipsEN[6] = { "Blur", "FOV", "X-Ray", "Weather", "Skins", "Bhop" };
+            float cx = boxPos.x + 18.0f * scale;
+            float cy = boxPos.y + 84.0f * scale;
+            float chipGap = 8.0f * scale;
+            float chipH = 28.0f * scale;
+            for (int k = 0; k < 6; ++k)
+            {
+                const char* chip = Loc(s_ChipsRU[k], s_ChipsEN[k]);
+                float chipW = ImMax(68.0f * scale, boldFont->CalcTextSizeA(boldFont->FontSize, FLT_MAX, 0.0f, chip).x + 22.0f * scale);
+                if (cx + chipW > boxPos.x + rowW - 18.0f * scale)
+                    break;
+                ImGui::SetCursorScreenPos(ImVec2(cx, cy));
+                char chipId[32];
+                snprintf(chipId, sizeof(chipId), "%s##srch_chip_%d", chip, k);
+                if (Tac_Button(chipId, ImVec2(chipW, chipH), TAC_BTN_SECONDARY))
+                {
+                    strncpy(s_szSearchQuery, chip, sizeof(s_szSearchQuery) - 1);
+                    s_szSearchQuery[sizeof(s_szSearchQuery) - 1] = '\0';
+                    s_bFocusSearchNextFrame = true;
+                }
+                cx += chipW + chipGap;
+            }
+
+            ImGui::SetCursorScreenPos(ImVec2(boxPos.x, boxPos.y + boxH + 6.0f * scale));
+            ImGui::Dummy(ImVec2(1.0f, 1.0f));
+        }
+        else
+        {
+            float rowH = 54.0f * scale;
+            float rowGap = 6.0f * scale;
+            ImGuiWindow* listWin = ImGui::GetCurrentWindow();
+            int clickedIdx = -1;
+
+            for (int i = 0; i < count; ++i)
+            {
+                const MasterSearchEntry& entry = *s_SearchResults[i].entry;
+                if (i > 0)
+                    ImGui::SetCursorPosY(ImGui::GetCursorPosY() + rowGap - ImGui::GetStyle().ItemSpacing.y);
+
+                ImVec2 rPos = ImGui::GetCursorScreenPos();
+                ImVec2 rMax(rPos.x + rowW, rPos.y + rowH);
+
+                ImGui::PushID(i);
+                bool pressed = ImGui::InvisibleButton("##srch_row", ImVec2(rowW, rowH));
+                bool hov = ImGui::IsItemHovered();
+                ImGui::PopID();
+
+                if (hov)
+                {
+                    s_iSelectedResultIdx = i;
+                    ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+                }
+                bool isSel = (s_iSelectedResultIdx == i);
+
+                // Keep keyboard-selected row scrolled into view
+                if (isSel && s_bSearchScrollToSel && listWin)
+                {
+                    float viewTop = listWin->Pos.y;
+                    float viewBot = viewTop + listWin->Size.y;
+                    if (rPos.y < viewTop + 4.0f * scale)
+                        ImGui::SetScrollY(listWin, ImMax(0.0f, listWin->Scroll.y - (viewTop + 4.0f * scale - rPos.y)));
+                    else if (rMax.y > viewBot - 4.0f * scale)
+                        ImGui::SetScrollY(listWin, ImMin(listWin->ScrollMax.y, listWin->Scroll.y + (rMax.y - (viewBot - 4.0f * scale))));
+                    s_bSearchScrollToSel = false;
+                }
+
+                // Subtle hard offset shadow
+                float sh = 2.0f * scale;
+                dl->AddRectFilled(ImVec2(rPos.x + sh, rPos.y + sh), ImVec2(rMax.x + sh, rMax.y + sh),
+                                  ImGui::GetColorU32(p.ShadowHard), 2.0f * scale);
+
+                ImVec4 bgCol = isSel ? p.PanelHi : p.Panel;
+                ImVec4 bdCol = isSel ? p.Accent : p.BorderInk;
+                dl->AddRectFilled(rPos, rMax, ImGui::GetColorU32(bgCol), 2.0f * scale);
+                dl->AddRect(rPos, rMax, ImGui::GetColorU32(bdCol), 2.0f * scale, 0, isSel ? 1.8f : 1.2f);
+                if (isSel)
+                    dl->AddRectFilled(rPos, ImVec2(rPos.x + 4.0f * scale, rMax.y), ImGui::GetColorU32(p.Accent));
+                else
+                    dl->AddRectFilled(rPos, ImVec2(rPos.x + 3.0f * scale, rMax.y), ImGui::GetColorU32(p.LineSoft));
+
+                // Right-side elements: chevron arrow + tab badge + optional ON/OFF state pill
+                float rightX = rMax.x - 14.0f * scale;
+                float cy = rPos.y + rowH * 0.5f;
+
+                // Crisp vector right chevron
+                ImU32 arrowCol = ImGui::GetColorU32(isSel ? p.Accent : p.Muted);
+                float ar = 4.5f * scale;
+                dl->AddLine(ImVec2(rightX - ar * 0.8f, cy - ar), ImVec2(rightX, cy), arrowCol, 1.8f * scale);
+                dl->AddLine(ImVec2(rightX, cy), ImVec2(rightX - ar * 0.8f, cy + ar), arrowCol, 1.8f * scale);
+                rightX -= (ar + 14.0f * scale);
+
+                // Tab number badge [03]
+                const char* tabNum = MasterSearch_GetTabNum(entry.tabIdx);
+                float numFs = ImMin(monoBold->FontSize, 12.0f * scale);
+                float numW = 30.0f * scale;
+                float numH = 22.0f * scale;
+                float numX = rightX - numW;
+                float numY = cy - numH * 0.5f;
+                dl->AddRectFilled(ImVec2(numX, numY), ImVec2(numX + numW, numY + numH), ImGui::GetColorU32(p.HeaderBg));
+                dl->AddRect(ImVec2(numX, numY), ImVec2(numX + numW, numY + numH),
+                            ImGui::GetColorU32(isSel ? p.Accent : p.BorderInk), 0.0f, 0, 1.0f);
+                ImVec2 nSz = monoBold->CalcTextSizeA(numFs, FLT_MAX, 0.0f, tabNum);
+                dl->AddText(monoBold, numFs,
+                            ImVec2(numX + (numW - nSz.x) * 0.5f, numY + (numH - numFs) * 0.5f),
+                            ImGui::GetColorU32(isSel ? p.Accent : p.HeaderText), tabNum);
+                rightX = numX - 8.0f * scale;
+
+                // Optional read-only live ON/OFF pill for toggle CVars
+                if (entry.isToggle && entry.cvar && entry.cvar[0])
+                {
+                    cvar_t* cv = gEngfuncs.pfnGetCvarPointer ? gEngfuncs.pfnGetCvarPointer(entry.cvar) : NULL;
+                    if (cv)
+                    {
+                        bool bOn = (cv->value != 0.0f);
+                        const char* stTxt = bOn ? Loc("ВКЛ", "ON") : Loc("ВЫКЛ", "OFF");
+                        float stFs = ImMin(monoBold->FontSize, 11.0f * scale);
+                        ImVec2 stSz = monoBold->CalcTextSizeA(stFs, FLT_MAX, 0.0f, stTxt);
+                        float stW = ImMax(42.0f * scale, stSz.x + 12.0f * scale);
+                        float stH = 20.0f * scale;
+                        float stX = rightX - stW;
+                        float stY = cy - stH * 0.5f;
+
+                        ImVec4 stBg = bOn ? p.Accent : p.Well;
+                        ImVec4 stFg = bOn ? p.AccentText : p.Muted;
+                        ImVec4 stBd = bOn ? p.AccentDark : p.BorderInk;
+                        dl->AddRectFilled(ImVec2(stX, stY), ImVec2(stX + stW, stY + stH), ImGui::GetColorU32(stBg));
+                        dl->AddRect(ImVec2(stX, stY), ImVec2(stX + stW, stY + stH), ImGui::GetColorU32(stBd), 0.0f, 0, 1.0f);
+                        dl->AddText(monoBold, stFs,
+                                    ImVec2(stX + (stW - stSz.x) * 0.5f, stY + (stH - stFs) * 0.5f),
+                                    ImGui::GetColorU32(stFg), stTxt);
+                        rightX = stX - 10.0f * scale;
+                    }
+                }
+
+                // Left text stack: Bold setting title + breadcrumb (Tab -> Subtab -> Card)
+                float textX = rPos.x + 14.0f * scale;
+                float maxTextW = ImMax(20.0f, rightX - textX - 6.0f * scale);
+
+                const char* title = (g_MasterSettings.language == 1) ? entry.titleEn : entry.titleRu;
+                float titleFs = boldFont->FontSize;
+                float titleY = rPos.y + 9.0f * scale;
+                Tac_DrawTruncatedText(dl, boldFont, titleFs, ImVec2(textX, titleY), maxTextW,
+                                      ImGui::GetColorU32(isSel ? p.Accent : p.Ink), title);
+
+                const char* tabTitle = MasterSearch_GetTabTitle(entry.tabIdx, g_MasterSettings.language);
+                const char* subTitle = (g_MasterSettings.language == 1) ? entry.subTabEn : entry.subTabRu;
+                const char* cardTitle = (g_MasterSettings.language == 1) ? entry.cardEn : entry.cardRu;
+
+                char crumb[220];
+                if (subTitle && subTitle[0] && cardTitle && cardTitle[0])
+                    snprintf(crumb, sizeof(crumb), "%s  >  %s  >  %s", tabTitle, subTitle, cardTitle);
+                else if (subTitle && subTitle[0])
+                    snprintf(crumb, sizeof(crumb), "%s  >  %s", tabTitle, subTitle);
+                else if (cardTitle && cardTitle[0])
+                    snprintf(crumb, sizeof(crumb), "%s  >  %s", tabTitle, cardTitle);
+                else
+                    snprintf(crumb, sizeof(crumb), "%s", tabTitle);
+
+                float subFs = ImMin(regFont->FontSize, 12.2f * scale);
+                float subY = rPos.y + 30.0f * scale;
+                Tac_DrawTruncatedText(dl, regFont, subFs, ImVec2(textX, subY), maxTextW,
+                                      ImGui::GetColorU32(p.InkSoft), crumb);
+
+                if (pressed)
+                    clickedIdx = i;
+            }
+
+            ImGui::Dummy(ImVec2(1.0f, 4.0f * scale));
+
+            if (clickedIdx >= 0 && clickedIdx < count)
+            {
+                NavigateToSearchResult(*s_SearchResults[clickedIdx].entry);
+            }
+        }
+    }
+    ImGui::EndChild();
 }
 
 // -----------------------------------------------------------------------------
@@ -388,6 +785,8 @@ static LRESULT CALLBACK MasterMenu_WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, 
             if (wParam == VK_ESCAPE)
             {
                 ResetAllWaitingStates();
+                if (MasterMenuGUI_ClearSearchIfActive())
+                    return 0;
                 MasterMenu_Close();
                 return 0;
             }
@@ -703,6 +1102,8 @@ void MasterMenuGUI_Render(float flTime)
         g_flFps = g_flFps * 0.9f + curFps * 0.1f;
     }
     g_flLastRenderTime = flTime;
+    if (bMenuOpen)
+        Tac_UpdateCardHighlight((dt > 0.0f && dt < 0.25f) ? dt : 0.016f);
 
     MasterMenu_CheckAutoSave();
 
@@ -956,6 +1357,12 @@ void MasterMenuGUI_Render(float flTime)
                 if (g_iActiveTab < 0 || g_iActiveTab > 9)
                     g_iActiveTab = 0;
 
+                bool bWaitingAny = g_bWaitingForBind || s_bWaitingForTPKey || s_bWaitingForSwapKey ||
+                                   s_bWaitingForXRayKey || (s_iWaitingForAbilityBind >= 0) || s_bWaitingForInspectBind;
+                if (!bWaitingAny && ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_F, false))
+                    s_bFocusSearchNextFrame = true;
+
+                // Tactical Settings Search Box (Top of Left Sidebar)
                 ImDrawList* sdl = ImGui::GetWindowDrawList();
                 ImFont* regFont = MasterTheme_GetFontRegular();
                 if (!regFont) regFont = ImGui::GetFont();
@@ -977,6 +1384,99 @@ void MasterMenuGUI_Render(float flTime)
                 float divY  = wellY - divTopPad;
 
                 float tabListW = ImMax(1.0f, sideW - pad * 2.0f);
+                bool bSearchActive = IsSearchQueryActive();
+
+                {
+                    float sBoxH = 30.0f * scale;
+                    ImVec2 sBoxPos = ImGui::GetCursorScreenPos();
+                    ImVec2 sBoxMax(sBoxPos.x + tabListW, sBoxPos.y + sBoxH);
+
+                    bool hasText = (s_szSearchQuery[0] != '\0');
+                    float clearBtnW = hasText ? (22.0f * scale) : 0.0f;
+                    float iconZoneW = 24.0f * scale;
+                    float inputX = sBoxPos.x + iconZoneW;
+                    float inputW = ImMax(20.0f, tabListW - iconZoneW - clearBtnW - 4.0f * scale);
+                    float inputH = ImGui::GetFrameHeight();
+                    float inputY = sBoxPos.y + (sBoxH - inputH) * 0.5f;
+
+                    // Recessed search frame backdrop (border updated after InputText focus check via foreground pass)
+                    sdl->AddRectFilled(sBoxPos, sBoxMax, ImGui::GetColorU32(p.Well), 0.0f);
+
+                    ImGui::SetCursorScreenPos(ImVec2(inputX, inputY));
+                    ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+                    ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+                    ImGui::PushStyleColor(ImGuiCol_FrameBgActive, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+                    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+                    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
+                    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, (inputH - regFont->FontSize) * 0.5f));
+                    ImGui::SetNextItemWidth(inputW);
+                    if (s_bFocusSearchNextFrame)
+                    {
+                        ImGui::SetKeyboardFocusHere();
+                        s_bFocusSearchNextFrame = false;
+                    }
+                    bool enterPressed = ImGui::InputTextWithHint(
+                        "##MasterSearchInput",
+                        Loc("Поиск...", "Search..."),
+                        s_szSearchQuery,
+                        sizeof(s_szSearchQuery),
+                        ImGuiInputTextFlags_EnterReturnsTrue);
+                    bool sFocused = ImGui::IsItemActive();
+                    bool sHovered = ImGui::IsItemHovered();
+                    ImGui::PopStyleVar(2);
+                    ImGui::PopStyleColor(4);
+
+                    // Crisp vector magnifying glass icon
+                    ImU32 iconCol = ImGui::GetColorU32((sFocused || hasText) ? p.Accent : p.Muted);
+                    DrawSearchIcon(sdl, ImVec2(sBoxPos.x + 12.0f * scale, sBoxPos.y + sBoxH * 0.5f), 5.0f * scale, iconCol, 1.5f * scale);
+
+                    // Right-side clear 'X' button (only when non-empty) or subtle Ctrl+F badge when idle
+                    if (hasText)
+                    {
+                        float cx0 = sBoxMax.x - clearBtnW - 2.0f * scale;
+                        ImGui::SetCursorScreenPos(ImVec2(cx0, sBoxPos.y + 3.0f * scale));
+                        bool clrClicked = ImGui::InvisibleButton("##MasterSearchClear", ImVec2(clearBtnW, sBoxH - 6.0f * scale));
+                        bool clrHov = ImGui::IsItemHovered();
+                        ImVec2 cc(cx0 + clearBtnW * 0.5f, sBoxPos.y + sBoxH * 0.5f);
+                        float cr = 3.8f * scale;
+                        ImU32 xCol = ImGui::GetColorU32(clrHov ? p.Danger : p.Muted);
+                        sdl->AddLine(ImVec2(cc.x - cr, cc.y - cr), ImVec2(cc.x + cr, cc.y + cr), xCol, 1.5f * scale);
+                        sdl->AddLine(ImVec2(cc.x + cr, cc.y - cr), ImVec2(cc.x - cr, cc.y + cr), xCol, 1.5f * scale);
+                        if (clrClicked)
+                        {
+                            MasterMenu_PlayClickSFX();
+                            ClearSearchState();
+                        }
+                    }
+                    else if (!sFocused)
+                    {
+                        const char* hintBadge = "CTRL+F";
+                        float hbFs = ImMin(monoBold->FontSize, 9.5f * scale);
+                        ImVec2 hbSz = monoBold->CalcTextSizeA(hbFs, FLT_MAX, 0.0f, hintBadge);
+                        float hbX = sBoxMax.x - hbSz.x - 7.0f * scale;
+                        float hbY = sBoxPos.y + (sBoxH - hbFs) * 0.5f;
+                        sdl->AddText(monoBold, hbFs, ImVec2(hbX, hbY), ImGui::GetColorU32(p.Muted), hintBadge);
+                    }
+
+                    // Crisp frame outline & active accent strip
+                    ImVec4 frameBorder = (sFocused || IsSearchQueryActive()) ? p.Accent : (sHovered ? p.InkSoft : p.BorderInk);
+                    sdl->AddRect(sBoxPos, sBoxMax, ImGui::GetColorU32(frameBorder), 0.0f, 0, (sFocused || IsSearchQueryActive()) ? 1.5f : 1.0f);
+                    if (sFocused || IsSearchQueryActive())
+                        sdl->AddRectFilled(sBoxPos, ImVec2(sBoxPos.x + 2.5f * scale, sBoxMax.y), ImGui::GetColorU32(p.Accent));
+
+                    RefreshSearchResultsIfNeeded();
+                    bSearchActive = IsSearchQueryActive();
+
+                    if (enterPressed && bSearchActive && !s_SearchResults.empty())
+                    {
+                        int pick = ImClamp(s_iSelectedResultIdx, 0, (int)s_SearchResults.size() - 1);
+                        NavigateToSearchResult(*s_SearchResults[pick].entry);
+                        bSearchActive = false;
+                    }
+
+                    ImGui::SetCursorScreenPos(ImVec2(sBoxPos.x, sBoxMax.y + 8.0f * scale));
+                }
+
                 float tabListStartY = ImGui::GetCursorScreenPos().y;
                 float tabListH = ImMax(40.0f * scale, divY - tabListStartY - 6.0f * scale);
 
@@ -1000,6 +1500,7 @@ void MasterMenuGUI_Render(float flTime)
                         if (ImGui::InvisibleButton(tabId, ImVec2(tabW, tabH)))
                         {
                             MasterMenu_PlayClickSFX();
+                            ClearSearchState();
                             if (g_iActiveTab != i)
                                 TabMaps_CancelDrag();
                             g_iActiveTab = i;
@@ -1007,7 +1508,7 @@ void MasterMenuGUI_Render(float flTime)
                             MasterMenu_MarkDirty(true);
                         }
                         bool hov = ImGui::IsItemHovered();
-                        bool act = (g_iActiveTab == i);
+                        bool act = (!bSearchActive && g_iActiveTab == i);
 
                         if (act)
                         {
@@ -1133,8 +1634,24 @@ void MasterMenuGUI_Render(float flTime)
                 if (g_iActiveTab < 0 || g_iActiveTab > 9)
                     g_iActiveTab = 0;
 
+                RefreshSearchResultsIfNeeded();
+                bool bShowingSearch = IsSearchQueryActive();
+
+                // Reset workspace scroll when toggling between search results and tabs so titles never clip
+                static bool s_bWasShowingSearch = false;
+                static int  s_iPrevWorkspaceTab = -1;
+                if (bShowingSearch != s_bWasShowingSearch || (!bShowingSearch && g_iActiveTab != s_iPrevWorkspaceTab))
+                {
+                    ImGui::SetScrollY(0.0f);
+                    s_bWasShowingSearch = bShowingSearch;
+                    s_iPrevWorkspaceTab = g_iActiveTab;
+                }
+
                 if (titleFont) ImGui::PushFont(titleFont);
-                ImGui::TextColored(p.Ink, "%s", Loc(s_WorkspaceTitlesRU[g_iActiveTab], s_WorkspaceTitlesEN[g_iActiveTab]));
+                ImGui::TextColored(p.Ink, "%s",
+                                   bShowingSearch
+                                       ? Loc("ПОИСК НАСТРОЕК", "SEARCH SETTINGS")
+                                       : Loc(s_WorkspaceTitlesRU[g_iActiveTab], s_WorkspaceTitlesEN[g_iActiveTab]));
                 if (titleFont) ImGui::PopFont();
 
                 ImDrawList* wdl = ImGui::GetWindowDrawList();
@@ -1143,19 +1660,26 @@ void MasterMenuGUI_Render(float flTime)
                 wdl->AddRectFilled(wsCursor, ImVec2(wsCursor.x + wsAvailW, wsCursor.y + 1.5f), ImGui::GetColorU32(p.BorderInk));
                 ImGui::Dummy(ImVec2(1.0f, 6.0f * scale));
 
-                switch (g_iActiveTab)
+                if (bShowingSearch)
                 {
-                case 0: DrawTab_Crosshair(scale); break;
-                case 1: DrawTab_Visuals(scale, g_hGameWnd, &s_bWaitingForTPKey, &s_bWaitingForSwapKey); break;
-                case 2: DrawTab_World(scale); break;
-                case 3: DrawTab_Interface(scale); break;
-                case 4: DrawTab_Match(scale, &s_iMapLaunchMode); break;
-                case 5: DrawTab_WeaponsBots(scale); break;
-                case 6: DrawTab_Abilities(scale, &s_iWaitingForAbilityBind); break;
-                case 7: DrawTab_Maps(scale, &s_iMapLaunchMode); break;
-                case 8: DrawTab_Skins(scale, &s_bWaitingForInspectBind); break;
-                case 9: DrawTab_Settings(scale, g_flFps, &g_bWaitingForBind, &s_bWaitingForTPKey, &s_bWaitingForXRayKey, &s_bWaitingForSwapKey, &s_bWaitingForInspectBind); break;
-                default: break;
+                    DrawSearchResultsWorkspace(scale);
+                }
+                else
+                {
+                    switch (g_iActiveTab)
+                    {
+                    case 0: DrawTab_Crosshair(scale); break;
+                    case 1: DrawTab_Visuals(scale, g_hGameWnd, &s_bWaitingForTPKey, &s_bWaitingForSwapKey); break;
+                    case 2: DrawTab_World(scale); break;
+                    case 3: DrawTab_Interface(scale); break;
+                    case 4: DrawTab_Match(scale, &s_iMapLaunchMode); break;
+                    case 5: DrawTab_WeaponsBots(scale); break;
+                    case 6: DrawTab_Abilities(scale, &s_iWaitingForAbilityBind); break;
+                    case 7: DrawTab_Maps(scale, &s_iMapLaunchMode); break;
+                    case 8: DrawTab_Skins(scale, &s_bWaitingForInspectBind); break;
+                    case 9: DrawTab_Settings(scale, g_flFps, &g_bWaitingForBind, &s_bWaitingForTPKey, &s_bWaitingForXRayKey, &s_bWaitingForSwapKey, &s_bWaitingForInspectBind); break;
+                    default: break;
+                    }
                 }
             }
             ImGui::EndChild();

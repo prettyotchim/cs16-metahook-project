@@ -11,6 +11,13 @@
 
 static int s_iSubTabCrosshair = 0;
 
+void TabCrosshair_SetSubTab(int idx)
+{
+    if (idx < 0) idx = 0;
+    if (idx > 2) idx = 2;
+    s_iSubTabCrosshair = idx;
+}
+
 void DrawTab_Crosshair(float scale)
 {
     const char* subTabs[] = {

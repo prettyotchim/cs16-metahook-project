@@ -10,6 +10,13 @@
 
 static int s_iSubTabInterface = 0;
 
+void TabInterface_SetSubTab(int idx)
+{
+    if (idx < 0) idx = 0;
+    if (idx > 2) idx = 2;
+    s_iSubTabInterface = idx;
+}
+
 static void DrawInterfaceDivider(float scale)
 {
     const TacPalette& p = MasterTheme_GetPalette();

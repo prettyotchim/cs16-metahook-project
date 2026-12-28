@@ -12,6 +12,9 @@ void Tac_DrawTruncatedText(ImDrawList* dl, ImFont* font, float fontSize,
 
 bool Tac_BeginModuleCard(const char* id, const char* title, float width = 0.0f, float height = 0.0f, ImGuiWindowFlags extraWinFlags = 0);
 void Tac_EndModuleCard(void);
+void Tac_HighlightCard(const char* cardId, float durationSec = 2.4f);
+void Tac_UpdateCardHighlight(float dt);
+void Tac_ClearCardHighlight(void);
 
 bool Tac_Toggle(const char* label, bool* v);
 bool Tac_SliderFloat(const char* label, float* v, float v_min, float v_max, const char* fmt = "%.2f", float step = 0.0f);

@@ -46,6 +46,7 @@ echo Building %LOCAL_OUT%...
   "plugins.cpp" ^
   "master_menu.cpp" ^
   "master_menu_gui.cpp" ^
+  "master_search.cpp" ^
   "master_theme.cpp" ^
   "master_widgets.cpp" ^
   "gui_common.cpp" ^

@@ -69,6 +69,20 @@ void TabMaps_CancelDrag(void)
     CancelMapDrag();
 }
 
+void TabMaps_SetView(bool winterTab, int winterSubTab, int launchMode, int* pMapLaunchMode)
+{
+    CancelMapDrag();
+    s_bWinterTab = winterTab;
+    s_iWinterSubTab = (winterSubTab == 1) ? 1 : 0;
+    s_szMapFilter[0] = '\0';
+    if (!winterTab && pMapLaunchMode)
+    {
+        if (launchMode < 0) launchMode = 0;
+        if (launchMode > 3) launchMode = 3;
+        *pMapLaunchMode = launchMode;
+    }
+}
+
 static bool CaseInsensitiveContains(const std::string& haystack, const std::string& needle)
 {
     if (needle.empty())
@@ -219,13 +233,17 @@ static void MasterMenu_RebuildWinterMaps(void)
             AddUnique(rot.name, true);
     }
 
-    // Ensure de_fort_winter is always featured in the Winter collection if installed
-    for (const auto& inst : s_InstalledMaps)
+    // Ensure featured winter maps are always listed in the Winter collection if installed
+    static const char* kFeaturedWinter[] = { "de_fort_winter", "bhop_winter_odyssey" };
+    for (const char* featuredName : kFeaturedWinter)
     {
-        if (stricmp(inst.name.c_str(), "de_fort_winter") == 0)
+        for (const auto& inst : s_InstalledMaps)
         {
-            AddUnique(inst.name, inst.inRotation);
-            break;
+            if (stricmp(inst.name.c_str(), featuredName) == 0)
+            {
+                AddUnique(inst.name, inst.inRotation);
+                break;
+            }
         }
     }
 }
@@ -663,6 +681,58 @@ static void DrawWinterSnowballSubTab(float scale, int* pMapLaunchMode)
                     ExecCmd("amx_set_gamemode 0");
                 }
             }
+
+            ImGui::Spacing();
+            ImGui::Separator();
+            ImGui::Spacing();
+
+            // Featured 6-biome parkour / curb-hopping bunnyhop trail: bhop_winter_odyssey
+            GLuint odysseyTex = GetMapThumbnailTexture("bhop_winter_odyssey");
+            float odThumbW = 112.0f * scale;
+            float odThumbH = 63.0f * scale;
+            ImVec2 tp0 = ImGui::GetCursorScreenPos();
+            ImVec2 tp1(tp0.x + odThumbW, tp0.y + odThumbH);
+            ImDrawList* cardDl = ImGui::GetWindowDrawList();
+            if (odysseyTex != 0)
+            {
+                cardDl->AddImageRounded((ImTextureID)(intptr_t)odysseyTex, tp0, tp1,
+                                        ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f),
+                                        IM_COL32(255, 255, 255, 255), 3.0f * scale);
+                cardDl->AddRect(tp0, tp1, ImGui::GetColorU32(p.BorderInk), 3.0f * scale, 0, 1.0f);
+            }
+            else
+            {
+                cardDl->AddRectFilled(tp0, tp1, ImGui::GetColorU32(p.Well), 3.0f * scale);
+                cardDl->AddRect(tp0, tp1, ImGui::GetColorU32(p.BorderInk), 3.0f * scale, 0, 1.0f);
+            }
+            ImGui::Dummy(ImVec2(odThumbW, odThumbH));
+            ImGui::SameLine(0.0f, 10.0f * scale);
+
+            ImGui::BeginGroup();
+            {
+                ImGui::PushFont(boldFont);
+                ImGui::TextColored(p.Ink, "%s", Loc("Бхоп-трасса: Winter Odyssey", "Bhop Trail: Winter Odyssey"));
+                ImGui::PopFont();
+                ImGui::TextColored(p.InkSoft, "%s", Loc("6 биомов • Бордюры, вода, замок", "6 Biomes • Curbs, water, castle"));
+                float subBtnGap = 6.0f * scale;
+                float subRowW = ImMax(1.0f, ImGui::GetContentRegionAvail().x);
+                float subHalfW = floorf((subRowW - subBtnGap) * 0.5f);
+                if (Tac_Button(Loc("В снежках", "Snowballs"), ImVec2(subHalfW, 26.0f * scale), TAC_BTN_PRIMARY))
+                {
+                    LaunchSnowballMode("bhop_winter_odyssey", pMapLaunchMode);
+                }
+                ImGui::SameLine(0.0f, subBtnGap);
+                if (Tac_Button(Loc("Свободный бхоп", "Free Bhop (DM)"), ImVec2(subRowW - subHalfW - subBtnGap, 26.0f * scale), TAC_BTN_SECONDARY))
+                {
+                    SetCVarInt("amx_gamemode", 0);
+                    if (pMapLaunchMode)
+                        *pMapLaunchMode = 0;
+                    ExecCmd("amx_set_gamemode 0");
+                    ExecCmd("amx_csdm_change_map \"bhop_winter_odyssey\"");
+                    MasterMenu_Close();
+                }
+            }
+            ImGui::EndGroup();
         }
         Tac_EndModuleCard();
 

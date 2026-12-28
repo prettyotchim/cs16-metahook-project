@@ -15,6 +15,13 @@
 
 static int s_iSubTabWorld = 0;
 
+void TabWorld_SetSubTab(int idx)
+{
+    if (idx < 0) idx = 0;
+    if (idx > 4) idx = 4;
+    s_iSubTabWorld = idx;
+}
+
 // Skybox directory scanner state
 static std::vector<std::string> s_SkyboxFileList;
 static bool s_SkyboxListScanned = false;

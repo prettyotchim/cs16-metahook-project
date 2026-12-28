@@ -5,9 +5,55 @@
 #include <imgui_internal.h>
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
 #include <float.h>
 
 static float s_TacScale = 1.0f;
+
+// Card search-jump highlight & one-shot auto-scroll state
+static char  s_HighlightCardId[64] = "";
+static float s_HighlightTimer = 0.0f;
+static float s_HighlightDuration = 2.4f;
+static int   s_HighlightScrollWaitFrames = 0;
+static bool  s_HighlightScrollPending = false;
+static bool  s_HighlightActiveStack[16] = { false };
+static int   s_HighlightStackDepth = 0;
+
+void Tac_HighlightCard(const char* cardId, float durationSec)
+{
+    if (!cardId || !cardId[0])
+    {
+        Tac_ClearCardHighlight();
+        return;
+    }
+    strncpy(s_HighlightCardId, cardId, sizeof(s_HighlightCardId) - 1);
+    s_HighlightCardId[sizeof(s_HighlightCardId) - 1] = '\0';
+    s_HighlightDuration = (durationSec > 0.2f) ? durationSec : 2.4f;
+    s_HighlightTimer = s_HighlightDuration;
+    s_HighlightScrollWaitFrames = 1; // Wait 1 frame so AutoResizeY child heights settle
+    s_HighlightScrollPending = true;
+}
+
+void Tac_UpdateCardHighlight(float dt)
+{
+    if (s_HighlightTimer > 0.0f)
+    {
+        if (dt > 0.0f && dt < 0.25f)
+            s_HighlightTimer -= dt;
+        if (s_HighlightTimer <= 0.0f)
+            Tac_ClearCardHighlight();
+    }
+    if (s_HighlightScrollPending && s_HighlightScrollWaitFrames > 0)
+        s_HighlightScrollWaitFrames--;
+}
+
+void Tac_ClearCardHighlight(void)
+{
+    s_HighlightCardId[0] = '\0';
+    s_HighlightTimer = 0.0f;
+    s_HighlightScrollPending = false;
+    s_HighlightScrollWaitFrames = 0;
+}
 
 static inline ImU32 ToU32(const ImVec4& col)
 {
@@ -143,6 +189,11 @@ bool Tac_BeginModuleCard(const char* id, const char* title, float width, float h
     ImGui::PushStyleColor(ImGuiCol_ChildBg, p.Panel);
     ImGui::PushStyleColor(ImGuiCol_Border, p.BorderInk);
 
+    bool isHighlighted = (id && id[0] && s_HighlightTimer > 0.0f && s_HighlightCardId[0] && strcmp(id, s_HighlightCardId) == 0);
+    if (s_HighlightStackDepth < 16)
+        s_HighlightActiveStack[s_HighlightStackDepth] = isHighlighted;
+    s_HighlightStackDepth++;
+
     bool open = ImGui::BeginChild(id ? id : "##TacCard", ImVec2(w, h), childFlags, winFlags);
     if (open)
     {
@@ -196,6 +247,14 @@ bool Tac_BeginModuleCard(const char* id, const char* title, float width, float h
 
 void Tac_EndModuleCard(void)
 {
+    bool isHighlighted = false;
+    if (s_HighlightStackDepth > 0)
+    {
+        s_HighlightStackDepth--;
+        if (s_HighlightStackDepth < 16)
+            isHighlighted = s_HighlightActiveStack[s_HighlightStackDepth];
+    }
+
     ImGui::EndChild();
     ImGui::PopStyleColor(2);
     ImGui::PopStyleVar(3);
@@ -212,6 +271,45 @@ void Tac_EndModuleCard(void)
             ImVec2(rMax.x + off, rMax.y + off),
             ToU32(p.ShadowHard),
             2.0f * s_TacScale);
+
+        if (isHighlighted && s_HighlightTimer > 0.0f)
+        {
+            // One-shot smooth jump-scroll into the card's scrollable parent after 1 layout frame
+            if (s_HighlightScrollPending && s_HighlightScrollWaitFrames <= 0)
+            {
+                ImGuiWindow* parentWin = ImGui::GetCurrentWindow();
+                if (parentWin && parentWin->ScrollMax.y > 0.0f)
+                {
+                    float marginTop = 18.0f * s_TacScale;
+                    float winTop = parentWin->Pos.y;
+                    float winBot = winTop + parentWin->Size.y;
+                    if (rMin.y < winTop + marginTop || rMax.y > winBot - 12.0f * s_TacScale)
+                    {
+                        float targetScroll = parentWin->Scroll.y + (rMin.y - (winTop + marginTop));
+                        targetScroll = ImClamp(targetScroll, 0.0f, parentWin->ScrollMax.y);
+                        ImGui::SetScrollY(parentWin, targetScroll);
+                    }
+                }
+                s_HighlightScrollPending = false;
+            }
+
+            float norm = ImClamp(s_HighlightTimer / ImMax(0.2f, s_HighlightDuration), 0.0f, 1.0f);
+            float pulse = 0.65f + 0.35f * sinf((s_HighlightDuration - s_HighlightTimer) * 9.0f);
+            float fade = ImMin(1.0f, norm * 2.2f);
+            float alpha = fade * pulse;
+            float rounding = 2.0f * s_TacScale;
+
+            ImVec4 glowCol(p.Accent.x, p.Accent.y, p.Accent.z, alpha * 0.30f);
+            ImVec4 edgeCol(p.Accent.x, p.Accent.y, p.Accent.z, ImClamp(fade * (0.75f + 0.25f * pulse), 0.0f, 1.0f));
+            float haloPad = 3.0f * s_TacScale;
+            parentDl->AddRect(
+                ImVec2(rMin.x - haloPad, rMin.y - haloPad),
+                ImVec2(rMax.x + haloPad, rMax.y + haloPad),
+                ToU32(glowCol), rounding + haloPad, 0, 3.0f * s_TacScale);
+            parentDl->AddRect(
+                rMin, rMax,
+                ToU32(edgeCol), rounding, 0, 2.5f * s_TacScale);
+        }
     }
 }
 

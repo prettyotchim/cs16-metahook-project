@@ -13,6 +13,13 @@
 
 static int s_iSubTabVisuals = 0;
 
+void TabVisuals_SetSubTab(int idx)
+{
+    if (idx < 0) idx = 0;
+    if (idx > 2) idx = 2;
+    s_iSubTabVisuals = idx;
+}
+
 static void FormatVKDisplay(int vk, char* outBuf, size_t bufSize)
 {
     if (vk > 0)
