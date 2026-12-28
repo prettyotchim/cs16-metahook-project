@@ -13,6 +13,7 @@
 #include "world_postfx.h"
 #include "world_dust.h"
 #include "world_weather.h"
+#include "world_headshot.h"
 
 cl_exportfuncs_t gExportfuncs = { 0 };
 cl_enginefunc_t gEngfuncs = { 0 };
@@ -24,6 +25,38 @@ static r_studio_interface_t g_StudioInterfaceHook = { 0 };
 static int (*g_pfnStudioDrawModel)(int flags) = NULL;
 static int (*g_pfnStudioDrawPlayer)(int flags, struct entity_state_s *pplayer) = NULL;
 static struct entity_state_s *s_pCurPlayerState = NULL;
+static pfnUserMsgHook g_pfnOrigDeathMsg = NULL;
+static pfnUserMsgHook g_pfnOrigResetHUD = NULL;
+
+static int __MsgFunc_ResetHUD(const char *pszName, int iSize, void *pbuf)
+{
+    WorldHeadshot_OnResetHUD();
+    if (g_pfnOrigResetHUD)
+        return g_pfnOrigResetHUD(pszName, iSize, pbuf);
+    return 0;
+}
+
+static int __MsgFunc_DeathMsg(const char *pszName, int iSize, void *pbuf)
+{
+    if (pbuf && iSize >= 3)
+    {
+        const unsigned char *data = (const unsigned char *)pbuf;
+        int killer = (int)data[0];
+        int victim = (int)data[1];
+        int headshot = (int)data[2];
+        WorldHeadshot_OnDeathMsg(killer, victim, headshot);
+    }
+    if (g_pfnOrigDeathMsg)
+        return g_pfnOrigDeathMsg(pszName, iSize, pbuf);
+    return 0;
+}
+
+static void HUD_DirectorMessage(int iSize, void *pbuf)
+{
+    WorldHeadshot_DirectorMessage(iSize, pbuf);
+    if (gExportfuncs.HUD_DirectorMessage)
+        gExportfuncs.HUD_DirectorMessage(iSize, pbuf);
+}
 
 static void Cmd_OpenMasterMenu(void)
 {
@@ -70,6 +103,7 @@ void IPluginsV4::Shutdown(void)
     WorldWater_Shutdown();
     WorldPostFX_Shutdown();
     WorldWeather_Shutdown();
+    WorldHeadshot_Shutdown();
     WorldShader_Shutdown();
 }
 
@@ -97,6 +131,7 @@ void IPluginsV4::LoadClient(cl_exportfuncs_t *pExportFunc)
     pExportFunc->V_CalcRefdef = HUD_V_CalcRefdef;
     pExportFunc->HUD_DrawTransparentTriangles = HUD_DrawTransparentTriangles;
     pExportFunc->HUD_GetStudioModelInterface = HUD_GetStudioModelInterface;
+    pExportFunc->HUD_DirectorMessage = HUD_DirectorMessage;
 }
 
 void IPluginsV4::ExitGame(int iResult)
@@ -136,6 +171,16 @@ void HUD_Init(void)
     WorldPostFX_Init();
     WorldDust_Init();
     WorldWeather_Init();
+    WorldHeadshot_Init();
+
+    if (!g_pfnOrigDeathMsg && g_pMetaHookAPI && g_pMetaHookAPI->HookUserMsg)
+    {
+        g_pfnOrigDeathMsg = g_pMetaHookAPI->HookUserMsg("DeathMsg", __MsgFunc_DeathMsg);
+    }
+    if (!g_pfnOrigResetHUD && g_pMetaHookAPI && g_pMetaHookAPI->HookUserMsg)
+    {
+        g_pfnOrigResetHUD = g_pMetaHookAPI->HookUserMsg("ResetHUD", __MsgFunc_ResetHUD);
+    }
 }
 
 int HUD_VidInit(void)
@@ -151,6 +196,7 @@ int HUD_VidInit(void)
     WorldPostFX_VidInit();
     WorldDust_VidInit();
     WorldWeather_VidInit();
+    WorldHeadshot_VidInit();
     return result;
 }
 
@@ -178,6 +224,17 @@ int HUD_Redraw(float time, int intermission)
     if (gExportfuncs.HUD_Redraw)
         result = gExportfuncs.HUD_Redraw(time, intermission);
 
+    if (!intermission)
+    {
+        SCREENINFO scrinfo;
+        memset(&scrinfo, 0, sizeof(scrinfo));
+        scrinfo.iSize = sizeof(scrinfo);
+        if (gEngfuncs.pfnGetScreenInfo)
+            gEngfuncs.pfnGetScreenInfo(&scrinfo);
+        if (scrinfo.iWidth > 64 && scrinfo.iHeight > 64)
+            WorldHeadshot_Render2D(scrinfo.iWidth, scrinfo.iHeight);
+    }
+
     return result;
 }
 
@@ -193,6 +250,7 @@ void HUD_Reset(void)
     if (gExportfuncs.HUD_Reset)
         gExportfuncs.HUD_Reset();
     WorldShader_ResetLastStand();
+    WorldHeadshot_Reset();
 }
 
 int HUD_Key_Event(int down, int keynum, const char *pszCurrentBinding)
@@ -234,11 +292,16 @@ void HUD_V_CalcRefdef(struct ref_params_s *pparams)
         WorldShader_SetCameraPos(pparams->vieworg[0], pparams->vieworg[1], pparams->vieworg[2]);
         WorldShader_UpdateMotionBlur(pparams);
         if (pparams->nextView == 0)
+        {
             WorldShader_UpdateLastStand(pparams);
+            WorldHeadshot_Update(pparams);
+            WorldHeadshot_ApplyCameraPunch(pparams);
+        }
     }
     else
     {
         WorldShader_UpdateLastStand(NULL);
+        WorldHeadshot_Update(NULL);
     }
 
     SCREENINFO scrinfo;
@@ -292,6 +355,10 @@ void HUD_DrawTransparentTriangles(void)
         {
             WorldShader_RenderParticles(sceneW, sceneH);
         }
+
+        // Render CS2 Headshot 3D Sparks, Helmet Shards, Blood Mist & Shock Ring
+        // inside Scene FBO so HDR Bloom illuminates sparks and walls occlude cleanly.
+        WorldHeadshot_Render3D();
 
         // Execute Zero-Copy Motion Blur on 3D scene BEFORE R_DrawViewModel() renders the weapon!
         // Hands and gun remain 100% razor-sharp with ZERO blur and ZERO depth-rejection halos.

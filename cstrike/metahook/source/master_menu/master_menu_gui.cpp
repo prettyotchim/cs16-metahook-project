@@ -1279,6 +1279,7 @@ void MasterMenuGUI_Render(float flTime)
             if (clickedLang >= 0 && g_MasterSettings.language != clickedLang)
             {
                 g_MasterSettings.language = clickedLang;
+                SetCVarInt("mm_lang", clickedLang);
                 MasterMenu_MarkDirty(true);
             }
 

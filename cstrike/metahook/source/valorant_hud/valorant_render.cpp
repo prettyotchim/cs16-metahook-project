@@ -2905,7 +2905,7 @@ static const char* GetScoreboardModeTitle(void)
 		return "VIP Bounty";
 	if (vh_dm_topbar && vh_dm_topbar->value > 0.0f)
 		return "Deathmatch — FFA";
-	return "Матч";
+	return VHLoc("Матч", "Match");
 }
 
 static ImVec2 GetScaledMousePos(float screenW, float screenH)
@@ -3044,10 +3044,10 @@ static void DrawCS16MatchTable(ImDrawList* dl, const std::vector<CS2MatchPlayer>
 		float hdrSz = fHeader->FontSize;
 		float hdrY = floorf(innerY + (colHeaderH - hdrSz) * 0.5f);
 		DrawTextCentered(dl, fHeader, hdrSz, rankCenterX, hdrY, CS16Col::TextMuted, "#");
-		DrawTextRight(dl, fHeader, hdrSz, pingRightX, hdrY, CS16Col::TextMuted, "ПИНГ");
-		dl->AddText(fHeader, hdrSz, ImVec2(playerColX, hdrY), CS16Col::TextMuted, "ИГРОК");
-		DrawTextRight(dl, fHeader, hdrSz, rK,     hdrY, CS16Col::TextMuted, "УБИЙСТВА");
-		DrawTextRight(dl, fHeader, hdrSz, rD,     hdrY, CS16Col::TextMuted, "СМЕРТИ");
+		DrawTextRight(dl, fHeader, hdrSz, pingRightX, hdrY, CS16Col::TextMuted, VHLoc("ПИНГ", "PING"));
+		dl->AddText(fHeader, hdrSz, ImVec2(playerColX, hdrY), CS16Col::TextMuted, VHLoc("ИГРОК", "PLAYER"));
+		DrawTextRight(dl, fHeader, hdrSz, rK,     hdrY, CS16Col::TextMuted, VHLoc("УБИЙСТВА", "KILLS"));
+		DrawTextRight(dl, fHeader, hdrSz, rD,     hdrY, CS16Col::TextMuted, VHLoc("СМЕРТИ", "DEATHS"));
 		DrawTextRight(dl, fHeader, hdrSz, rKD,    hdrY, CS16Col::TextMuted, "K/D");
 		DrawTextRight(dl, fHeader, hdrSz, rHS,    hdrY, CS16Col::TextMuted, "HS%");
 		DrawTextRight(dl, fHeader, hdrSz, rKnife, hdrY, CS16Col::TextMuted, "KNIFE%");
@@ -3080,7 +3080,7 @@ static void DrawCS16MatchTable(ImDrawList* dl, const std::vector<CS2MatchPlayer>
 	{
 		if (fRow)
 		{
-			const char* emptyMsg = "На сервере пока нет игроков";
+			const char* emptyMsg = VHLoc("На сервере пока нет игроков", "No players on the server yet");
 			DrawTextCentered(dl, fRow, fRow->FontSize, innerX + innerW * 0.5f,
 				curRowY + (innerH - colHeaderH - fRow->FontSize) * 0.5f, CS16Col::TextMuted, emptyMsg);
 		}
@@ -3194,7 +3194,7 @@ static void DrawCS16MatchTable(ImDrawList* dl, const std::vector<CS2MatchPlayer>
 		dispName[sizeof(dispName) - 1] = '\0';
 
 		float tagReserve = 0.0f;
-		const char* localTag = "[ВЫ]";
+		const char* localTag = VHLoc("[ВЫ]", "[YOU]");
 		ImVec2 tagSz(0.0f, 0.0f);
 		if (p.isLocal && fSmall)
 		{
@@ -3317,7 +3317,7 @@ void DrawCS2MatchScoreboard(ImDrawList* drawList, float screenW, float screenH, 
 	char mapName[64];
 	GetCurrentMapShortName(mapName, sizeof(mapName));
 	char titleBuf[128];
-	snprintf(titleBuf, sizeof(titleBuf), "Таблица счёта — %s", GetScoreboardModeTitle());
+	snprintf(titleBuf, sizeof(titleBuf), VHLoc("Таблица счёта — %s", "Scoreboard — %s"), GetScoreboardModeTitle());
 
 	if (fTitle)
 	{
@@ -3337,7 +3337,7 @@ void DrawCS2MatchScoreboard(ImDrawList* drawList, float screenW, float screenH, 
 	if (mapName[0] && fSmall)
 	{
 		char mapBadge[96];
-		snprintf(mapBadge, sizeof(mapBadge), "Карта: %s", mapName);
+		snprintf(mapBadge, sizeof(mapBadge), VHLoc("Карта: %s", "Map: %s"), mapName);
 		float my = floorf(panelY + (titleH - fSmall->FontSize) * 0.5f);
 		DrawTextRight(drawList, fSmall, fSmall->FontSize, closeMin.x - 14.0f * s, my, CS16Col::TextGold, mapBadge);
 	}
@@ -3356,11 +3356,11 @@ void DrawCS2MatchScoreboard(ImDrawList* drawList, float screenW, float screenH, 
 	size_t allTimeCnt = ValorantStats_GetAllTimePlayers().size();
 	char tab2Label[64];
 	if (allTimeCnt > 0)
-		snprintf(tab2Label, sizeof(tab2Label), "За всё время (%zu)", allTimeCnt);
+		snprintf(tab2Label, sizeof(tab2Label), VHLoc("За всё время (%zu)", "All-Time (%zu)"), allTimeCnt);
 	else
-		snprintf(tab2Label, sizeof(tab2Label), "За всё время");
+		snprintf(tab2Label, sizeof(tab2Label), "%s", VHLoc("За всё время", "All-Time"));
 
-	DrawCS16Tab(drawList, fTab, fTab ? fTab->FontSize : 15.0f * s, bodyX, tabYTop, tab1W, bodyTopY, "Текущий матч", true, false, s);
+	DrawCS16Tab(drawList, fTab, fTab ? fTab->FontSize : 15.0f * s, bodyX, tabYTop, tab1W, bodyTopY, VHLoc("Текущий матч", "Current Match"), true, false, s);
 	DrawCS16Tab(drawList, fTab, fTab ? fTab->FontSize : 15.0f * s, bodyX + tab1W + floorf(3.0f * s), tabYTop, tab2W, bodyTopY, tab2Label, false, false, s);
 
 	// 6. Sunken Match Player List Table
@@ -3378,16 +3378,16 @@ void DrawCS2MatchScoreboard(ImDrawList* drawList, float screenW, float screenH, 
 	{
 		char szSummary[160];
 		if (!players.empty())
-			snprintf(szSummary, sizeof(szSummary), "Игроков: %d   •   Лидер: %s (%d)", pCount, players[0].name, players[0].kills);
+			snprintf(szSummary, sizeof(szSummary), VHLoc("Игроков: %d   •   Лидер: %s (%d)", "Players: %d   •   Leader: %s (%d)"), pCount, players[0].name, players[0].kills);
 		else
-			snprintf(szSummary, sizeof(szSummary), "Игроков: 0");
+			snprintf(szSummary, sizeof(szSummary), "%s", VHLoc("Игроков: 0", "Players: 0"));
 		drawList->AddText(fSmall, fSmall->FontSize, ImVec2(listX, floorf(footCenterY - fSmall->FontSize * 0.5f)), CS16Col::TextMuted, szSummary);
 	}
 
 	// Clean CS 1.6 keycap hint on the right
 	if (fHeader)
 	{
-		const char* hintText = "2× TAB — Таблица за всё время";
+		const char* hintText = VHLoc("2× TAB — Таблица за всё время", "2× TAB — All-Time Leaderboard");
 		ImVec2 hSz = fHeader->CalcTextSizeA(fHeader->FontSize, FLT_MAX, 0.0f, hintText);
 		float badgeW = hSz.x + 24.0f * s;
 		float badgeH = floorf(28.0f * s);
@@ -3449,10 +3449,10 @@ static void DrawCS16AllTimeTable(float listX, float listY, float listW, float li
 	{
 		float hdrSz = fHeader->FontSize;
 		float hdrY = floorf(innerY + (colHeaderH - hdrSz) * 0.5f);
-		DrawTextCentered(bgDL, fHeader, hdrSz, rankCenterX, hdrY, CS16Col::TextMuted, "РАНГ");
-		bgDL->AddText(fHeader, hdrSz, ImVec2(playerColX, hdrY), CS16Col::TextMuted, "ИГРОК");
-		DrawTextRight(bgDL, fHeader, hdrSz, rK,     hdrY, CS16Col::TextMuted, "УБИЙСТВА");
-		DrawTextRight(bgDL, fHeader, hdrSz, rD,     hdrY, CS16Col::TextMuted, "СМЕРТИ");
+		DrawTextCentered(bgDL, fHeader, hdrSz, rankCenterX, hdrY, CS16Col::TextMuted, VHLoc("РАНГ", "RANK"));
+		bgDL->AddText(fHeader, hdrSz, ImVec2(playerColX, hdrY), CS16Col::TextMuted, VHLoc("ИГРОК", "PLAYER"));
+		DrawTextRight(bgDL, fHeader, hdrSz, rK,     hdrY, CS16Col::TextMuted, VHLoc("УБИЙСТВА", "KILLS"));
+		DrawTextRight(bgDL, fHeader, hdrSz, rD,     hdrY, CS16Col::TextMuted, VHLoc("СМЕРТИ", "DEATHS"));
 		DrawTextRight(bgDL, fHeader, hdrSz, rKD,    hdrY, CS16Col::TextMuted, "K/D");
 		DrawTextRight(bgDL, fHeader, hdrSz, rHS,    hdrY, CS16Col::TextMuted, "HS%");
 		DrawTextRight(bgDL, fHeader, hdrSz, rKnife, hdrY, CS16Col::TextMuted, "KNIFE%");
@@ -3527,7 +3527,8 @@ static void DrawCS16AllTimeTable(float listX, float listY, float listW, float li
 		{
 			if (fRow)
 			{
-				const char* emptyMsg = "Статистика пуста. Делайте фраги на сервере, чтобы попасть в таблицу лидеров.";
+				const char* emptyMsg = VHLoc("Статистика пуста. Делайте фраги на сервере, чтобы попасть в таблицу лидеров.",
+				                             "No stats yet. Get kills on the server to appear on the leaderboard.");
 				DrawTextCentered(dl, fRow, rowSz, childX + rowW * 0.5f, childY + (childH - rowSz) * 0.5f, CS16Col::TextMuted, emptyMsg);
 			}
 			ImGui::Dummy(ImVec2(rowW, childH));
@@ -3625,7 +3626,7 @@ static void DrawCS16AllTimeTable(float listX, float listY, float listW, float li
 				ImFont* fNameUse = isLocal ? fRowBold : fRow;
 				float nameSz = isLocal ? boldSz : rowSz;
 				float nameY = isLocal ? boldTextY : textY;
-				const char* localTag = "[ВЫ]";
+				const char* localTag = VHLoc("[ВЫ]", "[YOU]");
 				float tagReserve = (isLocal && fSmall) ? (fSmall->CalcTextSizeA(smallSz, FLT_MAX, 0.0f, localTag).x + 12.0f * s) : 0.0f;
 				TruncateTextUTF8(fNameUse, nameSz, dispName, sizeof(dispName), (playerMaxX - nameStartX) - tagReserve);
 
@@ -3727,7 +3728,9 @@ void DrawCS2AllTimeScoreboard(float screenW, float screenH, float scale, float c
 	float iconSz = floorf(15.0f * s);
 	DrawCS16WindowIcon(drawList, panelX + pad + 2.0f * s, panelY + (titleH - iconSz) * 0.5f, iconSz);
 
-	const char* titleText = s_bAllTimeModalShowMatchTab ? "Таблица счёта — Текущий матч" : "Таблица лидеров — За всё время";
+	const char* titleText = s_bAllTimeModalShowMatchTab
+		? VHLoc("Таблица счёта — Текущий матч", "Scoreboard — Current Match")
+		: VHLoc("Таблица лидеров — За всё время", "Leaderboard — All-Time");
 	if (fTitle)
 	{
 		float tx = floorf(panelX + pad + iconSz + 10.0f * s);
@@ -3759,9 +3762,9 @@ void DrawCS2AllTimeScoreboard(float screenW, float screenH, float scale, float c
 	const std::vector<AllTimePlayerEntry>& allPlayers = ValorantStats_GetAllTimePlayers();
 	char tab2Label[64];
 	if (!allPlayers.empty())
-		snprintf(tab2Label, sizeof(tab2Label), "За всё время (%zu)", allPlayers.size());
+		snprintf(tab2Label, sizeof(tab2Label), VHLoc("За всё время (%zu)", "All-Time (%zu)"), allPlayers.size());
 	else
-		snprintf(tab2Label, sizeof(tab2Label), "За всё время");
+		snprintf(tab2Label, sizeof(tab2Label), "%s", VHLoc("За всё время", "All-Time"));
 
 	float tab1W = floorf(190.0f * s);
 	float tab2W = floorf(210.0f * s);
@@ -3776,7 +3779,7 @@ void DrawCS2AllTimeScoreboard(float screenW, float screenH, float scale, float c
 	if (tab1Hov && mouseClicked) s_bAllTimeModalShowMatchTab = true;
 	if (tab2Hov && mouseClicked) s_bAllTimeModalShowMatchTab = false;
 
-	DrawCS16Tab(drawList, fTab, fTab ? fTab->FontSize : 15.0f * s, tab1Min.x, tabYTop, tab1W, bodyTopY, "Текущий матч", s_bAllTimeModalShowMatchTab, tab1Hov, s);
+	DrawCS16Tab(drawList, fTab, fTab ? fTab->FontSize : 15.0f * s, tab1Min.x, tabYTop, tab1W, bodyTopY, VHLoc("Текущий матч", "Current Match"), s_bAllTimeModalShowMatchTab, tab1Hov, s);
 	DrawCS16Tab(drawList, fTab, fTab ? fTab->FontSize : 15.0f * s, tab2Min.x, tabYTop, tab2W, bodyTopY, tab2Label, !s_bAllTimeModalShowMatchTab, tab2Hov, s);
 
 	// 6. Active Tab Table Content
@@ -3814,8 +3817,9 @@ void DrawCS2AllTimeScoreboard(float screenW, float screenH, float scale, float c
 	if (fSmall)
 	{
 		const char* noteText = s_bAllTimeModalShowMatchTab
-			? "Нажмите «За всё время», чтобы вернуться к рейтингу"
-			: "Учитываются только реальные игроки  •  Боты исключены  •  stats_alltime.json";
+			? VHLoc("Нажмите «За всё время», чтобы вернуться к рейтингу", "Click \"All-Time\" to return to the leaderboard")
+			: VHLoc("Учитываются только реальные игроки  •  Боты исключены  •  stats_alltime.json",
+			        "Real players only  •  Bots excluded  •  stats_alltime.json");
 		drawList->AddText(fSmall, fSmall->FontSize,
 			ImVec2(listX, floorf(footCenterY - fSmall->FontSize * 0.5f)),
 			CS16Col::TextMuted, noteText);
@@ -3827,7 +3831,7 @@ void DrawCS2AllTimeScoreboard(float screenW, float screenH, float scale, float c
 	ImVec2 btnMax(btnMin.x + btnW, btnMin.y + btnH);
 	bool btnHovered = IsPointInRect(mousePos, btnMin, btnMax);
 
-	DrawCS16Button(drawList, fHeader, fHeader ? fHeader->FontSize : 13.5f * s, btnMin, btnMax, "Закрыть  [ESC / TAB]", btnHovered, true, s);
+	DrawCS16Button(drawList, fHeader, fHeader ? fHeader->FontSize : 13.5f * s, btnMin, btnMax, VHLoc("Закрыть  [ESC / TAB]", "Close  [ESC / TAB]"), btnHovered, true, s);
 	if (btnHovered && mouseClicked)
 	{
 		s_bAllTimeModalShowMatchTab = false;
@@ -5402,7 +5406,7 @@ static void DrawCombatReport(ImDrawList* drawList, float screenW, float screenH,
 	if (fRowBold)
 	{
 		char dispKiller[64];
-		strncpy(dispKiller, cr.killerName[0] ? cr.killerName : "Неизвестный", sizeof(dispKiller) - 1);
+		strncpy(dispKiller, cr.killerName[0] ? cr.killerName : VHLoc("Неизвестный", "Unknown"), sizeof(dispKiller) - 1);
 		dispKiller[sizeof(dispKiller) - 1] = '\0';
 		TruncateTextUTF8(fRowBold, fRowBold->FontSize, dispKiller, sizeof(dispKiller), rightBoundX - curLeftX);
 		float ny = floorf(topCenterY - fRowBold->FontSize * 0.5f);
@@ -5438,12 +5442,14 @@ static void DrawCombatReport(ImDrawList* drawList, float screenW, float screenH,
 	if (fHeader)
 	{
 		drawList->AddText(fHeader, fHeader->FontSize, ImVec2(leftX + boxPadX, floorf(boxesY + 8.0f * s)),
-			CS16ScaleAlpha((cr.dmgDealt > 0) ? colDealtText : CS16Col::TextMuted, alpha), "ВЫ НАНЕСЛИ");
+			CS16ScaleAlpha((cr.dmgDealt > 0) ? colDealtText : CS16Col::TextMuted, alpha), VHLoc("ВЫ НАНЕСЛИ", "YOU DEALT"));
 	}
 	if (fSmall)
 	{
+		int hd = cr.hitsDealt > 0 ? cr.hitsDealt : 0;
 		char dealtHitsStr[24];
-		snprintf(dealtHitsStr, sizeof(dealtHitsStr), "%d поп.", cr.hitsDealt > 0 ? cr.hitsDealt : 0);
+		snprintf(dealtHitsStr, sizeof(dealtHitsStr),
+			ValorantHUD_IsEnglish() ? ((hd == 1) ? "%d hit" : "%d hits") : "%d поп.", hd);
 		DrawTextRight(drawList, fSmall, fSmall->FontSize, leftX + boxW - boxPadX, floorf(boxesY + 8.0f * s),
 			CS16ScaleAlpha(CS16Col::TextMuted, alpha), dealtHitsStr);
 	}
@@ -5471,12 +5477,14 @@ static void DrawCombatReport(ImDrawList* drawList, float screenW, float screenH,
 	if (fHeader)
 	{
 		drawList->AddText(fHeader, fHeader->FontSize, ImVec2(rightX + boxPadX, floorf(boxesY + 8.0f * s)),
-			CS16ScaleAlpha(colTakenText, alpha), "ВАМ НАНЕСЛИ");
+			CS16ScaleAlpha(colTakenText, alpha), VHLoc("ВАМ НАНЕСЛИ", "YOU TOOK"));
 	}
 	if (fSmall)
 	{
+		int ht = cr.hitsTaken > 0 ? cr.hitsTaken : 0;
 		char takenHitsStr[24];
-		snprintf(takenHitsStr, sizeof(takenHitsStr), "%d поп.", cr.hitsTaken > 0 ? cr.hitsTaken : 0);
+		snprintf(takenHitsStr, sizeof(takenHitsStr),
+			ValorantHUD_IsEnglish() ? ((ht == 1) ? "%d hit" : "%d hits") : "%d поп.", ht);
 		DrawTextRight(drawList, fSmall, fSmall->FontSize, rightX + boxW - boxPadX, floorf(boxesY + 8.0f * s),
 			CS16ScaleAlpha(CS16Col::TextMuted, alpha), takenHitsStr);
 	}

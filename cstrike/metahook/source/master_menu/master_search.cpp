@@ -190,6 +190,12 @@ static const MasterSearchEntry s_Catalog[] = {
     { 1, 2, "vis_tp_shoot", "Лазерный прицел ствола и цвет", "Barrel Laser Sight & Color",
       "Стрельба и Лазер", "Shooting & Laser", "3-е лицо и FOV", "3rd Person & FOV",
       "лазер лазерный прицел точка на стене цвет лазера laser sight dot beam", "spec_tp_laser", false },
+    { 1, 3, "vis_hs_main", "Хэдшот CS2 (звук, искры, отлёт, импакт)", "CS2 Headshot Impact (Sound, Sparks, Knockback)",
+      "Хэдшот как в CS2", "CS2 Headshot Impact", "Хэдшот CS2", "CS2 Headshot",
+      "хэдшот хедшот голова cs2 кс2 динк dink gush искры осколки кровь отлет импакт headshot sparks blood knockback punch", "wm_hs_enable", true },
+    { 1, 3, "vis_hs_sound", "Звук хэдшота CS2 (профиль и громкость)", "CS2 Headshot Audio Profile & Volume",
+      "Звук CS2", "CS2 Audio", "Хэдшот CS2", "CS2 Headshot",
+      "звук хэдшота динк dink sub bass тяжелый бас громкость hs sound", "wm_hs_sound", true },
 
     // =========================================================================
     // 03: WORLD & WEATHER (Tab 2) — subtabs: 0=Atmosphere, 1=Sky&Light, 2=Weather&Fog, 3=Water&Mat, 4=Blur&Particles
@@ -554,7 +560,10 @@ static const MasterSearchEntry s_Catalog[] = {
       "тема темная тёмная светлая dark light оформление", "", false },
     { 9, 4, "settings_system", "Язык интерфейса (RU / EN) — в шапке меню", "UI Language (RU / EN) — Topbar",
       "Системная диагностика", "System Diagnostics", "Система", "System",
-      "язык русский английский ru en language", "", false }
+      "язык русский английский ru en language", "", false },
+    { 9, 5, "settings_audio", "Громкость игры (volume) и Mute", "Game Volume (volume) & Mute",
+      "Звук игры", "Game Audio", "Звук", "Audio",
+      "громкость звук аудио тише громче мут выключить звук volume audio sound mute", "volume", false }
 };
 
 static const int s_CatalogCount = (int)(sizeof(s_Catalog) / sizeof(s_Catalog[0]));

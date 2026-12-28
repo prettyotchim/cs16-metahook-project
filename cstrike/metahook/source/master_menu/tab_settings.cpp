@@ -5,18 +5,77 @@
 #include "plugins.h"
 
 #include <metahook.h>
+#include <cvardef.h>
 #include <cdll_export.h>
 #include <net_api.h>
 #include <imgui_internal.h>
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
 static int   s_iSubTabSettings = 0;
+static float s_flSavedVolBeforeMute = 0.0f;
+static bool  s_bVolSliderDragging = false;
+
+static float VolumeToSliderPos(float vol)
+{
+    if (vol <= 0.0f) return 0.0f;
+    if (vol >= 1.0f) return 1.0f;
+    return powf(vol, 0.25f);
+}
+
+static float SliderPosToVolume(float t)
+{
+    if (t <= 0.005f) return 0.0f;
+    if (t >= 0.995f) return 1.0f;
+    float v = t * t * t * t;
+    if (v < 0.01f)
+        v = floorf(v * 10000.0f + 0.5f) / 10000.0f;
+    else if (v < 0.1f)
+        v = floorf(v * 1000.0f + 0.5f) / 1000.0f;
+    else
+        v = floorf(v * 100.0f + 0.5f) / 100.0f;
+    return ImClamp(v, 0.0f, 1.0f);
+}
+
+static void FormatVolumeLabel(float vol, char* out, size_t outSize)
+{
+    if (vol <= 0.0f)
+    {
+        snprintf(out, outSize, "%s", Loc("ВЫКЛ (0)", "MUTED (0)"));
+        return;
+    }
+    if (vol < 0.01f)
+        snprintf(out, outSize, "%.4f", vol);
+    else if (vol < 0.1f)
+        snprintf(out, outSize, "%.3f", vol);
+    else
+        snprintf(out, outSize, "%.2f", vol);
+
+    size_t len = strlen(out);
+    while (len > 3 && out[len - 1] == '0' && out[len - 2] != '.')
+        out[--len] = '\0';
+}
+
+static void ApplyGameVolume(float newVol, bool writeCfg)
+{
+    if (newVol < 0.0f) newVol = 0.0f;
+    if (newVol > 2.0f) newVol = 2.0f;
+    if (gEngfuncs.Cvar_SetValue)
+        gEngfuncs.Cvar_SetValue("volume", newVol);
+    if (gEngfuncs.pfnGetCvarPointer)
+    {
+        cvar_t* cv = gEngfuncs.pfnGetCvarPointer("volume");
+        if (cv) cv->value = newVol;
+    }
+    if (writeCfg && gEngfuncs.pfnClientCmd)
+        gEngfuncs.pfnClientCmd("host_writeconfig\n");
+}
 
 void TabSettings_SetSubTab(int idx)
 {
     if (idx < 0) idx = 0;
-    if (idx > 4) idx = 4;
+    if (idx > 5) idx = 5;
     s_iSubTabSettings = idx;
 }
 static char  s_szConfigFeedback[160] = "";
@@ -78,14 +137,15 @@ void DrawTab_Settings(float scale, float fps,
     ImFont* monoBold = MasterTheme_GetFontMonoBold();
     if (!monoBold) monoBold = boldFont;
 
-    const char* subTabs[5] = {
+    const char* subTabs[6] = {
         Loc("Клавиши", "Hotkeys"),
         Loc("Конфиг", "Config"),
         Loc("Защита VAC", "VAC Shield"),
         Loc("Сеть", "Network"),
-        Loc("Система", "System")
+        Loc("Система", "System"),
+        Loc("Звук", "Audio")
     };
-    Tac_Segmented("##settings_subtabs", &s_iSubTabSettings, subTabs, 5, 28.0f);
+    Tac_Segmented("##settings_subtabs", &s_iSubTabSettings, subTabs, 6, 28.0f);
     ImGui::Spacing();
 
     if (s_iSubTabSettings == 0)
@@ -661,6 +721,121 @@ void DrawTab_Settings(float scale, float fps,
             DrawDiagnosticRow(dl, p, scale, regFont, monoBold,
                               Loc("Защита VAC Shield", "VAC Shield Status"),
                               vacStr, false);
+        }
+        Tac_EndModuleCard();
+    }
+    else if (s_iSubTabSettings == 5)
+    {
+        // ---------------------------------------------------------------------
+        // Subtab 5: Audio (reads live engine 'volume' cvar directly — never stored in master_menu.ini)
+        // ---------------------------------------------------------------------
+        if (Tac_BeginModuleCard("settings_audio", Loc("ГРОМКОСТЬ ИГРЫ", "GAME AUDIO"), 0.0f, 0.0f))
+        {
+            cvar_t* cvVol = gEngfuncs.pfnGetCvarPointer ? gEngfuncs.pfnGetCvarPointer("volume") : NULL;
+            if (!cvVol)
+            {
+                ImGui::TextColored(p.Danger, "%s",
+                                   Loc("Переменная движка 'volume' недоступна.", "Engine cvar 'volume' is unavailable."));
+            }
+            else
+            {
+                float curVol = cvVol->value;
+                if (curVol < 0.0f) curVol = 0.0f;
+
+                char volLabel[32];
+                FormatVolumeLabel(curVol, volLabel, sizeof(volLabel));
+
+                // Non-linear perceptual curve (volume = t^4):
+                // ~0.005 sits near 27%, ~0.05 sits near 47%, full 1.0 is at 100%
+                float sliderPos = VolumeToSliderPos(curVol);
+                bool volChanged = Tac_SliderFloat(Loc("Громкость игры (volume)", "Game Volume (volume)"),
+                                                  &sliderPos, 0.0f, 1.0f, volLabel);
+                bool sliderActive = ImGui::IsItemActive();
+                if (volChanged)
+                {
+                    float nextVol = SliderPosToVolume(sliderPos);
+                    if (nextVol > 0.0f)
+                        s_flSavedVolBeforeMute = nextVol;
+                    ApplyGameVolume(nextVol, false);
+                    s_bVolSliderDragging = true;
+                }
+                else if (s_bVolSliderDragging && !sliderActive)
+                {
+                    s_bVolSliderDragging = false;
+                    if (gEngfuncs.pfnClientCmd)
+                        gEngfuncs.pfnClientCmd("host_writeconfig\n");
+                }
+
+                // Scale ticks caption for quick orientation
+                ImGui::TextColored(p.Muted, "0     |     0.005     |     0.05     |     0.25     |     1.0");
+                ImGui::Spacing();
+
+                // Mute toggle + exact numeric input
+                float availW = ImMax(1.0f, ImGui::GetContentRegionAvail().x);
+                float gap = 8.0f * scale;
+                float muteW = ImClamp(availW * 0.34f, 130.0f * scale, 180.0f * scale);
+                bool isMuted = (curVol <= 0.00001f);
+
+                if (Tac_Button(isMuted ? Loc("Включить звук", "Unmute") : Loc("Выключить звук", "Mute"),
+                               ImVec2(muteW, 30.0f * scale),
+                               isMuted ? TAC_BTN_PRIMARY : TAC_BTN_SECONDARY))
+                {
+                    if (isMuted)
+                    {
+                        float restoreVol = (s_flSavedVolBeforeMute > 0.00001f) ? s_flSavedVolBeforeMute : 0.05f;
+                        ApplyGameVolume(restoreVol, true);
+                    }
+                    else
+                    {
+                        s_flSavedVolBeforeMute = curVol;
+                        ApplyGameVolume(0.0f, true);
+                    }
+                }
+
+                ImGui::SameLine(0.0f, gap);
+                float inputW = ImClamp(availW * 0.30f, 110.0f * scale, 160.0f * scale);
+                ImGui::SetNextItemWidth(inputW);
+                float editVol = curVol;
+                if (ImGui::InputFloat(Loc("Точно##vol_exact", "Exact##vol_exact"), &editVol, 0.0f, 0.0f, "%.4f",
+                                      ImGuiInputTextFlags_EnterReturnsTrue))
+                {
+                    if (editVol > 0.0f)
+                        s_flSavedVolBeforeMute = ImClamp(editVol, 0.0f, 2.0f);
+                    ApplyGameVolume(editVol, true);
+                }
+
+                ImGui::Spacing();
+
+                // Quick volume presets (only applied on explicit click)
+                static const float kVolPresets[7] = { 0.0f, 0.005f, 0.01f, 0.05f, 0.1f, 0.25f, 0.5f };
+                static const char* kVolLabels[7]  = { "0", "0.005", "0.01", "0.05", "0.1", "0.25", "0.5" };
+                float btnW = floorf((availW - gap * 6.0f) / 7.0f);
+                for (int i = 0; i < 7; i++)
+                {
+                    if (i > 0) ImGui::SameLine(0.0f, gap);
+                    bool isCur = (fabsf(curVol - kVolPresets[i]) < ((kVolPresets[i] < 0.01f) ? 0.0002f : 0.002f));
+                    if (Tac_Button(kVolLabels[i], ImVec2(btnW, 28.0f * scale),
+                                   isCur ? TAC_BTN_PRIMARY : TAC_BTN_SECONDARY))
+                    {
+                        if (kVolPresets[i] > 0.0f)
+                            s_flSavedVolBeforeMute = kVolPresets[i];
+                        ApplyGameVolume(kVolPresets[i], true);
+                    }
+                }
+
+                ImGui::Spacing();
+                ImDrawList* dl = ImGui::GetWindowDrawList();
+                ImVec2 divPos = ImGui::GetCursorScreenPos();
+                dl->AddRectFilled(divPos, ImVec2(divPos.x + availW, divPos.y + 1.0f), ImGui::GetColorU32(p.LineSoft));
+                ImGui::Dummy(ImVec2(1.0f, 6.0f * scale));
+
+                ImGui::TextColored(p.InkSoft, "%s",
+                                   Loc("Нелинейная шкала: тихий диапазон растянут для точной настройки (0.005 ≈ 27%, 0.05 ≈ 47%).",
+                                       "Perceptual curve: quiet range is expanded for fine tuning (0.005 ≈ 27%, 0.05 ≈ 47%)."));
+                ImGui::TextColored(p.Muted, "%s",
+                                   Loc("Хранится только в вашем config.cfg (volume) — чужие настройки громкости не перезаписываются.",
+                                       "Stored only in your own config.cfg (volume) — never overwritten by master_menu.ini."));
+            }
         }
         Tac_EndModuleCard();
     }

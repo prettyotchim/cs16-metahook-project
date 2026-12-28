@@ -9,6 +9,7 @@
 #include "world_postfx.h"
 #include "world_water.h"
 #include "world_weather.h"
+#include "world_headshot.h"
 #include "gl_framework.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -620,6 +621,7 @@ static GLint u_loc_fast_fogHeightEnable = -1;
 static GLint u_loc_fast_fogHeightStart = -1;
 static GLint u_loc_fast_fogHeightEnd = -1;
 static GLint u_loc_fast_lastStand = -1;
+static GLint u_loc_fast_hsImpact = -1;
 static GLint u_loc_fast_viewProj = -1;
 static GLint u_loc_fast_sunDir = -1;
 static GLint u_loc_fast_gtaoTex = -1;
@@ -727,6 +729,7 @@ static GLint u_loc_grid_fogHeightEnable = -1;
 static GLint u_loc_grid_fogHeightStart = -1;
 static GLint u_loc_grid_fogHeightEnd = -1;
 static GLint u_loc_grid_lastStand = -1;
+static GLint u_loc_grid_hsImpact = -1;
 static GLint u_loc_grid_viewProj = -1;
 static GLint u_loc_grid_sunDir = -1;
 static GLint u_loc_grid_gtaoTex = -1;
@@ -1606,14 +1609,15 @@ static bool IsScenePipelineActive(bool* outPostProcess = NULL, bool* outParticle
                      (g_Settings.sky_exclude_grading && (anyLightingActive || anyGradingActive || fogActive)));
     bool mbActive = WorldShader_IsMotionBlurEnabled();
     bool lastStandActive = (s_flLastStandIntensity > 0.001f);
+    bool hsImpactActive = WorldHeadshot_IsScreenImpactActive();
 
     bool postProcessActive = (g_Settings.master_enable &&
         (anyLightingActive || anyGradingActive || gridActive || skyActive || fogActive ||
          waterActive || gtaoActive || bloomActive || godraysActive || puddlesActive ||
-         procSkyActive || customSkyActive || worldChromeActive || weatherActive)) || lastStandActive;
+         procSkyActive || customSkyActive || worldChromeActive || weatherActive)) || lastStandActive || hsImpactActive;
 
     bool sceneActive = postProcessActive || particleActive || mbActive;
-    if (sceneActive && g_Settings.backend_mode == BACKEND_HARDWARE_RAMP && !mbActive && !lastStandActive)
+    if (sceneActive && g_Settings.backend_mode == BACKEND_HARDWARE_RAMP && !mbActive && !lastStandActive && !hsImpactActive)
         sceneActive = false;
 
     if (outPostProcess) *outPostProcess = postProcessActive;
@@ -2213,6 +2217,7 @@ static const char* g_szFastPostProcessFS =
     "uniform float u_fogHeightStart;\n"
     "uniform float u_fogHeightEnd;\n"
     "uniform float u_lastStand;\n"
+    "uniform vec4 u_hsImpact;\n"
     "\n"
     "varying vec2 v_uv;\n"
     "\n"
@@ -2991,6 +2996,25 @@ static const char* g_szFastPostProcessFS =
     "        baseColor.rgb = mix(baseColor.rgb, vec3(lsLum), u_lastStand * 0.52) * lsDark;\n"
     "    }\n"
     "\n"
+    "    if (u_hsImpact.x > 0.001) {\n"
+    "        vec2 hsD = v_uv - vec2(0.5);\n"
+    "        float hsDist = length(hsD);\n"
+    "        float hsEdge = smoothstep(0.32, 0.72, hsDist);\n"
+    "        if (u_hsImpact.y > 0.001 && hsEdge > 0.001) {\n"
+    "            vec2 hsOff = hsD * (hsEdge * u_hsImpact.y * 0.0075);\n"
+    "            float hsR = texture2D(u_screenTex, clamp(v_uv + hsOff, 0.001, 0.999)).r;\n"
+    "            float hsB = texture2D(u_screenTex, clamp(v_uv - hsOff, 0.001, 0.999)).b;\n"
+    "            float hsBlend = 0.65 * hsEdge * min(u_hsImpact.y, 1.0);\n"
+    "            baseColor.r = mix(baseColor.r, hsR, hsBlend);\n"
+    "            baseColor.b = mix(baseColor.b, hsB, hsBlend);\n"
+    "        }\n"
+    "        float hsCon = 1.0 + u_hsImpact.w * 0.16;\n"
+    "        baseColor.rgb = (baseColor.rgb - 0.5) * hsCon + 0.5;\n"
+    "        vec3 hsTint = mix(vec3(1.0, 0.24, 0.14), vec3(1.0, 0.80, 0.34), clamp(u_hsImpact.z, 0.0, 1.0));\n"
+    "        float hsRim = smoothstep(0.36, 0.78, hsDist);\n"
+    "        baseColor.rgb += hsTint * (hsRim * u_hsImpact.x * 0.16);\n"
+    "    }\n"
+    "\n"
     "    gl_FragColor = vec4(clamp(baseColor.rgb, 0.0, 1.0), baseColor.a);\n"
     "}\n";
 
@@ -3103,6 +3127,7 @@ static const char* g_szGridPostProcessFS =
     "uniform float u_fogHeightStart;\n"
     "uniform float u_fogHeightEnd;\n"
     "uniform float u_lastStand;\n"
+    "uniform vec4 u_hsImpact;\n"
     "\n"
     "varying vec2 v_uv;\n"
     "\n"
@@ -3906,6 +3931,25 @@ static const char* g_szGridPostProcessFS =
     "        baseColor.rgb = mix(baseColor.rgb, vec3(lsLum), u_lastStand * 0.52) * lsDark;\n"
     "    }\n"
     "\n"
+    "    if (u_hsImpact.x > 0.001) {\n"
+    "        vec2 hsD = v_uv - vec2(0.5);\n"
+    "        float hsDist = length(hsD);\n"
+    "        float hsEdge = smoothstep(0.32, 0.72, hsDist);\n"
+    "        if (u_hsImpact.y > 0.001 && hsEdge > 0.001) {\n"
+    "            vec2 hsOff = hsD * (hsEdge * u_hsImpact.y * 0.0075);\n"
+    "            float hsR = texture2D(u_screenTex, clamp(v_uv + hsOff, 0.001, 0.999)).r;\n"
+    "            float hsB = texture2D(u_screenTex, clamp(v_uv - hsOff, 0.001, 0.999)).b;\n"
+    "            float hsBlend = 0.65 * hsEdge * min(u_hsImpact.y, 1.0);\n"
+    "            baseColor.r = mix(baseColor.r, hsR, hsBlend);\n"
+    "            baseColor.b = mix(baseColor.b, hsB, hsBlend);\n"
+    "        }\n"
+    "        float hsCon = 1.0 + u_hsImpact.w * 0.16;\n"
+    "        baseColor.rgb = (baseColor.rgb - 0.5) * hsCon + 0.5;\n"
+    "        vec3 hsTint = mix(vec3(1.0, 0.24, 0.14), vec3(1.0, 0.80, 0.34), clamp(u_hsImpact.z, 0.0, 1.0));\n"
+    "        float hsRim = smoothstep(0.36, 0.78, hsDist);\n"
+    "        baseColor.rgb += hsTint * (hsRim * u_hsImpact.x * 0.16);\n"
+    "    }\n"
+    "\n"
     "    gl_FragColor = vec4(clamp(baseColor.rgb, 0.0, 1.0), baseColor.a);\n"
     "}\n";
 
@@ -4345,6 +4389,7 @@ bool WorldShader_Init(void)
     u_loc_fast_fogHeightStart = pglGetUniformLocation(g_uiFastPostProcessProgram, "u_fogHeightStart");
     u_loc_fast_fogHeightEnd = pglGetUniformLocation(g_uiFastPostProcessProgram, "u_fogHeightEnd");
     u_loc_fast_lastStand = pglGetUniformLocation(g_uiFastPostProcessProgram, "u_lastStand");
+    u_loc_fast_hsImpact = pglGetUniformLocation(g_uiFastPostProcessProgram, "u_hsImpact");
     u_loc_fast_viewProj = pglGetUniformLocation(g_uiFastPostProcessProgram, "u_viewProj");
     u_loc_fast_sunDir = pglGetUniformLocation(g_uiFastPostProcessProgram, "u_sunDir");
     u_loc_fast_gtaoTex = pglGetUniformLocation(g_uiFastPostProcessProgram, "u_gtaoTex");
@@ -4456,6 +4501,7 @@ bool WorldShader_Init(void)
             u_loc_grid_fogHeightStart = pglGetUniformLocation(g_uiGridPostProcessProgram, "u_fogHeightStart");
             u_loc_grid_fogHeightEnd = pglGetUniformLocation(g_uiGridPostProcessProgram, "u_fogHeightEnd");
             u_loc_grid_lastStand = pglGetUniformLocation(g_uiGridPostProcessProgram, "u_lastStand");
+            u_loc_grid_hsImpact = pglGetUniformLocation(g_uiGridPostProcessProgram, "u_hsImpact");
             u_loc_grid_viewProj = pglGetUniformLocation(g_uiGridPostProcessProgram, "u_viewProj");
             u_loc_grid_sunDir = pglGetUniformLocation(g_uiGridPostProcessProgram, "u_sunDir");
             u_loc_grid_gtaoTex = pglGetUniformLocation(g_uiGridPostProcessProgram, "u_gtaoTex");
@@ -7007,7 +7053,7 @@ void WorldShader_BeginScene(int screenW, int screenH, struct ref_params_s* ppara
         return;
     }
 
-    if (g_Settings.backend_mode == BACKEND_HARDWARE_RAMP && !mbActive && !lastStandActive)
+    if (g_Settings.backend_mode == BACKEND_HARDWARE_RAMP && !mbActive && !lastStandActive && !WorldHeadshot_IsScreenImpactActive())
         return;
 
     if (pparams && g_Settings.master_enable && (g_Settings.skin_light || g_Settings.props_chrome_enable))
@@ -7219,6 +7265,7 @@ static void BindAndUploadPostProcessProgram(
         pglUniform1f(u_loc_grid_fogHeightStart, g_Settings.fog_height_start);
         pglUniform1f(u_loc_grid_fogHeightEnd, g_Settings.fog_height_end);
         if (u_loc_grid_lastStand >= 0) pglUniform1f(u_loc_grid_lastStand, s_flLastStandIntensity);
+        if (u_loc_grid_hsImpact >= 0) { float hsV[4]; WorldHeadshot_GetScreenImpact(hsV); pglUniform4f(u_loc_grid_hsImpact, hsV[0], hsV[1], hsV[2], hsV[3]); }
 
         pglUniform1i(u_loc_grid_chromeEnable, (g_Settings.master_enable && g_Settings.props_chrome_enable) ? 1 : 0);
         pglUniform1i(u_loc_grid_chromeBrushesEnable, g_Settings.chrome_apply_brushes ? 1 : 0);
@@ -7338,6 +7385,7 @@ static void BindAndUploadPostProcessProgram(
         pglUniform1f(u_loc_fast_fogHeightStart, g_Settings.fog_height_start);
         pglUniform1f(u_loc_fast_fogHeightEnd, g_Settings.fog_height_end);
         if (u_loc_fast_lastStand >= 0) pglUniform1f(u_loc_fast_lastStand, s_flLastStandIntensity);
+        if (u_loc_fast_hsImpact >= 0) { float hsV[4]; WorldHeadshot_GetScreenImpact(hsV); pglUniform4f(u_loc_fast_hsImpact, hsV[0], hsV[1], hsV[2], hsV[3]); }
 
         pglUniform1i(u_loc_fast_chromeEnable, (g_Settings.master_enable && g_Settings.props_chrome_enable) ? 1 : 0);
         pglUniform1i(u_loc_fast_chromeBrushesEnable, g_Settings.chrome_apply_brushes ? 1 : 0);

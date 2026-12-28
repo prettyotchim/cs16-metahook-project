@@ -661,13 +661,36 @@ static void LowerCopy(const char* src, char* dst, size_t dstSize)
 
 static bool IsKnifeModelOrWeapon(int weaponId, const char* mdlName)
 {
-	if (weaponId == 29)
-		return true;
-	if (!mdlName || !mdlName[0])
-		return false;
-	char low[128];
-	LowerCopy(mdlName, low, sizeof(low));
-	return (strstr(low, "knife") != NULL || strstr(low, "katana") != NULL);
+	if (mdlName && mdlName[0])
+	{
+		char low[128];
+		LowerCopy(mdlName, low, sizeof(low));
+		return (strstr(low, "knife") != NULL || strstr(low, "katana") != NULL);
+	}
+	return (weaponId == 29);
+}
+
+static int GetSafeStudioHdrLen(const studiohdr_t* hdr)
+{
+	if (!hdr)
+		return 0;
+	// GoldSrc HL25 overwrites hdr->length in memory with a small integer (observed: 6, 26, 48, 104).
+	// Use hdr->length only when it plausibly covers the header; otherwise fall back to the end of
+	// bones/sequences/animations/vertinfo (max of texturedataindex, textureindex, bodypartindex).
+	int minNeed = 244;
+	if (hdr->seqindex > minNeed)  minNeed = hdr->seqindex;
+	if (hdr->boneindex > minNeed) minNeed = hdr->boneindex;
+	if (hdr->length > minNeed && hdr->length < 64 * 1024 * 1024)
+		return hdr->length;
+
+	int est = 0;
+	if (hdr->texturedataindex > est) est = hdr->texturedataindex;
+	if (hdr->textureindex > est)     est = hdr->textureindex;
+	if (hdr->bodypartindex > est)    est = hdr->bodypartindex;
+	if (est > minNeed && est < 64 * 1024 * 1024)
+		return est;
+
+	return 0;
 }
 
 static bool IsExcludedWeaponBodyBone(const char* lowName)
@@ -689,11 +712,12 @@ static bool IsExcludedWeaponBodyBone(const char* lowName)
 
 static int PickWeaponBodyByVertexCount(const studiohdr_t* hdr)
 {
-	if (!hdr || hdr->numbones <= 0 || hdr->numbones > 128 || hdr->numbodyparts <= 0 || hdr->length <= 244)
+	int hdrLen = GetSafeStudioHdrLen(hdr);
+	if (!hdr || hdr->numbones <= 0 || hdr->numbones > 128 || hdr->numbodyparts <= 0 || hdrLen <= 244)
 		return -1;
 
 	const unsigned char* base = (const unsigned char*)hdr;
-	const unsigned char* end = base + hdr->length;
+	const unsigned char* end = base + hdrLen;
 	const mstudiobone_t* bones = (const mstudiobone_t*)(base + hdr->boneindex);
 	const mstudiobodyparts_t* bps = (const mstudiobodyparts_t*)(base + hdr->bodypartindex);
 	if ((const unsigned char*)(bones + hdr->numbones) > end)
@@ -835,10 +859,11 @@ static int PickAnchorBone(const studiohdr_t* hdr, int weaponId, const char* mdlN
 
 static int FindIdleSequence(const studiohdr_t* hdr)
 {
-	if (!hdr || hdr->numseq <= 0 || hdr->seqindex <= 0 || hdr->length <= 244)
+	int hdrLen = GetSafeStudioHdrLen(hdr);
+	if (!hdr || hdr->numseq <= 0 || hdr->seqindex <= 0 || hdrLen <= 244)
 		return 0;
 	const unsigned char* base = (const unsigned char*)hdr;
-	const unsigned char* end = base + hdr->length;
+	const unsigned char* end = base + hdrLen;
 	const mstudioseqdesc_t* seqs = (const mstudioseqdesc_t*)(base + hdr->seqindex);
 	if ((const unsigned char*)(seqs + hdr->numseq) > end)
 		return 0;
@@ -953,16 +978,17 @@ static float StudioGetAnimVal(const unsigned char* base, int hdrLen, int panimOf
 
 static bool StudioEvalSingleBone(const studiohdr_t* hdr, int seqIdx, float frame, int targetBone, float outMat[3][4])
 {
-	if (!hdr || hdr->length <= 244 || hdr->numbones <= 0 || hdr->numbones > 128 || hdr->boneindex <= 0 ||
+	int hdrLen = GetSafeStudioHdrLen(hdr);
+	if (!hdr || hdrLen <= 244 || hdr->numbones <= 0 || hdr->numbones > 128 || hdr->boneindex <= 0 ||
 	    hdr->numseq <= 0 || hdr->seqindex <= 0 || seqIdx < 0 || seqIdx >= hdr->numseq ||
 	    targetBone < 0 || targetBone >= hdr->numbones)
 	{
 		return false;
 	}
 	const unsigned char* base = (const unsigned char*)hdr;
-	if (hdr->boneindex + hdr->numbones * (int)sizeof(mstudiobone_t) > hdr->length)
+	if (hdr->boneindex + hdr->numbones * (int)sizeof(mstudiobone_t) > hdrLen)
 		return false;
-	if (hdr->seqindex + hdr->numseq * (int)sizeof(mstudioseqdesc_t) > hdr->length)
+	if (hdr->seqindex + hdr->numseq * (int)sizeof(mstudioseqdesc_t) > hdrLen)
 		return false;
 
 	const mstudioseqdesc_t* pseqs = (const mstudioseqdesc_t*)(base + hdr->seqindex);
@@ -998,12 +1024,12 @@ static bool StudioEvalSingleBone(const studiohdr_t* hdr, int seqIdx, float frame
 		int panim = (animIndex > 0) ? (animIndex + b * (int)sizeof(mstudioanim_t)) : 0;
 		for (int j = 0; j < 3; ++j)
 		{
-			pos0[j] = StudioGetAnimVal(base, hdr->length, panim, j,     f0, pbones[b].value[j],     pbones[b].scale[j]);
-			rot0[j] = StudioGetAnimVal(base, hdr->length, panim, j + 3, f0, pbones[b].value[j + 3], pbones[b].scale[j + 3]);
+			pos0[j] = StudioGetAnimVal(base, hdrLen, panim, j,     f0, pbones[b].value[j],     pbones[b].scale[j]);
+			rot0[j] = StudioGetAnimVal(base, hdrLen, panim, j + 3, f0, pbones[b].value[j + 3], pbones[b].scale[j + 3]);
 			if (f0 != f1)
 			{
-				pos1[j] = StudioGetAnimVal(base, hdr->length, panim, j,     f1, pbones[b].value[j],     pbones[b].scale[j]);
-				rot1[j] = StudioGetAnimVal(base, hdr->length, panim, j + 3, f1, pbones[b].value[j + 3], pbones[b].scale[j + 3]);
+				pos1[j] = StudioGetAnimVal(base, hdrLen, panim, j,     f1, pbones[b].value[j],     pbones[b].scale[j]);
+				rot1[j] = StudioGetAnimVal(base, hdrLen, panim, j + 3, f1, pbones[b].value[j + 3], pbones[b].scale[j + 3]);
 			}
 			else
 			{
@@ -1463,6 +1489,32 @@ bool ValorantHolo_ShouldHideBottomHUD(void)
 // =========================================================================
 // Studio Hook Capture (runs inside VH_Hook_StudioDrawPoints with live csldr matrices)
 // =========================================================================
+static float Mat3x4_Det(const float m[3][4])
+{
+	return m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
+	     - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
+	     + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+}
+
+static bool IsValidRigidMat3x4(const float m[3][4])
+{
+	for (int i = 0; i < 3; ++i)
+	{
+		float rowLen2 = 0.0f;
+		for (int j = 0; j < 4; ++j)
+		{
+			if (!isfinite(m[i][j]))
+				return false;
+			if (j < 3)
+				rowLen2 += m[i][j] * m[i][j];
+		}
+		if (rowLen2 < 0.25f || rowLen2 > 4.0f)
+			return false;
+	}
+	float det = Mat3x4_Det(m);
+	return (isfinite(det) && fabsf(det) >= 0.25f && fabsf(det) <= 4.0f);
+}
+
 void ValorantHolo_CaptureFromStudioDrawPoints(void* pStudioRenderer, struct engine_studio_api_s* pEngineStudio)
 {
 	if (!IsHoloMasterAllowed() || !pEngineStudio || !pEngineStudio->StudioGetBoneTransform)
@@ -1566,39 +1618,35 @@ void ValorantHolo_CaptureFromStudioDrawPoints(void* pStudioRenderer, struct engi
 	entry.prevViewBoneFwd = curViewFwd;
 	entry.hasPrevViewBone = true;
 
-	// 1) Immediate Frame-1 bone calibration so the hologram NEVER gets stuck static on Deagle / Knife / mode switches!
+	// 1) Immediate Frame-1 bone calibration using the engine's live m_protationmatrix * animIdle(frame=0).
+	//    Zero dependency on curstate.animtime, estFrame, prevsequence blending, draw/inspect/reload poses, or Mat3x4_Inv!
 	if (!entry.hasCalib)
 	{
 		bool calibrated = false;
-		if (!isIdleNow && hdr->seqindex > 0 && hdr->numseq > 0 &&
-		    curSeq >= 0 && curSeq < hdr->numseq &&
-		    hdr->seqindex + hdr->numseq * (int)sizeof(mstudioseqdesc_t) <= hdr->length)
+		float animIdle[3][4], exactIdleWorld[3][4];
+		if (pEngineStudio->StudioGetRotationMatrix &&
+		    StudioEvalSingleBone(hdr, entry.idleSeq, 0.0f, anchorBone, animIdle))
 		{
-			const mstudioseqdesc_t* pseqs = (const mstudioseqdesc_t*)((const unsigned char*)hdr + hdr->seqindex);
-			const mstudioseqdesc_t* pseq = &pseqs[curSeq];
-			float rate = pViewModel->curstate.framerate;
-			if (rate <= 0.0f || !isfinite(rate)) rate = 1.0f;
-			float animElapsed = curTime - pViewModel->curstate.animtime;
-			float estFrame = 0.0f;
-			if (pViewModel->curstate.animtime > 0.0f && animElapsed >= 0.0f && animElapsed < 600.0f && pseq->numframes > 1)
-				estFrame = animElapsed * pseq->fps * rate;
-			else if (pseq->numframes > 1)
-				estFrame = (pViewModel->curstate.frame / 255.0f) * (float)(pseq->numframes - 1);
-
-			float animCur[3][4], animIdle[3][4], invAnimCur[3][4], entMat[3][4], estIdleWorld[3][4];
-			if (StudioEvalSingleBone(hdr, curSeq, estFrame, anchorBone, animCur) &&
-			    StudioEvalSingleBone(hdr, entry.idleSeq, 0.0f, anchorBone, animIdle) &&
-			    Mat3x4_Inv(animCur, invAnimCur))
+			float (*rotMat)[4] = (float (*)[4])pEngineStudio->StudioGetRotationMatrix();
+			if (rotMat && !IsBadReadPtr(rotMat, sizeof(float[3][4])) && IsValidRigidMat3x4(rotMat))
 			{
-				Mat3x4_Mul(boneMat[anchorBone], invAnimCur, entMat);
-				Mat3x4_Mul(entMat, animIdle, estIdleWorld);
-				calibrated = CalibrateFromPose(entry, anchorBone, estIdleWorld, mv, proj, false);
+				// GoldSrc cl_righthand 1 mirrors bone matrices across local Y (S = diag(1,-1,1),
+				// boneMat = rotMat * S * anim), leaving rotMat and GL_MODELVIEW_MATRIX with det = +1.
+				// Match the live bone matrix handedness directly so text and side are exact on Frame 1.
+				if (Mat3x4_Det(boneMat[anchorBone]) * Mat3x4_Det(rotMat) < 0.0f)
+				{
+					for (int j = 0; j < 4; ++j)
+						animIdle[1][j] = -animIdle[1][j];
+				}
+				Mat3x4_Mul(rotMat, animIdle, exactIdleWorld);
+				calibrated = CalibrateFromPose(entry, anchorBone, exactIdleWorld, mv, proj, false);
 			}
 		}
 
-		if (!calibrated)
+		// Safe fallback only when genuinely in a calm non-blending idle pose (never lock a crooked draw/inspect/reload pose!)
+		if (!calibrated && isIdleNow && notBlending)
 		{
-			CalibrateFromPose(entry, anchorBone, boneMat[anchorBone], mv, proj, false);
+			calibrated = CalibrateFromPose(entry, anchorBone, boneMat[anchorBone], mv, proj, false);
 		}
 	}
 

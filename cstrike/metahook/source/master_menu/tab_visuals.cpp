@@ -16,7 +16,7 @@ static int s_iSubTabVisuals = 0;
 void TabVisuals_SetSubTab(int idx)
 {
     if (idx < 0) idx = 0;
-    if (idx > 2) idx = 2;
+    if (idx > 3) idx = 3;
     s_iSubTabVisuals = idx;
 }
 
@@ -39,10 +39,175 @@ void DrawTab_Visuals(float scale, HWND hGameWnd, bool* pbWaitingTPKey, bool* pbW
     const char* subTabs[] = {
         "Player ESP",
         "Chams / Glow",
-        Loc("3-е лицо и FOV", "3rd Person & FOV")
+        Loc("3-е лицо и FOV", "3rd Person & FOV"),
+        Loc("Хэдшот CS2", "CS2 Headshot")
     };
-    Tac_Segmented("##vis_subtabs", &s_iSubTabVisuals, subTabs, 3, 28.0f);
+    Tac_Segmented("##vis_subtabs", &s_iSubTabVisuals, subTabs, 4, 28.0f);
     ImGui::Dummy(ImVec2(1.0f, 6.0f * scale));
+
+    // Dedicated balanced 2-column CS2 Headshot Impact layout
+    if (s_iSubTabVisuals == 3)
+    {
+        float hsW = ImMax(1.0f, ImGui::GetContentRegionAvail().x);
+        float hsH = ImMax(1.0f, ImGui::GetContentRegionAvail().y);
+        float hsGap = 14.0f * scale;
+        float hsLeftW = floorf((hsW - hsGap) * 0.5f);
+        float hsRightW = ImMax(1.0f, hsW - hsLeftW - hsGap);
+
+        ImGui::BeginChild("VisHsLeftCol", ImVec2(hsLeftW, hsH), false, ImGuiWindowFlags_NoScrollbar);
+        {
+            float cW = ImMax(1.0f, ImGui::GetContentRegionAvail().x - 4.0f * scale);
+            bool bHsEn = GetCVarBool("wm_hs_enable", true);
+
+            if (Tac_BeginModuleCard("vis_hs_main", Loc("Хэдшот как в CS2", "CS2 Headshot Impact"), cW, 0.0f))
+            {
+                if (Tac_Toggle(Loc("Включить CS2 эффект попадания в голову", "Enable CS2 Headshot Impact"), &bHsEn))
+                    SetCVarBool("wm_hs_enable", bHsEn);
+            }
+            Tac_EndModuleCard();
+
+            ImGui::Spacing();
+
+            if (!bHsEn) ImGui::BeginDisabled();
+
+            if (Tac_BeginModuleCard("vis_hs_sound", Loc("Звук CS2 (без затухания)", "CS2 Audio (Non-Attenuated)"), cW, 0.0f))
+            {
+                bool bSnd = GetCVarBool("wm_hs_sound", true);
+                if (Tac_Toggle(Loc("CS2 Dink + Crunch + Sub-Bass", "CS2 Dink + Crunch + Sub-Bass"), &bSnd))
+                    SetCVarBool("wm_hs_sound", bSnd);
+
+                const char* sndStyles[] = {
+                    Loc("CS2 Баланс (Dink + Crunch + Sub)", "CS2 Balanced (Dink + Crunch + Sub)"),
+                    Loc("CS2 Тяжёлый удар (Heavy Bass)", "CS2 Heavy Impact (Boosted Bass)"),
+                    Loc("Только чистый Dink", "Crisp Dink Only")
+                };
+                int sStyle = GetCVarInt("wm_hs_sound_style", 0);
+                if (sStyle < 0 || sStyle > 2) sStyle = 0;
+                if (Tac_Combo(Loc("Профиль звука", "Sound Profile"), &sStyle, sndStyles, 3))
+                    SetCVarInt("wm_hs_sound_style", sStyle);
+
+                int vol = GetCVarInt("wm_hs_volume", 115);
+                if (Tac_SliderInt(Loc("Громкость хэдшота", "Headshot Volume"), &vol, 0, 200, "%d%%", 5))
+                    SetCVarInt("wm_hs_volume", vol);
+
+                bool bValSnd = GetCVarBool("wm_hs_val_sound", true);
+                if (Tac_Toggle(Loc("Старый звук Valorant HS (сервер)", "Legacy Valorant HS Sound (Server)"), &bValSnd))
+                {
+                    SetCVarBool("wm_hs_val_sound", bValSnd);
+                    char cmd[64];
+                    snprintf(cmd, sizeof(cmd), "cs2_hs_set_val_snd %d", bValSnd ? 1 : 0);
+                    ExecCmd(cmd);
+                }
+            }
+            Tac_EndModuleCard();
+
+            ImGui::Spacing();
+
+            if (Tac_BeginModuleCard("vis_hs_vfx", Loc("3D Эффекты (HDR Bloom)", "3D Effects (HDR Bloom)"), cW, 0.0f))
+            {
+                bool bSparks = GetCVarBool("wm_hs_sparks", true);
+                if (Tac_Toggle(Loc("Искры шлема и осколки", "Helmet Sparks & Shards"), &bSparks))
+                    SetCVarBool("wm_hs_sparks", bSparks);
+
+                bool bBlood = GetCVarBool("wm_hs_blood", true);
+                if (Tac_Toggle(Loc("Брызги крови (мист + капли)", "Blood Spray (Mist + Droplets)"), &bBlood))
+                    SetCVarBool("wm_hs_blood", bBlood);
+
+                bool bDlight = GetCVarBool("wm_hs_dlight", true);
+                if (Tac_Toggle(Loc("Вспышка света на модели и стенах", "Dynamic Impact Light Flash"), &bDlight))
+                    SetCVarBool("wm_hs_dlight", bDlight);
+
+                float fxScale = GetCVarFloat("wm_hs_fx_scale", 1.0f);
+                if (Tac_SliderFloat(Loc("Масштаб 3D эффекта", "3D FX Scale"), &fxScale, 0.4f, 1.5f, "%.2fx", 0.05f))
+                    SetCVarFloat("wm_hs_fx_scale", fxScale);
+            }
+            Tac_EndModuleCard();
+
+            if (!bHsEn) ImGui::EndDisabled();
+
+            ImGui::Dummy(ImVec2(1.0f, 4.0f * scale));
+        }
+        ImGui::EndChild();
+
+        ImGui::SameLine(0.0f, hsGap);
+
+        ImGui::BeginChild("VisHsRightCol", ImVec2(hsRightW, hsH), false, ImGuiWindowFlags_NoScrollbar);
+        {
+            float cW = ImMax(1.0f, ImGui::GetContentRegionAvail().x - 4.0f * scale);
+            bool bHsEn = GetCVarBool("wm_hs_enable", true);
+            if (!bHsEn) ImGui::BeginDisabled();
+
+            if (Tac_BeginModuleCard("vis_hs_impact", Loc("Импульс экрана и прицела", "Screen & Crosshair Feedback"), cW, 0.0f))
+            {
+                bool bScr = GetCVarBool("wm_hs_screen_fx", true);
+                if (Tac_Toggle(Loc("Экранный импакт (контраст + края)", "Screen Impact (Contrast + Edges)"), &bScr))
+                    SetCVarBool("wm_hs_screen_fx", bScr);
+
+                int scrStr = GetCVarInt("wm_hs_screen_strength", 65);
+                if (Tac_SliderInt(Loc("Сила экранного импульса", "Screen Pulse Strength"), &scrStr, 0, 100, "%d%%", 5))
+                    SetCVarInt("wm_hs_screen_strength", scrStr);
+
+                int camPunch = GetCVarInt("wm_hs_cam_punch", 60);
+                if (Tac_SliderInt(Loc("Микро-зум камеры (FOV Punch)", "Camera Micro-Zoom (FOV Punch)"), &camPunch, 0, 100, "%d%%", 5))
+                    SetCVarInt("wm_hs_cam_punch", camPunch);
+
+                bool bHitM = GetCVarBool("wm_hs_hitmarker", true);
+                if (Tac_Toggle(Loc("Маркер попадания на прицеле (X)", "Crosshair Confirm Tick (X)"), &bHitM))
+                    SetCVarBool("wm_hs_hitmarker", bHitM);
+            }
+            Tac_EndModuleCard();
+
+            ImGui::Spacing();
+
+            if (Tac_BeginModuleCard("vis_hs_server", Loc("Физика отлёта (сервер)", "Knockback Physics (Server)"), cW, 0.0f))
+            {
+                int kbForce = GetCVarInt("wm_hs_kb_force", 580);
+                if (Tac_SliderInt(Loc("Сила отлёта тела при HS", "Headshot Knockback Force"), &kbForce, 0, 1000,
+                                  kbForce <= 0 ? Loc("Выкл", "Off") : Loc("%d u/s", "%d u/s"), 20))
+                {
+                    SetCVarInt("wm_hs_kb_force", kbForce);
+                    char cmd[64];
+                    snprintf(cmd, sizeof(cmd), "cs2_hs_set_kb %d", kbForce);
+                    ExecCmd(cmd);
+                }
+
+                bool bDecal = GetCVarBool("wm_hs_wall_decal", true);
+                if (Tac_Toggle(Loc("След крови на стене за головой", "Exit Blood Decal on Wall"), &bDecal))
+                {
+                    SetCVarBool("wm_hs_wall_decal", bDecal);
+                    char cmd[64];
+                    snprintf(cmd, sizeof(cmd), "cs2_hs_set_decal %d", bDecal ? 1 : 0);
+                    ExecCmd(cmd);
+                }
+            }
+            Tac_EndModuleCard();
+
+            if (!bHsEn) ImGui::EndDisabled();
+
+            ImGui::Spacing();
+
+            if (Tac_BeginModuleCard("vis_hs_test", Loc("Быстрый тест", "Quick Test"), cW, 0.0f))
+            {
+                if (Tac_Button(Loc("Тест: Убийство в шлем (Kill)", "Test: Helmet Kill"), ImVec2(-1, 32.0f * scale), TAC_BTN_PRIMARY))
+                    ExecCmd("wm_hs_test_kill");
+
+                ImGui::Spacing();
+
+                if (Tac_Button(Loc("Тест: Динк по шлему (без убийства)", "Test: Helmet Dink (Non-Lethal)"), ImVec2(-1, 30.0f * scale), TAC_BTN_SECONDARY))
+                    ExecCmd("wm_hs_test_dink");
+
+                ImGui::Spacing();
+
+                if (Tac_Button(Loc("Тест: Без шлема (Gush Kill)", "Test: Unarmored Kill (Gush)"), ImVec2(-1, 30.0f * scale), TAC_BTN_SECONDARY))
+                    ExecCmd("wm_hs_test_flesh");
+            }
+            Tac_EndModuleCard();
+
+            ImGui::Dummy(ImVec2(1.0f, 4.0f * scale));
+        }
+        ImGui::EndChild();
+        return;
+    }
 
     // Pinned, prominent X-Ray Target Filter toggle bar (applies to Player ESP and Chams / Glow)
     if (s_iSubTabVisuals == 0 || s_iSubTabVisuals == 1)

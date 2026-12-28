@@ -278,6 +278,10 @@ extern cvar_t *vh_scoreboard;
 extern cvar_t *vh_dm_topbar;
 extern cvar_t *vh_dm_timer;
 extern cvar_t *vh_endscreen;
+extern cvar_t *mm_lang;
+
+bool ValorantHUD_IsEnglish(void);
+const char* VHLoc(const char* ru, const char* en);
 
 extern bool g_bSideMenuOpen;
 extern float g_flMenuExpireTime;

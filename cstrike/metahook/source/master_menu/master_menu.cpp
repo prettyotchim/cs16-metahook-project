@@ -1074,7 +1074,24 @@ static const CVarConfigDef s_CVarConfigTable[] = {
 
     // [Network]
     { "Network", "bhop_predict", "mm_bhop_predict", "1" },
-    { "Network", "opt_weapon_switch", "mm_opt_weapon_switch", "1" }
+    { "Network", "opt_weapon_switch", "mm_opt_weapon_switch", "1" },
+
+    // [Headshot]
+    { "Headshot", "enable", "wm_hs_enable", "1" },
+    { "Headshot", "sound", "wm_hs_sound", "1" },
+    { "Headshot", "sound_style", "wm_hs_sound_style", "0" },
+    { "Headshot", "volume", "wm_hs_volume", "115" },
+    { "Headshot", "sparks", "wm_hs_sparks", "1" },
+    { "Headshot", "blood", "wm_hs_blood", "1" },
+    { "Headshot", "dlight", "wm_hs_dlight", "1" },
+    { "Headshot", "fx_scale", "wm_hs_fx_scale", "1.0" },
+    { "Headshot", "screen_fx", "wm_hs_screen_fx", "1" },
+    { "Headshot", "screen_strength", "wm_hs_screen_strength", "65" },
+    { "Headshot", "cam_punch", "wm_hs_cam_punch", "60" },
+    { "Headshot", "hitmarker", "wm_hs_hitmarker", "1" },
+    { "Headshot", "kb_force", "wm_hs_kb_force", "580" },
+    { "Headshot", "wall_decal", "wm_hs_wall_decal", "1" },
+    { "Headshot", "val_sound", "wm_hs_val_sound", "1" }
 };
 static const int s_NumCVarConfigs = sizeof(s_CVarConfigTable) / sizeof(s_CVarConfigTable[0]);
 
@@ -3298,9 +3315,10 @@ static void MasterMenu_RegisterAllCVars(void)
         }
     }
 
-    // Authoritative active game mode & runtime menu open flag (never archived)
+    // Authoritative active game mode & runtime menu/language flags (never archived)
     MasterMenu_RegisterCVar("amx_gamemode", "0", 0);
     MasterMenu_RegisterCVar("mm_menu_open", "0", 0);
+    MasterMenu_RegisterCVar("mm_lang", "0", 0);
 
     // Non-archived runtime telemetry CVars published by world_mod for the live dynamic weather bar
     MasterMenu_RegisterCVar("wm_weather_dyn_phase", "0.0", 0);
@@ -4444,6 +4462,17 @@ void MasterMenu_LoadConfig(void)
         }
     }
     fclose(fp);
+
+    // Sync runtime mm_lang cvar from master_menu.ini (0 = RU, 1 = EN)
+    if (g_MasterSettings.language != 0 && g_MasterSettings.language != 1)
+        g_MasterSettings.language = 0;
+    if (gEngfuncs.Cvar_SetValue)
+        gEngfuncs.Cvar_SetValue("mm_lang", (float)g_MasterSettings.language);
+    if (gEngfuncs.pfnGetCvarPointer)
+    {
+        cvar_t* cvLang = gEngfuncs.pfnGetCvarPointer("mm_lang");
+        if (cvLang) cvLang->value = (float)g_MasterSettings.language;
+    }
 
     // One-time migration of legacy third-person default bind ("f3" / 86 -> "e" / 69)
     if (!bFoundTpBindV2)

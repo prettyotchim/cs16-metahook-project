@@ -34,7 +34,7 @@ if exist "%LOCAL_OUT%" del /f /q "%LOCAL_OUT%"
   -I "%SDK%\include\Interface" ^
   -D "WIN32" -D "NDEBUG" -D "_WINDOWS" -D "_USRDLL" ^
   -finput-charset=UTF-8 -fexec-charset=UTF-8 ^
-  "plugins.cpp" "world_mod.cpp" "world_shader.cpp" "world_studio.cpp" "world_water.cpp" "world_postfx.cpp" "world_dust.cpp" "world_weather.cpp" "world_weather_audio.cpp" ^
+  "plugins.cpp" "world_mod.cpp" "world_shader.cpp" "world_studio.cpp" "world_water.cpp" "world_postfx.cpp" "world_dust.cpp" "world_weather.cpp" "world_weather_audio.cpp" "world_headshot.cpp" ^
   "%SDK%\include\HLSDK\common\interface.cpp" ^
   -lopengl32 -lgdi32 -ldwmapi -lwinmm -static-libgcc -static-libstdc++ ^
   -o "%LOCAL_OUT%"

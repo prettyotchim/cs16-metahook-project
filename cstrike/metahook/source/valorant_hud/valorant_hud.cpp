@@ -1782,6 +1782,19 @@ cvar_t *vh_killfeed_max = NULL;
 cvar_t *vh_combatreport_pos_y = NULL;
 cvar_t *vh_combatreport_show_enemy_hp = NULL;
 cvar_t *vh_endscreen = NULL;
+cvar_t *mm_lang = NULL;
+
+bool ValorantHUD_IsEnglish(void)
+{
+	if (!mm_lang && gEngfuncs.pfnGetCvarPointer)
+		mm_lang = gEngfuncs.pfnGetCvarPointer("mm_lang");
+	return (mm_lang && mm_lang->value >= 0.5f);
+}
+
+const char* VHLoc(const char* ru, const char* en)
+{
+	return ValorantHUD_IsEnglish() ? en : ru;
+}
 
 void ValorantHUD_Init(void)
 {
@@ -1817,6 +1830,7 @@ void ValorantHUD_Init(void)
 	vh_dm_topbar = RegisterCVar("vh_dm_topbar", "1", FCVAR_ARCHIVE);
 	vh_dm_timer = RegisterCVar("vh_dm_timer", "1", FCVAR_ARCHIVE);
 	vh_endscreen = RegisterCVar("vh_endscreen", "1", FCVAR_ARCHIVE);
+	mm_lang = RegisterCVar("mm_lang", "0", 0);
 
 	ValorantHolo_RegisterCVars(RegisterCVar);
 

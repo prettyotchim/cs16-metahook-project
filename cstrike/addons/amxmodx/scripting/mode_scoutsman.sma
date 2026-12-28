@@ -656,6 +656,25 @@ stock LoadAllSpawns()
 		g_bMapHasVoid ? 1 : 0);
 }
 
+stock DisableHostageEntity(ent)
+{
+	if (!pev_valid(ent))
+		return;
+	// Never call EngFunc_RemoveEntity on hostage_entity:
+	// ReGameDLL's CHostageManager keeps raw CHostage* pointers in m_hostage[].
+	// Freeing pvPrivateData crashes mp.dll (CBotManager::OnEvent -> m_improv) on cs_* maps.
+	set_pev(ent, pev_solid, SOLID_NOT);
+	set_pev(ent, pev_movetype, MOVETYPE_NONE);
+	set_pev(ent, pev_takedamage, DAMAGE_NO);
+	set_pev(ent, pev_deadflag, DEAD_DEAD);
+	set_pev(ent, pev_health, 0.0);
+	set_pev(ent, pev_effects, pev(ent, pev_effects) | EF_NODRAW);
+	set_pev(ent, pev_flags, pev(ent, pev_flags) | FL_DORMANT);
+	set_pev(ent, pev_nextthink, 0.0);
+	engfunc(EngFunc_SetSize, ent, Float:{0.0, 0.0, 0.0}, Float:{0.0, 0.0, 0.0});
+	engfunc(EngFunc_SetOrigin, ent, Float:{0.0, 0.0, -4096.0});
+}
+
 stock RemoveMapObjectives()
 {
 	new const szRemove[][] = {
@@ -664,10 +683,14 @@ stock RemoveMapObjectives()
 	};
 	for (new i = 0; i < sizeof(szRemove); i++)
 	{
+		new bool:bIsHostage = (equal(szRemove[i], "hostage_entity") != 0);
 		new ent = -1;
 		while ((ent = engfunc(EngFunc_FindEntityByString, ent, "classname", szRemove[i])) > 0)
 		{
-			engfunc(EngFunc_RemoveEntity, ent);
+			if (bIsHostage)
+				DisableHostageEntity(ent);
+			else
+				engfunc(EngFunc_RemoveEntity, ent);
 		}
 	}
 }
