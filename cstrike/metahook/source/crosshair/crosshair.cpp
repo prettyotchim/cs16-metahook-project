@@ -320,6 +320,8 @@ void Crosshair_DirectorMessage(int iSize, void *pbuf)
 				memcmp(data + i, "SCOT:", 5) == 0 ||
 				memcmp(data + i, "SNOW:", 5) == 0 ||
 				memcmp(data + i, "ENDM:", 5) == 0 ||
+				memcmp(data + i, "MTIM:", 5) == 0 ||
+				memcmp(data + i, "BTAI:", 5) == 0 ||
 				memcmp(data + i, "SK:", 3) == 0)
 				return;
 		}

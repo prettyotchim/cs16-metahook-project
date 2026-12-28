@@ -127,6 +127,17 @@ void MasterMenu_SendWeaponsSync(void);
 void MasterMenu_PostInitSync(void);
 void MasterMenu_UpdateMenuOpenCVar(bool waitingForBind);
 
+// Server-authoritative Match Duration & Bot AI sync API
+bool MasterMenu_HasServerTimelimits(void);
+int  MasterMenu_GetModeTimelimit(int modeIdx, const char* fallbackCvar, int defVal);
+void MasterMenu_SetModeTimelimitLocal(int modeIdx, int mins);
+
+bool MasterMenu_HasServerBotAI(void);
+int  MasterMenu_GetBotSkill(int defVal);
+bool MasterMenu_GetBotAntiCamp(bool defVal);
+int  MasterMenu_GetBotPersonality(int defVal);
+void MasterMenu_SetBotAILocal(int skill, int antiCamp, int personality);
+
 // Custom FOV API
 void MasterMenu_ApplyCustomFOV(void);
 

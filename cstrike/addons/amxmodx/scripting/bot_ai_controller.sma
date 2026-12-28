@@ -29,6 +29,7 @@
 #define TASK_MODE_REAPPLY   9102
 #define TASK_BOT_VISION     9103
 #define TASK_BOT_SUPERVISOR 9104
+#define TASK_SYNC_AI_BASE   9120
 
 // Baseline captured from pre-change project state:
 //   DM (csdm/settings.cfg): csdm_bot_difficulty = 2 (Normal: react 0.40-0.60s, HS 50%, wall 30/40%, recoil 26, err 5,5,10)
@@ -48,6 +49,7 @@ new g_pCvarShotgunBuff;
 
 // Cached profile derived from (bot_skill, bot_anticamp, bot_personality)
 new g_iCurSkill       = DEFAULT_BOT_SKILL;
+new g_iBotAiRev       = 0;
 new g_iYbDifficulty   = 2;
 new g_iYbWallbang     = 2;
 new Float:g_flReactMin = 0.0;
@@ -101,6 +103,7 @@ public plugin_init()
 
 	register_clcmd("amx_set_bot_ai", "Cmd_SetBotAI");
 	register_srvcmd("amx_set_bot_ai", "Cmd_SrvSetBotAI");
+	register_clcmd("amx_req_bot_ai", "Cmd_ReqBotAI");
 	register_clcmd("amx_bot_ai_status", "Cmd_BotAIStatus");
 	register_srvcmd("amx_bot_ai_status", "Cmd_SrvBotAIStatus");
 
@@ -144,6 +147,7 @@ public Task_PostCfgSync()
 	g_iLastMode = GetGameMode();
 	RecomputeSkillProfile();
 	ApplyYaPBSettings(true);
+	SendBotAI(0, 0);
 }
 
 public Task_ModeReapply()
@@ -154,16 +158,89 @@ public Task_ModeReapply()
 public client_putinserver(id)
 {
 	ResetBotState(id);
+	if (!is_user_bot(id))
+	{
+		remove_task(id + TASK_SYNC_AI_BASE);
+		set_task(1.0, "Task_SyncBotAIToPlayer", id + TASK_SYNC_AI_BASE);
+	}
 }
 
 public client_disconnected(id)
 {
+	remove_task(id + TASK_SYNC_AI_BASE);
 	ResetBotState(id);
 	for (new i = 1; i <= 32; i++)
 	{
 		g_flBotSawTime[i][id]  = 0.0;
 		g_flBotLastSeen[i][id] = -10.0;
 		g_flBotReqReact[i][id] = 0.0;
+	}
+}
+
+public Task_SyncBotAIToPlayer(taskId)
+{
+	new id = taskId - TASK_SYNC_AI_BASE;
+	if (id >= 1 && id <= 32 && is_user_connected(id) && !is_user_bot(id))
+	{
+		SendBotAI(id, 0);
+	}
+}
+
+public Cmd_ReqBotAI(id)
+{
+	if (id >= 1 && id <= 32 && is_user_connected(id) && !is_user_bot(id))
+	{
+		SendBotAI(id, 0);
+	}
+	return PLUGIN_HANDLED;
+}
+
+stock SendDirectorPacketTo(target, const packet[])
+{
+	if (!is_user_connected(target) || is_user_bot(target))
+		return;
+
+	new len = strlen(packet) + 31;
+	message_begin(MSG_ONE, 51, _, target); // SVC_DIRECTOR = 51
+	write_byte(len);
+	write_byte(6);        // DRC_CMD_MESSAGE
+	write_byte(0);        // effect
+	write_long(0);        // color
+	write_long(_:-2.0);   // off-screen x
+	write_long(_:-2.0);   // off-screen y
+	write_long(_:0.0);
+	write_long(_:0.0);
+	write_long(_:0.0);
+	write_long(_:0.0);
+	write_string(packet);
+	message_end();
+}
+
+stock SendBotAI(target, senderId)
+{
+	new skill = clamp(get_pcvar_num(g_pCvarSkill), 1, 100);
+	new anti  = get_pcvar_num(g_pCvarAntiCamp) > 0 ? 1 : 0;
+	new pers  = clamp(get_pcvar_num(g_pCvarPersonality), 0, 2);
+	new packet[64];
+
+	if (target > 0)
+	{
+		if (!is_user_connected(target) || is_user_bot(target))
+			return;
+		formatex(packet, charsmax(packet), "BTAI:%d:%d:%d:%d:%d",
+			skill, anti, pers, g_iBotAiRev, (senderId > 0 && target == senderId) ? 1 : 0);
+		SendDirectorPacketTo(target, packet);
+		return;
+	}
+
+	new maxp = get_maxplayers();
+	for (new i = 1; i <= maxp; i++)
+	{
+		if (!is_user_connected(i) || is_user_bot(i))
+			continue;
+		formatex(packet, charsmax(packet), "BTAI:%d:%d:%d:%d:%d",
+			skill, anti, pers, g_iBotAiRev, (senderId > 0 && i == senderId) ? 1 : 0);
+		SendDirectorPacketTo(i, packet);
 	}
 }
 
@@ -294,11 +371,11 @@ stock SaveBotAIConfig()
 	if (!fp)
 		return;
 
-	fprintf(fp, "; Custom Bot AI Controller (1-100)\n");
-	fprintf(fp, "; Baseline captured before custom AI: csdm_bot_difficulty=2 (Normal), yapb.cfg yb_difficulty=3 (Hard)\n");
-	fprintf(fp, "bot_skill %d\n", clamp(get_pcvar_num(g_pCvarSkill), 1, 100));
-	fprintf(fp, "bot_anticamp %d\n", get_pcvar_num(g_pCvarAntiCamp) > 0 ? 1 : 0);
-	fprintf(fp, "bot_personality %d\n", clamp(get_pcvar_num(g_pCvarPersonality), 0, 2));
+	fprintf(fp, "; Custom Bot AI Controller (1-100)^n");
+	fprintf(fp, "; Baseline captured before custom AI: csdm_bot_difficulty=2 (Normal), yapb.cfg yb_difficulty=3 (Hard)^n");
+	fprintf(fp, "bot_skill %d^n", clamp(get_pcvar_num(g_pCvarSkill), 1, 100));
+	fprintf(fp, "bot_anticamp %d^n", get_pcvar_num(g_pCvarAntiCamp) > 0 ? 1 : 0);
+	fprintf(fp, "bot_personality %d^n", clamp(get_pcvar_num(g_pCvarPersonality), 0, 2));
 	fclose(fp);
 }
 
@@ -307,17 +384,17 @@ stock SaveBotAIConfig()
 // =============================================================================
 public Cmd_SetBotAI(id)
 {
-	HandleSetBotAI();
+	HandleSetBotAI(id);
 	return PLUGIN_HANDLED;
 }
 
 public Cmd_SrvSetBotAI()
 {
-	HandleSetBotAI();
+	HandleSetBotAI(0);
 	return PLUGIN_HANDLED;
 }
 
-stock HandleSetBotAI()
+stock HandleSetBotAI(senderId)
 {
 	new a1[16], a2[16], a3[16];
 	read_argv(1, a1, charsmax(a1));
@@ -357,6 +434,7 @@ stock HandleSetBotAI()
 	ApplyYaPBSettings(false);
 	if (changed)
 	{
+		g_iBotAiRev++;
 		// Immediately refresh active reaction windows on skill change
 		for (new i = 1; i <= 32; i++)
 		{
@@ -367,6 +445,11 @@ stock HandleSetBotAI()
 			}
 		}
 		SaveBotAIConfig();
+		SendBotAI(0, senderId);
+	}
+	else if (senderId > 0 && is_user_connected(senderId) && !is_user_bot(senderId))
+	{
+		SendBotAI(senderId, senderId);
 	}
 }
 
@@ -563,13 +646,14 @@ stock ApplyYaPBSettings(bool:forceAll)
 
 		if (mode == MODE_RETAKE)
 		{
-			// Retake T bots must defend planted C4 site — keep camping allowed for site anchors
+			// Retake bots are directed by mode_retake.sma v2 Tactical Director (keep rifles out & allow site defense)
 			if (forceAll)
 			{
 				server_cmd("yb_camping_allowed 1");
 				server_cmd("yb_camping_time_min 8.0");
 				server_cmd("yb_camping_time_max 18.0");
 				server_cmd("yb_walking_allowed 0");
+				server_cmd("yb_random_knife_attacks 0");
 			}
 		}
 		else
@@ -578,6 +662,8 @@ stock ApplyYaPBSettings(bool:forceAll)
 			server_cmd("yb_camping_time_min 5.0");
 			server_cmd("yb_camping_time_max 8.0");
 			server_cmd("yb_walking_allowed 0");
+			if (forceAll)
+				server_cmd("yb_random_knife_attacks 1");
 		}
 	}
 	else

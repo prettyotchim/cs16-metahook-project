@@ -135,6 +135,124 @@ static int s_NumSkinPools = 0;
 static EquippedSkinEntry s_ServerSyncedSkins[16];
 static int s_NumServerSyncedSkins = 0;
 
+// Server-authoritative Match Duration (MTIM:) & Bot AI (BTAI:) state
+static bool  s_bHasServerTimelimits = false;
+static int   s_ServerModeTimelimits[4] = { 10, 10, 10, 10 };
+static int   s_iServerTimelimitRev = -1;
+static DWORD s_dwLastTimelimitLocalEditTick[4] = { 0, 0, 0, 0 };
+static bool  s_bLastTimelimitLocalEditValid[4] = { false, false, false, false };
+
+static bool  s_bHasServerBotAI = false;
+static int   s_ServerBotSkill = 50;
+static int   s_ServerBotAntiCamp = 1;
+static int   s_ServerBotPersonality = 2;
+static int   s_iServerBotAiRev = -1;
+static DWORD s_dwLastBotAiLocalEditTick = 0;
+static bool  s_bLastBotAiLocalEditValid = false;
+
+static void ResetServerSyncedMatchAndBotState(void)
+{
+    s_bHasServerTimelimits = false;
+    s_iServerTimelimitRev = -1;
+    for (int i = 0; i < 4; i++)
+    {
+        s_dwLastTimelimitLocalEditTick[i] = 0;
+        s_bLastTimelimitLocalEditValid[i] = false;
+    }
+
+    s_bHasServerBotAI = false;
+    s_iServerBotAiRev = -1;
+    s_dwLastBotAiLocalEditTick = 0;
+    s_bLastBotAiLocalEditValid = false;
+}
+
+bool MasterMenu_HasServerTimelimits(void)
+{
+    return s_bHasServerTimelimits;
+}
+
+int MasterMenu_GetModeTimelimit(int modeIdx, const char* fallbackCvar, int defVal)
+{
+    if (s_bHasServerTimelimits && modeIdx >= 0 && modeIdx < 4)
+        return s_ServerModeTimelimits[modeIdx];
+
+    if (fallbackCvar && gEngfuncs.pfnGetCvarPointer)
+    {
+        cvar_t* cv = gEngfuncs.pfnGetCvarPointer(fallbackCvar);
+        if (cv) return (int)(cv->value + 0.5f);
+    }
+    return defVal;
+}
+
+void MasterMenu_SetModeTimelimitLocal(int modeIdx, int mins)
+{
+    if (modeIdx < 0 || modeIdx >= 4) return;
+    if (mins < 5) mins = 5;
+    if (mins > 10) mins = 10;
+    s_ServerModeTimelimits[modeIdx] = mins;
+    s_dwLastTimelimitLocalEditTick[modeIdx] = GetTickCount();
+    s_bLastTimelimitLocalEditValid[modeIdx] = true;
+}
+
+bool MasterMenu_HasServerBotAI(void)
+{
+    return s_bHasServerBotAI;
+}
+
+int MasterMenu_GetBotSkill(int defVal)
+{
+    if (s_bHasServerBotAI)
+        return s_ServerBotSkill;
+
+    if (gEngfuncs.pfnGetCvarPointer)
+    {
+        cvar_t* cv = gEngfuncs.pfnGetCvarPointer("bot_skill");
+        if (cv) return (int)(cv->value + 0.5f);
+    }
+    return defVal;
+}
+
+bool MasterMenu_GetBotAntiCamp(bool defVal)
+{
+    if (s_bHasServerBotAI)
+        return (s_ServerBotAntiCamp != 0);
+
+    if (gEngfuncs.pfnGetCvarPointer)
+    {
+        cvar_t* cv = gEngfuncs.pfnGetCvarPointer("bot_anticamp");
+        if (cv) return (cv->value > 0.0f);
+    }
+    return defVal;
+}
+
+int MasterMenu_GetBotPersonality(int defVal)
+{
+    if (s_bHasServerBotAI)
+        return s_ServerBotPersonality;
+
+    if (gEngfuncs.pfnGetCvarPointer)
+    {
+        cvar_t* cv = gEngfuncs.pfnGetCvarPointer("bot_personality");
+        if (cv) return (int)(cv->value + 0.5f);
+    }
+    return defVal;
+}
+
+void MasterMenu_SetBotAILocal(int skill, int antiCamp, int personality)
+{
+    if (skill < 1) skill = 1;
+    if (skill > 100) skill = 100;
+    antiCamp = antiCamp ? 1 : 0;
+    if (personality < 0) personality = 0;
+    if (personality > 2) personality = 2;
+
+    s_ServerBotSkill = skill;
+    s_ServerBotAntiCamp = antiCamp;
+    s_ServerBotPersonality = personality;
+    s_dwLastBotAiLocalEditTick = GetTickCount();
+    s_bLastBotAiLocalEditValid = true;
+}
+
 // Viewmodel live BMP paint override via direct mstudiotexture_t::index swap
 // (bypasses glBindTexture vs glBindTextureEXT, hw.dll currenttexture cache, and csldr GL pointers)
 static bool              s_bVmPaintOverrideActive = false;
@@ -309,6 +427,90 @@ void MasterMenu_DirectorMessage(int iSize, void* pbuf)
 
     for (int i = 1; i <= iSize - 4; i++)
     {
+        if (i <= iSize - 5 && memcmp(data + i, "MTIM:", 5) == 0)
+        {
+            char payload[96];
+            int rem = iSize - (i + 5);
+            int copyLen = (rem < (int)sizeof(payload) - 1) ? rem : (int)sizeof(payload) - 1;
+            if (copyLen > 0)
+                memcpy(payload, data + i + 5, copyLen);
+            payload[copyLen] = '\0';
+            for (int k = 0; payload[k]; k++)
+            {
+                if (payload[k] == '\r' || payload[k] == '\n')
+                {
+                    payload[k] = '\0';
+                    break;
+                }
+            }
+            int dm = 10, rt = 10, es = 10, sm = 10, rev = 0, isSelf = 0;
+            int n = sscanf(payload, "%d:%d:%d:%d:%d:%d", &dm, &rt, &es, &sm, &rev, &isSelf);
+            if (n >= 4)
+            {
+                bool hasRev = (n >= 5);
+                if (hasRev && s_bHasServerTimelimits && rev < s_iServerTimelimitRev)
+                    return;
+                int vals[4] = { dm, rt, es, sm };
+                DWORD nowTick = GetTickCount();
+                for (int m = 0; m < 4; m++)
+                {
+                    if (vals[m] < 5) vals[m] = 5;
+                    if (vals[m] > 10) vals[m] = 10;
+                    bool recentSelfEdit = (s_bHasServerTimelimits && isSelf != 0 &&
+                        s_bLastTimelimitLocalEditValid[m] && (nowTick - s_dwLastTimelimitLocalEditTick[m] < 500));
+                    if (!recentSelfEdit)
+                        s_ServerModeTimelimits[m] = vals[m];
+                }
+                if (hasRev && rev > s_iServerTimelimitRev)
+                    s_iServerTimelimitRev = rev;
+                s_bHasServerTimelimits = true;
+            }
+            return;
+        }
+        if (i <= iSize - 5 && memcmp(data + i, "BTAI:", 5) == 0)
+        {
+            char payload[96];
+            int rem = iSize - (i + 5);
+            int copyLen = (rem < (int)sizeof(payload) - 1) ? rem : (int)sizeof(payload) - 1;
+            if (copyLen > 0)
+                memcpy(payload, data + i + 5, copyLen);
+            payload[copyLen] = '\0';
+            for (int k = 0; payload[k]; k++)
+            {
+                if (payload[k] == '\r' || payload[k] == '\n')
+                {
+                    payload[k] = '\0';
+                    break;
+                }
+            }
+            int skill = 50, anti = 1, pers = 2, rev = 0, isSelf = 0;
+            int n = sscanf(payload, "%d:%d:%d:%d:%d", &skill, &anti, &pers, &rev, &isSelf);
+            if (n >= 3)
+            {
+                bool hasRev = (n >= 4);
+                if (hasRev && s_bHasServerBotAI && rev < s_iServerBotAiRev)
+                    return;
+                if (skill < 1) skill = 1;
+                if (skill > 100) skill = 100;
+                anti = anti ? 1 : 0;
+                if (pers < 0) pers = 0;
+                if (pers > 2) pers = 2;
+
+                DWORD nowTick = GetTickCount();
+                bool recentSelfEdit = (s_bHasServerBotAI && isSelf != 0 &&
+                    s_bLastBotAiLocalEditValid && (nowTick - s_dwLastBotAiLocalEditTick < 500));
+                if (!recentSelfEdit)
+                {
+                    s_ServerBotSkill = skill;
+                    s_ServerBotAntiCamp = anti;
+                    s_ServerBotPersonality = pers;
+                }
+                if (hasRev && rev > s_iServerBotAiRev)
+                    s_iServerBotAiRev = rev;
+                s_bHasServerBotAI = true;
+            }
+            return;
+        }
         if (data[i] == 'S' && data[i + 1] == 'K' && data[i + 2] == ':')
         {
             char payload[128];
@@ -1743,6 +1945,9 @@ static void MasterMenu_SyncServerSettings(void)
         if (escaBoxDur > 2.0f) escaBoxDur = 2.0f;
 
         char cmd[256];
+        // Pull authoritative server-side match durations and bot AI (last changer wins)
+        QueueServerCmd("amx_req_mode_timelimits\n");
+        QueueServerCmd("amx_req_bot_ai\n");
         snprintf(cmd, sizeof(cmd), "csdm_set_weapons %d %d\n", csdmPrim, csdmSec);
         QueueServerCmd(cmd);
         int m4Silen = (GetCVF("csdm_m4a1_silencer", 0.0f) > 0.0f) ? 1 : 0;
@@ -1776,15 +1981,6 @@ static void MasterMenu_SyncServerSettings(void)
         if (smFair > 4) smFair = 4;
         int smFFA = (GetCVF("sm_ffa", 1.0f) > 0.0f) ? 1 : 0;
         snprintf(cmd, sizeof(cmd), "scoutsman_set_config %d %d %d %d %d %d\n", smGrav, smAir, smAirAcc, smBots, smFair, smFFA);
-        QueueServerCmd(cmd);
-        int botSkill = (int)(GetCVF("bot_skill", 50.0f) + 0.5f);
-        if (botSkill < 1) botSkill = 1;
-        if (botSkill > 100) botSkill = 100;
-        int botAntiCamp = (GetCVF("bot_anticamp", 1.0f) > 0.0f) ? 1 : 0;
-        int botPers = (int)(GetCVF("bot_personality", 2.0f) + 0.5f);
-        if (botPers < 0) botPers = 0;
-        if (botPers > 2) botPers = 2;
-        snprintf(cmd, sizeof(cmd), "amx_set_bot_ai %d %d %d\n", botSkill, botAntiCamp, botPers);
         QueueServerCmd(cmd);
         int snFFA = (GetCVF("snow_ffa", 0.0f) > 0.0f) ? 1 : 0;
         int snOne = (GetCVF("snow_oneshot", 0.0f) > 0.0f) ? 1 : 0;
@@ -2905,6 +3101,7 @@ static void Hooked_Connect(void)
 void MasterMenu_InitVACShield(void)
 {
     s_NumServerSyncedSkins = 0;
+    ResetServerSyncedMatchAndBotState();
     s_bPendingServerSync = true;
     if (!s_bWSAInitialized)
     {
@@ -4255,6 +4452,7 @@ void MasterMenu_LoadConfig(void)
     MasterMenu_ApplyCustomFOV();
     MasterMenu_ApplyBhop();
     s_NumServerSyncedSkins = 0;
+    ResetServerSyncedMatchAndBotState();
     s_bPendingServerSync = true;
 }
 

@@ -23,6 +23,7 @@ enum {
 #define TASK_RESPAWN_DM      7103
 #define TASK_MODE_ROTATION   7104
 #define TASK_EXEC_CHANGELEVEL 7199
+#define TASK_SYNC_TL_BASE    7200
 
 new g_pCvarGameMode;
 new g_pCvarAbilitiesEnable;
@@ -34,6 +35,7 @@ new g_pCvarSmTimelimit;
 new g_pCvarSnowTimelimit;
 new g_iAppliedMode = -1;
 new bool:g_bInitialized = false;
+new g_iTimelimitRev = 0;
 
 // Mode-locked map rotation state (prevents timelimit / nextmap.amxx from jumping to DM/default maps)
 new g_szRetakeMaps[MAX_MODE_MAPS][32];
@@ -71,6 +73,7 @@ public plugin_init()
 	register_clcmd("amx_set_abilities_round_reset", "Cmd_SetRoundReset");
 	register_srvcmd("amx_set_abilities_round_reset", "Cmd_SrvSetRoundReset");
 	register_concmd("amx_set_mode_timelimit", "Cmd_SetModeTimelimit");
+	register_clcmd("amx_req_mode_timelimits", "Cmd_ReqModeTimelimits");
 
 	// Observe manual map changes from Master Menu / chat so we never override an explicit choice
 	register_clcmd("amx_csdm_change_map", "Cmd_ObserveManualMapChange");
@@ -200,6 +203,67 @@ public Task_PostMapSync()
 	g_bInitialized = true;
 	new mode = clamp(get_pcvar_num(g_pCvarGameMode), MODE_DM, MODE_SNOWBALL);
 	ApplyModeSettings(mode, false);
+	SendModeTimelimits(0, 0);
+}
+
+public client_putinserver(id)
+{
+	if (!is_user_bot(id))
+	{
+		remove_task(id + TASK_SYNC_TL_BASE);
+		set_task(1.0, "Task_SyncTimelimitsToPlayer", id + TASK_SYNC_TL_BASE);
+	}
+}
+
+public client_disconnected(id)
+{
+	remove_task(id + TASK_SYNC_TL_BASE);
+}
+
+public Task_SyncTimelimitsToPlayer(taskId)
+{
+	new id = taskId - TASK_SYNC_TL_BASE;
+	if (id >= 1 && id <= 32 && is_user_connected(id) && !is_user_bot(id))
+	{
+		SendModeTimelimits(id, 0);
+	}
+}
+
+public Cmd_ReqModeTimelimits(id)
+{
+	if (id >= 1 && id <= 32 && is_user_connected(id) && !is_user_bot(id))
+	{
+		SendModeTimelimits(id, 0);
+	}
+	return PLUGIN_HANDLED;
+}
+
+stock SendModeTimelimits(target, senderId)
+{
+	new packet[64];
+	if (target > 0)
+	{
+		if (!is_user_connected(target) || is_user_bot(target))
+			return;
+		formatex(packet, charsmax(packet), "MTIM:%d:%d:%d:%d:%d:%d",
+			GetModeTimelimit(MODE_DM), GetModeTimelimit(MODE_RETAKE),
+			GetModeTimelimit(MODE_ESCALATION), GetModeTimelimit(MODE_SCOUTSMAN),
+			g_iTimelimitRev, (senderId > 0 && target == senderId) ? 1 : 0);
+		SendDirectorPacketTo(target, packet);
+		return;
+	}
+
+	new maxp = get_maxplayers();
+	for (new i = 1; i <= maxp; i++)
+	{
+		if (!is_user_connected(i) || is_user_bot(i))
+			continue;
+		formatex(packet, charsmax(packet), "MTIM:%d:%d:%d:%d:%d:%d",
+			GetModeTimelimit(MODE_DM), GetModeTimelimit(MODE_RETAKE),
+			GetModeTimelimit(MODE_ESCALATION), GetModeTimelimit(MODE_SCOUTSMAN),
+			g_iTimelimitRev, (senderId > 0 && i == senderId) ? 1 : 0);
+		SendDirectorPacketTo(i, packet);
+	}
 }
 
 public Task_WatchGameMode()
@@ -330,7 +394,9 @@ public Cmd_SetModeTimelimit(id)
 	new oldMins = GetModeTimelimit(mode);
 
 	set_pcvar_num(pcvar, mins);
+	g_iTimelimitRev++;
 	SaveModeTimelimits();
+	SendModeTimelimits(0, id);
 
 	new curMode = clamp(get_pcvar_num(g_pCvarGameMode), MODE_DM, MODE_SNOWBALL);
 	if (mode == curMode && !(cvar_exists("csdm_endscreen_active") && get_cvar_num("csdm_endscreen_active") > 0))
@@ -999,27 +1065,35 @@ public Task_RespawnForDM()
 	}
 }
 
+stock SendDirectorPacketTo(target, const packet[])
+{
+	if (!is_user_connected(target) || is_user_bot(target))
+		return;
+
+	new len = strlen(packet) + 31;
+	message_begin(MSG_ONE, 51, _, target); // SVC_DIRECTOR = 51
+	write_byte(len);
+	write_byte(6);        // DRC_CMD_MESSAGE
+	write_byte(0);        // effect
+	write_long(0);        // color
+	write_long(_:-2.0);   // off-screen x
+	write_long(_:-2.0);   // off-screen y
+	write_long(_:0.0);
+	write_long(_:0.0);
+	write_long(_:0.0);
+	write_long(_:0.0);
+	write_string(packet);
+	message_end();
+}
+
 stock BroadcastDirectorPacket(const packet[])
 {
 	new maxp = get_maxplayers();
-	new len = strlen(packet) + 31;
 	for (new i = 1; i <= maxp; i++)
 	{
 		if (!is_user_connected(i) || is_user_bot(i))
 			continue;
 
-		message_begin(MSG_ONE, 51, _, i); // SVC_DIRECTOR = 51
-		write_byte(len);
-		write_byte(6);        // DRC_CMD_MESSAGE
-		write_byte(0);        // effect
-		write_long(0);        // color
-		write_long(_:-2.0);   // off-screen x
-		write_long(_:-2.0);   // off-screen y
-		write_long(_:0.0);
-		write_long(_:0.0);
-		write_long(_:0.0);
-		write_long(_:0.0);
-		write_string(packet);
-		message_end();
+		SendDirectorPacketTo(i, packet);
 	}
 }

@@ -87,13 +87,15 @@ void DrawTab_Match(float scale, int* pMapLaunchMode)
 
             auto DrawModeDurationSlider = [&](int modeIdx, const char* cvarName)
             {
-                int tl = ImClamp(GetCVarInt(cvarName, 10), 5, 10);
+                int tl = ImClamp(MasterMenu_GetModeTimelimit(modeIdx, cvarName, 10), 5, 10);
                 int prevTl = tl;
                 if (Tac_SliderInt(Loc("Длительность матча", "Match Duration"), &tl, 5, 10, Loc("%d мин", "%d min")))
                 {
                     if (tl != prevTl)
                     {
-                        SetCVarInt(cvarName, tl);
+                        MasterMenu_SetModeTimelimitLocal(modeIdx, tl);
+                        if (!MasterMenu_HasServerTimelimits())
+                            SetCVarInt(cvarName, tl);
                         char cmd[64];
                         snprintf(cmd, sizeof(cmd), "amx_set_mode_timelimit %d %d", modeIdx, tl);
                         ExecCmd(cmd);

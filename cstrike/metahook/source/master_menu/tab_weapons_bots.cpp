@@ -1290,12 +1290,19 @@ void DrawTab_WeaponsBots(float scale)
             static double s_flLastBotAiSend = -10.0;
             static bool   s_bPendingBotAiSend = false;
 
-            int botSkill = ImClamp(GetCVarInt("bot_skill", 50), 1, 100);
-            bool bAntiCamp = GetCVarBool("bot_anticamp", true);
-            int botPers = ImClamp(GetCVarInt("bot_personality", 2), 0, 2);
+            int botSkill = ImClamp(MasterMenu_GetBotSkill(GetCVarInt("bot_skill", 50)), 1, 100);
+            bool bAntiCamp = MasterMenu_GetBotAntiCamp(GetCVarBool("bot_anticamp", true));
+            int botPers = ImClamp(MasterMenu_GetBotPersonality(GetCVarInt("bot_personality", 2)), 0, 2);
 
             auto SendBotAiNow = [&](int sk, bool ac, int pr)
             {
+                MasterMenu_SetBotAILocal(sk, ac ? 1 : 0, pr);
+                if (!MasterMenu_HasServerBotAI())
+                {
+                    SetCVarInt("bot_skill", sk);
+                    SetCVarBool("bot_anticamp", ac);
+                    SetCVarInt("bot_personality", pr);
+                }
                 char cmd[96];
                 snprintf(cmd, sizeof(cmd), "amx_set_bot_ai %d %d %d", sk, ac ? 1 : 0, pr);
                 ExecCmd(cmd);
@@ -1322,8 +1329,12 @@ void DrawTab_WeaponsBots(float scale)
             {
                 if (botSkill != prevSkill)
                 {
-                    SetCVarInt("bot_skill", botSkill);
-                    MasterMenu_MarkDirty(false);
+                    MasterMenu_SetBotAILocal(botSkill, bAntiCamp ? 1 : 0, botPers);
+                    if (!MasterMenu_HasServerBotAI())
+                    {
+                        SetCVarInt("bot_skill", botSkill);
+                        MasterMenu_MarkDirty(false);
+                    }
                     bAiChanged = true;
                 }
             }
@@ -1370,9 +1381,9 @@ void DrawTab_WeaponsBots(float scale)
                 activePreset >= 0 && activePreset < 5)
             {
                 botSkill = s_PresetVals[activePreset];
-                SetCVarInt("bot_skill", botSkill);
                 SendBotAiNow(botSkill, bAntiCamp, botPers);
-                MasterMenu_MarkDirty(true);
+                if (!MasterMenu_HasServerBotAI())
+                    MasterMenu_MarkDirty(true);
             }
             if (ImGui::IsItemHovered())
             {
@@ -1466,9 +1477,9 @@ void DrawTab_WeaponsBots(float scale)
 
             if (Tac_Toggle(Loc("Без кемпа (активные боты)", "Anti-Camp (Active Bots)"), &bAntiCamp))
             {
-                SetCVarBool("bot_anticamp", bAntiCamp);
                 SendBotAiNow(botSkill, bAntiCamp, botPers);
-                MasterMenu_MarkDirty(true);
+                if (!MasterMenu_HasServerBotAI())
+                    MasterMenu_MarkDirty(true);
             }
             if (ImGui::IsItemHovered())
             {
@@ -1488,9 +1499,9 @@ void DrawTab_WeaponsBots(float scale)
             };
             if (Tac_Segmented("BotPersonalitySeg", &botPers, persItems, 3, 25.0f))
             {
-                SetCVarInt("bot_personality", botPers);
                 SendBotAiNow(botSkill, bAntiCamp, botPers);
-                MasterMenu_MarkDirty(true);
+                if (!MasterMenu_HasServerBotAI())
+                    MasterMenu_MarkDirty(true);
             }
             if (ImGui::IsItemHovered())
             {
