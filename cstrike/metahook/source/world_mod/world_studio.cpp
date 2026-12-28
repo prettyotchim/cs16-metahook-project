@@ -1495,6 +1495,27 @@ static void Hook_R_DrawViewModel(void)
         g_pfnOrig_R_DrawViewModel();
     s_bDrawingViewModel = prevDrawingVM;
 
+    // Option 2 diegetic 3D weapon hologram (rendered against live viewmodel depth & stencil mask 0x08)
+    {
+        typedef void (*VH_RenderHolo3D_t)(void);
+        static VH_RenderHolo3D_t s_pfnRenderHolo3D = NULL;
+        static int s_iLookupCooldown = 0;
+        if (!s_pfnRenderHolo3D && s_iLookupCooldown <= 0)
+        {
+            HMODULE hVH = GetModuleHandleA("valorant_hud.dll");
+            if (hVH)
+                s_pfnRenderHolo3D = (VH_RenderHolo3D_t)GetProcAddress(hVH, "ValorantHolo_Render3D");
+            if (!s_pfnRenderHolo3D)
+                s_iLookupCooldown = 60;
+        }
+        else if (s_iLookupCooldown > 0)
+        {
+            s_iLookupCooldown--;
+        }
+        if (s_pfnRenderHolo3D)
+            s_pfnRenderHolo3D();
+    }
+
     if (bOverrodeVmFovCvar && pCvarVmFov)
     {
         pCvarVmFov->value = savedVmFovVal;

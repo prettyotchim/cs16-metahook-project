@@ -983,6 +983,23 @@ static const CVarConfigDef s_CVarConfigTable[] = {
     { "Interface", "dm_topbar", "vh_dm_topbar", "1" },
     { "Interface", "dm_timer", "vh_dm_timer", "1" },
     { "Interface", "menu_key", "vh_menu_key", "0" },
+    { "Interface", "holo_enable", "vh_holo_enable", "1" },
+    { "Interface", "holo_hide_bottom", "vh_holo_hide_bottom", "1" },
+    { "Interface", "holo_depth_test", "vh_holo_depth_test", "1" },
+    { "Interface", "holo_follow_mode", "vh_holo_follow_mode", "0" },
+    { "Interface", "holo_scale", "vh_holo_scale", "1.0" },
+    { "Interface", "holo_alpha", "vh_holo_alpha", "0.96" },
+    { "Interface", "holo_offset_x", "vh_holo_offset_x", "0.0" },
+    { "Interface", "holo_offset_y", "vh_holo_offset_y", "0.0" },
+    { "Interface", "holo_offset_z", "vh_holo_offset_z", "0.0" },
+    { "Interface", "holo_tilt_yaw", "vh_holo_tilt_yaw", "18.0" },
+    { "Interface", "holo_tilt_pitch", "vh_holo_tilt_pitch", "-4.0" },
+    { "Interface", "holo_show_ammo", "vh_holo_show_ammo", "1" },
+    { "Interface", "holo_show_hp", "vh_holo_show_hp", "1" },
+    { "Interface", "holo_show_armor", "vh_holo_show_armor", "1" },
+    { "Interface", "holo_show_wasd", "vh_holo_show_wasd", "1" },
+    { "Interface", "holo_show_spd", "vh_holo_show_spd", "1" },
+    { "Interface", "holo_low_alert", "vh_holo_low_alert", "1" },
 
     // [Frametime]
     { "Frametime", "enable", "ft_enable", "1" },
@@ -4045,6 +4062,23 @@ static void SyncCrosshairCfg(void)
     fprintf(fp, "vh_combatreport_show_enemy_hp %s\n", GetCVarValueSafe("vh_combatreport_show_enemy_hp", "1"));
     fprintf(fp, "vh_combatreport_time %s\n", GetCVarValueSafe("vh_combatreport_time", "6.0"));
     fprintf(fp, "vh_combatreport_pos_y %s\n", GetCVarValueSafe("vh_combatreport_pos_y", "0"));
+    fprintf(fp, "vh_holo_enable %s\n", GetCVarValueSafe("vh_holo_enable", "1"));
+    fprintf(fp, "vh_holo_hide_bottom %s\n", GetCVarValueSafe("vh_holo_hide_bottom", "1"));
+    fprintf(fp, "vh_holo_depth_test %s\n", GetCVarValueSafe("vh_holo_depth_test", "1"));
+    fprintf(fp, "vh_holo_follow_mode %s\n", GetCVarValueSafe("vh_holo_follow_mode", "0"));
+    fprintf(fp, "vh_holo_scale %s\n", GetCVarValueSafe("vh_holo_scale", "1.0"));
+    fprintf(fp, "vh_holo_alpha %s\n", GetCVarValueSafe("vh_holo_alpha", "0.96"));
+    fprintf(fp, "vh_holo_offset_x %s\n", GetCVarValueSafe("vh_holo_offset_x", "0.0"));
+    fprintf(fp, "vh_holo_offset_y %s\n", GetCVarValueSafe("vh_holo_offset_y", "0.0"));
+    fprintf(fp, "vh_holo_offset_z %s\n", GetCVarValueSafe("vh_holo_offset_z", "0.0"));
+    fprintf(fp, "vh_holo_tilt_yaw %s\n", GetCVarValueSafe("vh_holo_tilt_yaw", "18.0"));
+    fprintf(fp, "vh_holo_tilt_pitch %s\n", GetCVarValueSafe("vh_holo_tilt_pitch", "-4.0"));
+    fprintf(fp, "vh_holo_show_ammo %s\n", GetCVarValueSafe("vh_holo_show_ammo", "1"));
+    fprintf(fp, "vh_holo_show_hp %s\n", GetCVarValueSafe("vh_holo_show_hp", "1"));
+    fprintf(fp, "vh_holo_show_armor %s\n", GetCVarValueSafe("vh_holo_show_armor", "1"));
+    fprintf(fp, "vh_holo_show_wasd %s\n", GetCVarValueSafe("vh_holo_show_wasd", "1"));
+    fprintf(fp, "vh_holo_show_spd %s\n", GetCVarValueSafe("vh_holo_show_spd", "1"));
+    fprintf(fp, "vh_holo_low_alert %s\n", GetCVarValueSafe("vh_holo_low_alert", "1"));
 
     fclose(fp);
 }

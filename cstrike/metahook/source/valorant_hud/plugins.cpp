@@ -15,6 +15,7 @@
 #include "plugins.h"
 #include "valorant_hud.h"
 #include "valorant_gui.h"
+#include "valorant_holo.h"
 
 cl_exportfuncs_t gExportfuncs = { 0 };
 cl_enginefunc_t gEngfuncs = { 0 };
@@ -286,6 +287,7 @@ void HUD_CL_CreateMove(float frametime, struct usercmd_s *cmd, int active)
 {
 	if (ValorantEndScreen_IsActive())
 	{
+		ValorantHUD_UpdateMoveKeys(NULL);
 		if (cmd)
 		{
 			memset(cmd, 0, sizeof(*cmd));
@@ -306,6 +308,7 @@ void HUD_CL_CreateMove(float frametime, struct usercmd_s *cmd, int active)
 
 	if (ValorantGUI_IsOpen() || ValorantHUD_IsScoreboardCursorActive() || ValorantMapVote_IsCursorActive())
 	{
+		ValorantHUD_UpdateMoveKeys(NULL);
 		// While menu/scoreboard is active, DO NOT run client.dll's CreateMove because
 		// client.dll IN_MouseMove calls SetCursorPos, locking cursor to screen center!
 		if (cmd)
@@ -318,6 +321,8 @@ void HUD_CL_CreateMove(float frametime, struct usercmd_s *cmd, int active)
 
 	if (gExportfuncs.CL_CreateMove)
 		gExportfuncs.CL_CreateMove(frametime, cmd, active);
+
+	ValorantHUD_UpdateMoveKeys(cmd);
 }
 
 void HUD_DirectorMessage(int iSize, void *pbuf)
@@ -467,6 +472,9 @@ static void VH_EndScreenLog(const char *fmt, ...)
 
 static void __attribute__((thiscall)) VH_Hook_StudioDrawPoints(void *pthis)
 {
+	if (!ValorantEndScreen_IsActive())
+		ValorantHolo_CaptureFromStudioDrawPoints(pthis, g_pVHEngineStudio);
+
 	if (s_iVHActiveEndScreenSlot >= 0 && ValorantEndScreen_IsActive() &&
 	    g_pVHEngineStudio && g_pVHEngineStudio->StudioGetBoneTransform &&
 	    pthis && !IsBadReadPtr(pthis, 0x50))

@@ -13,7 +13,7 @@ static int s_iSubTabInterface = 0;
 void TabInterface_SetSubTab(int idx)
 {
     if (idx < 0) idx = 0;
-    if (idx > 2) idx = 2;
+    if (idx > 3) idx = 3;
     s_iSubTabInterface = idx;
 }
 
@@ -433,14 +433,141 @@ static void DrawSubtab_Frametime(float scale)
     ImGui::Dummy(ImVec2(1.0f, 0.0f));
 }
 
+static void DrawSubtab_WeaponHologram(float scale)
+{
+    const TacPalette& p = MasterTheme_GetPalette();
+    float availW = ImGui::GetContentRegionAvail().x;
+    float colGap = 14.0f * scale;
+    float colW = floorf((availW - colGap) * 0.5f);
+    ImVec2 rowStart = ImGui::GetCursorScreenPos();
+
+    ImGui::BeginGroup();
+    {
+        if (Tac_BeginModuleCard("HoloGeneralCard", Loc("Голограмма на оружии (3D HUD)", "Weapon 3D Hologram HUD"), colW, 0.0f))
+        {
+            bool bEn = GetCVarBool("vh_holo_enable", true);
+            if (Tac_Toggle(Loc("Включить 3D голограмму на оружии", "Enable 3D Weapon Hologram"), &bEn))
+                SetCVarBool("vh_holo_enable", bEn);
+
+            bool bHideBottom = GetCVarBool("vh_holo_hide_bottom", true);
+            if (Tac_Toggle(Loc("Скрывать нижние HP и патроны", "Auto-hide Bottom HP & Ammo"), &bHideBottom))
+                SetCVarBool("vh_holo_hide_bottom", bHideBottom);
+
+            bool bDepth = GetCVarBool("vh_holo_depth_test", true);
+            if (Tac_Toggle(Loc("3D перекрытие руками и оружием", "3D Depth Occlusion by Weapon"), &bDepth))
+                SetCVarBool("vh_holo_depth_test", bDepth);
+
+            bool bLow = GetCVarBool("vh_holo_low_alert", true);
+            if (Tac_Toggle(Loc("Подсветка низких HP и патронов", "Low HP / Ammo Alert Color"), &bLow))
+                SetCVarBool("vh_holo_low_alert", bLow);
+
+            DrawInterfaceDivider(scale);
+
+            ImGui::TextColored(p.InkSoft, "%s", Loc("Режим привязки к кости оружия", "Weapon Bone Tracking Mode"));
+            int followMode = GetCVarInt("vh_holo_follow_mode", 0);
+            const char* modeLabels[2] = {
+                Loc("Жёстко 1:1", "Rigid 1:1"),
+                Loc("Плавный крен", "Soft Roll")
+            };
+            if (Tac_Segmented("##HoloFollowMode", &followMode, modeLabels, 2, 26.0f))
+                SetCVarInt("vh_holo_follow_mode", followMode);
+
+            DrawInterfaceDivider(scale);
+
+            ImGui::TextColored(p.InkSoft, "%s", Loc("Отображаемые блоки", "Visible Stats"));
+            bool bAmmo = GetCVarBool("vh_holo_show_ammo", true);
+            if (Tac_Toggle(Loc("Патроны (магазин / резерв)", "Ammo (Clip / Reserve)"), &bAmmo))
+                SetCVarBool("vh_holo_show_ammo", bAmmo);
+
+            bool bHP = GetCVarBool("vh_holo_show_hp", true);
+            if (Tac_Toggle(Loc("Здоровье (HP + полоска)", "Health (HP + Bar)"), &bHP))
+                SetCVarBool("vh_holo_show_hp", bHP);
+
+            bool bArmor = GetCVarBool("vh_holo_show_armor", true);
+            if (Tac_Toggle(Loc("Броня (щит + полоска)", "Armor (Shield + Bar)"), &bArmor))
+                SetCVarBool("vh_holo_show_armor", bArmor);
+
+            bool bWasd = GetCVarBool("vh_holo_show_wasd", true);
+            if (Tac_Toggle(Loc("Клавиши движения (WASD)", "Movement Keys (WASD)"), &bWasd))
+                SetCVarBool("vh_holo_show_wasd", bWasd);
+
+            bool bSpd = GetCVarBool("vh_holo_show_spd", true);
+            if (Tac_Toggle(Loc("Скорость (SPD)", "Speed (SPD)"), &bSpd))
+                SetCVarBool("vh_holo_show_spd", bSpd);
+        }
+        Tac_EndModuleCard();
+    }
+    ImGui::EndGroup();
+    float col1Bottom = ImGui::GetItemRectMax().y;
+
+    ImGui::SetCursorScreenPos(ImVec2(rowStart.x + colW + colGap, rowStart.y));
+    ImGui::BeginGroup();
+    {
+        if (Tac_BeginModuleCard("HoloTransformCard", Loc("Позиция, масштаб и наклон", "Position, Scale & Tilt"), colW, 0.0f))
+        {
+            float holoScale = GetCVarFloat("vh_holo_scale", 1.0f);
+            if (Tac_SliderFloat(Loc("Масштаб", "Scale"), &holoScale, 0.5f, 2.0f, "%.2fx"))
+                SetCVarFloat("vh_holo_scale", holoScale);
+
+            float holoAlpha = GetCVarFloat("vh_holo_alpha", 0.96f);
+            if (Tac_SliderFloat(Loc("Непрозрачность", "Opacity"), &holoAlpha, 0.25f, 1.0f, "%.2f"))
+                SetCVarFloat("vh_holo_alpha", holoAlpha);
+
+            DrawInterfaceDivider(scale);
+
+            float offX = GetCVarFloat("vh_holo_offset_x", 0.0f);
+            if (Tac_SliderFloat(Loc("Смещение X (влево / вправо)", "Offset X (Left / Right)"), &offX, -10.0f, 10.0f, "%.1f"))
+                SetCVarFloat("vh_holo_offset_x", offX);
+
+            float offZ = GetCVarFloat("vh_holo_offset_z", 0.0f);
+            if (Tac_SliderFloat(Loc("Смещение Z (вниз / вверх)", "Offset Z (Down / Up)"), &offZ, -10.0f, 10.0f, "%.1f"))
+                SetCVarFloat("vh_holo_offset_z", offZ);
+
+            float offY = GetCVarFloat("vh_holo_offset_y", 0.0f);
+            if (Tac_SliderFloat(Loc("Глубина Y (дальше / ближе)", "Depth Y (Far / Near)"), &offY, -10.0f, 10.0f, "%.1f"))
+                SetCVarFloat("vh_holo_offset_y", offY);
+
+            DrawInterfaceDivider(scale);
+
+            float tiltYaw = GetCVarFloat("vh_holo_tilt_yaw", 18.0f);
+            if (Tac_SliderFloat(Loc("Поворот (Yaw)", "Tilt Yaw"), &tiltYaw, -50.0f, 50.0f, "%.0f deg"))
+                SetCVarFloat("vh_holo_tilt_yaw", tiltYaw);
+
+            float tiltPitch = GetCVarFloat("vh_holo_tilt_pitch", -4.0f);
+            if (Tac_SliderFloat(Loc("Наклон (Pitch)", "Tilt Pitch"), &tiltPitch, -40.0f, 40.0f, "%.0f deg"))
+                SetCVarFloat("vh_holo_tilt_pitch", tiltPitch);
+
+            DrawInterfaceDivider(scale);
+
+            if (Tac_Button(Loc("Сбросить позицию по умолчанию", "Reset Position to Default"), ImVec2(colW - 28.0f * scale, 28.0f * scale)))
+            {
+                SetCVarFloat("vh_holo_scale", 1.0f);
+                SetCVarFloat("vh_holo_alpha", 0.96f);
+                SetCVarFloat("vh_holo_offset_x", 0.0f);
+                SetCVarFloat("vh_holo_offset_y", 0.0f);
+                SetCVarFloat("vh_holo_offset_z", 0.0f);
+                SetCVarFloat("vh_holo_tilt_yaw", 18.0f);
+                SetCVarFloat("vh_holo_tilt_pitch", -4.0f);
+            }
+        }
+        Tac_EndModuleCard();
+    }
+    ImGui::EndGroup();
+    float col2Bottom = ImGui::GetItemRectMax().y;
+
+    ImGui::SetCursorScreenPos(ImVec2(rowStart.x, ImMax(col1Bottom, col2Bottom) + 4.0f * scale));
+    ImGui::Dummy(ImVec2(1.0f, 0.0f));
+}
+
 void DrawTab_Interface(float scale)
 {
-    const char* subTabs[3] = {
+    const char* subTabs[4] = {
         Loc("Ribbon HUD и Радар", "Ribbon & Radar"),
         Loc("Киллфид и Отчёт", "Killfeed & Report"),
-        Loc("Фреймтайм", "Frametime")
+        Loc("Фреймтайм", "Frametime"),
+        Loc("Голограмма", "Hologram")
     };
-    Tac_Segmented("##InterfaceSubTabs", &s_iSubTabInterface, subTabs, 3, 28.0f);
+    Tac_Segmented("##InterfaceSubTabs", &s_iSubTabInterface, subTabs, 4, 28.0f);
     ImGui::Spacing();
 
     switch (s_iSubTabInterface)
@@ -448,6 +575,7 @@ void DrawTab_Interface(float scale)
     case 0: DrawSubtab_RibbonAndRadar(scale); break;
     case 1: DrawSubtab_KillfeedAndReport(scale); break;
     case 2: DrawSubtab_Frametime(scale); break;
+    case 3: DrawSubtab_WeaponHologram(scale); break;
     default: s_iSubTabInterface = 0; DrawSubtab_RibbonAndRadar(scale); break;
     }
 }

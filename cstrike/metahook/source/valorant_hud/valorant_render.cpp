@@ -6,6 +6,7 @@
 #include "valorant_render.h"
 #include "valorant_gui.h"
 #include "valorant_stats.h"
+#include "valorant_holo.h"
 #include "plugins.h"
 #include "imgui/imgui.h"
 #include "imgui/imgui_impl_win32.h"
@@ -354,6 +355,25 @@ static void LoadHUDHighResFonts(float scale, float endScale)
 
 	g_pFontSBNum = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\tahomabd.ttf", 28.0f * sbs, &sbCfg, io.Fonts->GetGlyphRangesCyrillic());
 	if (!g_pFontSBNum) g_pFontSBNum = g_pFontSBTitle;
+
+	// High-res condensed strict esports fonts for 640x320 diegetic weapon hologram FBO
+	ImFontConfig holoCfg;
+	holoCfg.OversampleH = 2;
+	holoCfg.OversampleV = 2;
+	holoCfg.PixelSnapH = false;
+	static const ImWchar kHoloRanges[] = { 0x0020, 0x007E, 0 };
+
+	g_pFontHoloClip = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\framd.ttf", 104.0f, &holoCfg, kHoloRanges);
+	if (!g_pFontHoloClip) g_pFontHoloClip = g_pFontHugeBold;
+
+	g_pFontHoloReserve = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\framd.ttf", 40.0f, &holoCfg, kHoloRanges);
+	if (!g_pFontHoloReserve) g_pFontHoloReserve = g_pFontMediumBold;
+
+	g_pFontHoloStat = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\framd.ttf", 46.0f, &holoCfg, kHoloRanges);
+	if (!g_pFontHoloStat) g_pFontHoloStat = g_pFontMediumBold;
+
+	g_pFontHoloLabel = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\segoeuib.ttf", 24.0f, &holoCfg, kHoloRanges);
+	if (!g_pFontHoloLabel) g_pFontHoloLabel = g_pFontSmall;
 
 	ImGui_ImplOpenGL2_DestroyDeviceObjects();
 	ImGui_ImplOpenGL2_CreateDeviceObjects();
@@ -5610,15 +5630,18 @@ void ValorantRender_Draw(float time)
 		// 2. Circular Minimap / Radar
 		DrawCircularMinimap(drawList, scale, curTime);
 
+		bool hideBottomForHolo = ValorantHolo_ShouldHideBottomHUD();
+
 		// 3. Bottom-Left Health & Shield
-		DrawBottomLeftHealth(drawList, screenH, scale, curTime);
+		if (!hideBottomForHolo)
+			DrawBottomLeftHealth(drawList, screenH, scale, curTime);
 
 		// 4. Bottom-Right Weapon & Ammo & Cash (or vertical right-side Snowball Inventory Dock!)
 		if (snowActive)
 		{
 			DrawSnowballInventoryDock(drawList, screenW, screenH, scale, curTime);
 		}
-		else
+		else if (!hideBottomForHolo)
 		{
 			DrawBottomRightAmmo(drawList, screenW, screenH, scale, curTime);
 		}
@@ -5680,4 +5703,6 @@ void ValorantRender_Draw(float time)
 
 	ImGui::Render();
 	ImGui_ImplOpenGL2_RenderDrawData(ImGui::GetDrawData());
+
+	ValorantHolo_UpdateTexture(gEngfuncs.GetClientTime());
 }

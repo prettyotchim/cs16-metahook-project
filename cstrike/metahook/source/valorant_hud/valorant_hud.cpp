@@ -1,11 +1,13 @@
 #include <metahook.h>
 #include <cvardef.h>
 #include <entity_state.h>
+#include <usercmd.h>
 #include <ref_params.h>
 #include "valorant_hud.h"
 #include "valorant_render.h"
 #include "valorant_gui.h"
 #include "valorant_stats.h"
+#include "valorant_holo.h"
 #include "plugins.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -213,6 +215,58 @@ static pfnUserMsgHook g_pfnOrigHealth = NULL;
 static pfnUserMsgHook g_pfnOrigBattery = NULL;
 static pfnUserMsgHook g_pfnOrigCurWeapon = NULL;
 static pfnUserMsgHook g_pfnOrigAmmoX = NULL;
+static pfnUserMsgHook g_pfnOrigWeaponList = NULL;
+
+// Authoritative weaponId -> AmmoX index map (seeded with CS 1.6 defaults, updated by WeaponList)
+static int g_WeaponAmmoType[32];
+
+static void InitDefaultWeaponAmmoTypes(void)
+{
+	for (int i = 0; i < 32; ++i)
+		g_WeaponAmmoType[i] = -1;
+	g_WeaponAmmoType[CSW_P228]         = 9;
+	g_WeaponAmmoType[CSW_SCOUT]        = 2;
+	g_WeaponAmmoType[CSW_HEGRENADE]    = 12;
+	g_WeaponAmmoType[CSW_XM1014]       = 5;
+	g_WeaponAmmoType[CSW_C4]           = 14;
+	g_WeaponAmmoType[CSW_MAC10]        = 6;
+	g_WeaponAmmoType[CSW_AUG]          = 4;
+	g_WeaponAmmoType[CSW_SMOKEGRENADE] = 13;
+	g_WeaponAmmoType[CSW_ELITE]        = 10;
+	g_WeaponAmmoType[CSW_FIVESEVEN]    = 7;
+	g_WeaponAmmoType[CSW_UMP45]        = 6;
+	g_WeaponAmmoType[CSW_SG550]        = 4;
+	g_WeaponAmmoType[CSW_GALIL]        = 4;
+	g_WeaponAmmoType[CSW_FAMAS]        = 4;
+	g_WeaponAmmoType[CSW_USP]          = 6;
+	g_WeaponAmmoType[CSW_GLOCK18]      = 10;
+	g_WeaponAmmoType[CSW_AWP]          = 1;
+	g_WeaponAmmoType[CSW_MP5NAVY]      = 10;
+	g_WeaponAmmoType[CSW_M249]         = 3;
+	g_WeaponAmmoType[CSW_M3]           = 5;
+	g_WeaponAmmoType[CSW_M4A1]         = 4;
+	g_WeaponAmmoType[CSW_TMP]          = 10;
+	g_WeaponAmmoType[CSW_G3SG1]        = 2;
+	g_WeaponAmmoType[CSW_FLASHBANG]    = 11;
+	g_WeaponAmmoType[CSW_DEAGLE]       = 8;
+	g_WeaponAmmoType[CSW_SG552]        = 4;
+	g_WeaponAmmoType[CSW_AK47]         = 2;
+	g_WeaponAmmoType[CSW_KNIFE]        = -1;
+	g_WeaponAmmoType[CSW_P90]          = 7;
+}
+
+static void RefreshActiveAmmoReserve(void)
+{
+	int id = g_HUDState.weaponId;
+	if (id >= 0 && id < 32)
+	{
+		int ammoType = g_WeaponAmmoType[id];
+		if (ammoType >= 0 && ammoType < 32)
+			g_HUDState.ammoReserve = g_HUDState.ammoByIndex[ammoType];
+		else
+			g_HUDState.ammoReserve = -1;
+	}
+}
 static pfnUserMsgHook g_pfnOrigMoney = NULL;
 static pfnUserMsgHook g_pfnOrigRoundTime = NULL;
 static pfnUserMsgHook g_pfnOrigTeamScore = NULL;
@@ -311,10 +365,37 @@ static int __MsgFunc_CurWeapon(const char *pszName, int iSize, void *pbuf)
 			g_HUDState.weaponId = iId;
 			g_HUDState.clip = (iClip == 255) ? -1 : iClip;
 			strncpy(g_HUDState.weaponName, GetWeaponDisplayName(iId), sizeof(g_HUDState.weaponName) - 1);
+			RefreshActiveAmmoReserve();
 		}
 	}
 	if (g_pfnOrigCurWeapon)
 		return g_pfnOrigCurWeapon(pszName, iSize, pbuf);
+	return 0;
+}
+
+static int __MsgFunc_WeaponList(const char *pszName, int iSize, void *pbuf)
+{
+	if (pbuf && iSize >= 9)
+	{
+		const unsigned char* data = (const unsigned char*)pbuf;
+		int len = 0;
+		while (len < iSize && data[len] != '\0')
+			len++;
+		if (len + 9 <= iSize)
+		{
+			const unsigned char* p = data + len + 1;
+			signed char ammo1 = (signed char)p[0];
+			int wpnId = (int)p[6];
+			if (wpnId >= 0 && wpnId < 32)
+			{
+				g_WeaponAmmoType[wpnId] = (int)ammo1;
+				if (wpnId == g_HUDState.weaponId)
+					RefreshActiveAmmoReserve();
+			}
+		}
+	}
+	if (g_pfnOrigWeaponList)
+		return g_pfnOrigWeaponList(pszName, iSize, pbuf);
 	return 0;
 }
 
@@ -325,7 +406,15 @@ static int __MsgFunc_AmmoX(const char *pszName, int iSize, void *pbuf)
 		unsigned char* b = (unsigned char*)pbuf;
 		int iAmmoIndex = (int)b[0];
 		int iAmount = (int)b[1];
-		g_HUDState.ammoReserve = iAmount;
+		if (iAmmoIndex >= 0 && iAmmoIndex < 32)
+		{
+			g_HUDState.ammoByIndex[iAmmoIndex] = iAmount;
+			if (g_HUDState.weaponId >= 0 && g_HUDState.weaponId < 32 &&
+			    g_WeaponAmmoType[g_HUDState.weaponId] == iAmmoIndex)
+			{
+				g_HUDState.ammoReserve = iAmount;
+			}
+		}
 	}
 	if (g_pfnOrigAmmoX)
 		return g_pfnOrigAmmoX(pszName, iSize, pbuf);
@@ -1729,6 +1818,8 @@ void ValorantHUD_Init(void)
 	vh_dm_timer = RegisterCVar("vh_dm_timer", "1", FCVAR_ARCHIVE);
 	vh_endscreen = RegisterCVar("vh_endscreen", "1", FCVAR_ARCHIVE);
 
+	ValorantHolo_RegisterCVars(RegisterCVar);
+
 	vh_menu_key = RegisterCVar("vh_menu_key", "0", FCVAR_ARCHIVE); // 0 = disabled (managed by master_menu)
 	vh_debug = RegisterCVar("vh_debug", "0", 0);
 
@@ -1750,6 +1841,7 @@ void ValorantHUD_Init(void)
 		g_pfnOrigBattery     = g_pMetaHookAPI->HookUserMsg("Battery", __MsgFunc_Battery);
 		g_pfnOrigCurWeapon   = g_pMetaHookAPI->HookUserMsg("CurWeapon", __MsgFunc_CurWeapon);
 		g_pfnOrigAmmoX       = g_pMetaHookAPI->HookUserMsg("AmmoX", __MsgFunc_AmmoX);
+		g_pfnOrigWeaponList  = g_pMetaHookAPI->HookUserMsg("WeaponList", __MsgFunc_WeaponList);
 		g_pfnOrigMoney       = g_pMetaHookAPI->HookUserMsg("Money", __MsgFunc_Money);
 		g_pfnOrigRoundTime   = g_pMetaHookAPI->HookUserMsg("RoundTime", __MsgFunc_RoundTime);
 		g_pfnOrigTeamScore   = g_pMetaHookAPI->HookUserMsg("TeamScore", __MsgFunc_TeamScore);
@@ -1764,17 +1856,21 @@ void ValorantHUD_Init(void)
 	}
 
 	memset(&g_HUDState, 0, sizeof(g_HUDState));
+	InitDefaultWeaponAmmoTypes();
 	ResetMapVoteStruct();
 	g_HUDState.health = 100;
 	g_HUDState.armor = 100;
 	g_HUDState.clip = 30;
 	g_HUDState.ammoReserve = 90;
+	g_HUDState.weaponId = CSW_AK47;
+	g_HUDState.ammoByIndex[2] = 90;
 	strncpy(g_HUDState.weaponName, "AK-47", sizeof(g_HUDState.weaponName) - 1);
 	g_HUDState.money = 16000;
 	g_HUDState.isAlive = true;
 
 	ValorantHUD_LoadConfig();
 	ValorantRender_Init();
+	ValorantHolo_Init();
 	ValorantGUI_Init();
 
 	gEngfuncs.Con_Printf("\n============================================================\n");
@@ -1861,6 +1957,23 @@ void ValorantHUD_SaveConfig(void)
 	if (vh_combatreport_time) fprintf(f, "vh_combatreport_time %.1f\n", vh_combatreport_time->value);
 	if (vh_combatreport_pos_y) fprintf(f, "vh_combatreport_pos_y %.0f\n", vh_combatreport_pos_y->value);
 	if (vh_scoreboard) fprintf(f, "vh_scoreboard %d\n", (int)vh_scoreboard->value);
+	if (vh_holo_enable) fprintf(f, "vh_holo_enable %d\n", (int)vh_holo_enable->value);
+	if (vh_holo_hide_bottom) fprintf(f, "vh_holo_hide_bottom %d\n", (int)vh_holo_hide_bottom->value);
+	if (vh_holo_depth_test) fprintf(f, "vh_holo_depth_test %d\n", (int)vh_holo_depth_test->value);
+	if (vh_holo_follow_mode) fprintf(f, "vh_holo_follow_mode %d\n", (int)vh_holo_follow_mode->value);
+	if (vh_holo_scale) fprintf(f, "vh_holo_scale %.2f\n", vh_holo_scale->value);
+	if (vh_holo_alpha) fprintf(f, "vh_holo_alpha %.2f\n", vh_holo_alpha->value);
+	if (vh_holo_offset_x) fprintf(f, "vh_holo_offset_x %.1f\n", vh_holo_offset_x->value);
+	if (vh_holo_offset_y) fprintf(f, "vh_holo_offset_y %.1f\n", vh_holo_offset_y->value);
+	if (vh_holo_offset_z) fprintf(f, "vh_holo_offset_z %.1f\n", vh_holo_offset_z->value);
+	if (vh_holo_tilt_yaw) fprintf(f, "vh_holo_tilt_yaw %.1f\n", vh_holo_tilt_yaw->value);
+	if (vh_holo_tilt_pitch) fprintf(f, "vh_holo_tilt_pitch %.1f\n", vh_holo_tilt_pitch->value);
+	if (vh_holo_show_ammo) fprintf(f, "vh_holo_show_ammo %d\n", (int)vh_holo_show_ammo->value);
+	if (vh_holo_show_hp) fprintf(f, "vh_holo_show_hp %d\n", (int)vh_holo_show_hp->value);
+	if (vh_holo_show_armor) fprintf(f, "vh_holo_show_armor %d\n", (int)vh_holo_show_armor->value);
+	if (vh_holo_show_wasd) fprintf(f, "vh_holo_show_wasd %d\n", (int)vh_holo_show_wasd->value);
+	if (vh_holo_show_spd) fprintf(f, "vh_holo_show_spd %d\n", (int)vh_holo_show_spd->value);
+	if (vh_holo_low_alert) fprintf(f, "vh_holo_low_alert %d\n", (int)vh_holo_low_alert->value);
 
 	fclose(f);
 }
@@ -1889,6 +2002,7 @@ void ValorantHUD_VidInit(void)
 		gEngfuncs.pfnClientCmd("hideradar\n");
 	}
 	ValorantRender_VidInit();
+	ValorantHolo_VidInit();
 	ValorantGUI_VidInit();
 }
 
@@ -1900,6 +2014,9 @@ void ValorantHUD_Reset(void)
 	ValorantStats_ResetMatch();
 	memset(g_HUDState.players, 0, sizeof(g_HUDState.players));
 	memset(g_HUDState.playerRoundKills, 0, sizeof(g_HUDState.playerRoundKills));
+	memset(g_HUDState.ammoByIndex, 0, sizeof(g_HUDState.ammoByIndex));
+	g_HUDState.speed2D = 0.0f;
+	g_HUDState.moveKeys = 0;
 	g_HUDState.roundTimeSeconds = 0;
 	g_HUDState.health = 100;
 	g_HUDState.isAlive = true;
@@ -1926,6 +2043,7 @@ void ValorantHUD_Shutdown(void)
 	g_AvatarCacheCount = 0;
 
 	ValorantRender_Shutdown();
+	ValorantHolo_Shutdown();
 	ValorantGUI_Shutdown();
 }
 
@@ -1948,10 +2066,27 @@ void ValorantHUD_TxferPredictionData(struct clientdata_s *pcd)
 		g_HUDState.health = (int)pcd->health;
 		g_HUDState.isAlive = (pcd->health > 0.0f && pcd->deadflag == 0);
 		g_HUDState.fov = pcd->fov;
+		g_HUDState.speed2D = sqrtf(pcd->velocity[0] * pcd->velocity[0] + pcd->velocity[1] * pcd->velocity[1]);
 
 		// Keybind prompt on spawn removed per user request
 		g_bKeyPromptTriggered = true;
 	}
+}
+
+void ValorantHUD_UpdateMoveKeys(const struct usercmd_s *cmd)
+{
+	if (!cmd)
+	{
+		g_HUDState.moveKeys = 0;
+		return;
+	}
+	int mask = 0;
+	unsigned short b = cmd->buttons;
+	if ((b & (1u << 3))  || cmd->forwardmove >  1.0f) mask |= 1; // W / IN_FORWARD
+	if ((b & (1u << 4))  || cmd->forwardmove < -1.0f) mask |= 2; // S / IN_BACK
+	if ((b & (1u << 9))  || cmd->sidemove    < -1.0f) mask |= 4; // A / IN_MOVELEFT
+	if ((b & (1u << 10)) || cmd->sidemove    >  1.0f) mask |= 8; // D / IN_MOVERIGHT
+	g_HUDState.moveKeys = mask;
 }
 
 void ValorantHUD_Redraw(float time, int intermission)

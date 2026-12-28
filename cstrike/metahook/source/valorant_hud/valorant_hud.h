@@ -193,6 +193,9 @@ struct ValorantHUDState
 	int armor;
 	int clip;
 	int ammoReserve;
+	int ammoByIndex[32];
+	float speed2D;
+	int moveKeys;       // Bitmask: 1=W, 2=S, 4=A, 8=D
 	int weaponId;
 	char weaponName[32];
 	int money;
@@ -301,6 +304,7 @@ void ValorantHUD_LoadConfig(void);
 
 void ValorantHUD_UpdateClientData(struct client_data_s *cdata, float flTime);
 void ValorantHUD_TxferPredictionData(struct clientdata_s *pcd);
+void ValorantHUD_UpdateMoveKeys(const struct usercmd_s *cmd);
 void ValorantHUD_Redraw(float time, int intermission);
 
 int  ValorantHUD_KeyEvent(int down, int keynum, const char *pszCurrentBinding);
