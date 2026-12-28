@@ -70,6 +70,25 @@
 #define GL_ELEMENT_ARRAY_BUFFER_BINDING 0x8895
 #endif
 
+#ifndef GL_PIXEL_UNPACK_BUFFER
+#define GL_PIXEL_UNPACK_BUFFER         0x88EC
+#endif
+#ifndef GL_PIXEL_UNPACK_BUFFER_BINDING
+#define GL_PIXEL_UNPACK_BUFFER_BINDING 0x88EF
+#endif
+#ifndef GL_TEXTURE_BASE_LEVEL
+#define GL_TEXTURE_BASE_LEVEL          0x813C
+#endif
+#ifndef GL_TEXTURE_MAX_LEVEL
+#define GL_TEXTURE_MAX_LEVEL           0x813D
+#endif
+#ifndef GL_UNPACK_SWAP_BYTES
+#define GL_UNPACK_SWAP_BYTES           0x0CF0
+#endif
+#ifndef GL_UNPACK_LSB_FIRST
+#define GL_UNPACK_LSB_FIRST            0x0CF1
+#endif
+
 #define HOLO_TEX_W 640
 #define HOLO_TEX_H 320
 
@@ -150,117 +169,352 @@ static void EnsureHoloGLProcs(void)
 }
 
 // =========================================================================
-// Standalone Dedicated Font Atlas (ASCII only, TexGlyphPadding=4 -> zero bleed!)
+// Pure-CPU GDI Antialiased + SDF Vector Rasterizer (Zero FBO / Zero Stale Pixels)
 // =========================================================================
-static ImFontAtlas* s_pHoloAtlas       = NULL;
-static ImFont*      s_pHoloFontClip    = NULL;
-static ImFont*      s_pHoloFontReserve = NULL;
-static ImFont*      s_pHoloFontStat    = NULL;
-static ImFont*      s_pHoloFontLabel   = NULL;
-static GLuint       s_uiHoloFontTex    = 0;
+static HDC           s_hHoloDC          = NULL;
+static HBITMAP       s_hHoloDIB         = NULL;
+static HBITMAP       s_hHoloOldBmp      = NULL;
+static unsigned int* s_pHoloDibBits     = NULL;
+static HFONT         s_hHoloFontClip    = NULL;
+static HFONT         s_hHoloFontReserve = NULL;
+static HFONT         s_hHoloFontStat    = NULL;
+static HFONT         s_hHoloFontLabel   = NULL;
+static unsigned char s_HoloRGBA[HOLO_TEX_W * HOLO_TEX_H * 4];
 
-static void DestroyHoloFontAtlas(void)
+static HFONT CreateHoloGdiFont(const char* faceName, int cellHeight, int weight)
 {
-	if (s_uiHoloFontTex)
-	{
-		glDeleteTextures(1, &s_uiHoloFontTex);
-		s_uiHoloFontTex = 0;
-	}
-	if (s_pHoloAtlas)
-	{
-		delete s_pHoloAtlas;
-		s_pHoloAtlas = NULL;
-	}
-	s_pHoloFontClip = NULL;
-	s_pHoloFontReserve = NULL;
-	s_pHoloFontStat = NULL;
-	s_pHoloFontLabel = NULL;
+	return CreateFontA(
+		cellHeight, 0, 0, 0, weight,
+		FALSE, FALSE, FALSE,
+		ANSI_CHARSET,
+		OUT_TT_ONLY_PRECIS,
+		CLIP_DEFAULT_PRECIS,
+		ANTIALIASED_QUALITY,
+		DEFAULT_PITCH | FF_DONTCARE,
+		faceName
+	);
 }
 
-static bool EnsureHoloFontAtlas(void)
+static void DestroyHoloRasterizer(void)
 {
-	if (s_pHoloAtlas && s_uiHoloFontTex && s_pHoloFontClip && s_pHoloFontLabel)
-		return true;
-
-	DestroyHoloFontAtlas();
-
-	s_pHoloAtlas = new ImFontAtlas();
-	s_pHoloAtlas->TexGlyphPadding = 4;
-
-	ImFontConfig cfg;
-	cfg.OversampleH = 2;
-	cfg.OversampleV = 2;
-	cfg.PixelSnapH = true;
-
-	static const ImWchar kAsciiRanges[] = { 0x0020, 0x007E, 0 };
-
-	s_pHoloFontClip    = s_pHoloAtlas->AddFontFromFileTTF("C:\\Windows\\Fonts\\framd.ttf",    104.0f, &cfg, kAsciiRanges);
-	s_pHoloFontReserve = s_pHoloAtlas->AddFontFromFileTTF("C:\\Windows\\Fonts\\framd.ttf",     40.0f, &cfg, kAsciiRanges);
-	s_pHoloFontStat    = s_pHoloAtlas->AddFontFromFileTTF("C:\\Windows\\Fonts\\framd.ttf",     46.0f, &cfg, kAsciiRanges);
-	s_pHoloFontLabel   = s_pHoloAtlas->AddFontFromFileTTF("C:\\Windows\\Fonts\\segoeuib.ttf",  24.0f, &cfg, kAsciiRanges);
-
-	if (!s_pHoloFontClip || !s_pHoloFontLabel)
+	if (s_hHoloFontClip)    { DeleteObject(s_hHoloFontClip);    s_hHoloFontClip    = NULL; }
+	if (s_hHoloFontReserve) { DeleteObject(s_hHoloFontReserve); s_hHoloFontReserve = NULL; }
+	if (s_hHoloFontStat)    { DeleteObject(s_hHoloFontStat);    s_hHoloFontStat    = NULL; }
+	if (s_hHoloFontLabel)   { DeleteObject(s_hHoloFontLabel);   s_hHoloFontLabel   = NULL; }
+	if (s_hHoloDC && s_hHoloOldBmp)
 	{
-		s_pHoloAtlas->AddFontDefault(&cfg);
-		if (!s_pHoloFontClip)    s_pHoloFontClip    = s_pHoloAtlas->Fonts[0];
-		if (!s_pHoloFontReserve) s_pHoloFontReserve = s_pHoloAtlas->Fonts[0];
-		if (!s_pHoloFontStat)    s_pHoloFontStat    = s_pHoloAtlas->Fonts[0];
-		if (!s_pHoloFontLabel)   s_pHoloFontLabel   = s_pHoloAtlas->Fonts[0];
+		SelectObject(s_hHoloDC, s_hHoloOldBmp);
+		s_hHoloOldBmp = NULL;
 	}
-	if (!s_pHoloFontReserve) s_pHoloFontReserve = s_pHoloFontClip;
-	if (!s_pHoloFontStat)    s_pHoloFontStat    = s_pHoloFontReserve;
+	if (s_hHoloDIB) { DeleteObject(s_hHoloDIB); s_hHoloDIB = NULL; }
+	if (s_hHoloDC)  { DeleteDC(s_hHoloDC);      s_hHoloDC  = NULL; }
+	s_pHoloDibBits = NULL;
+}
 
-	unsigned char* pixels = NULL;
-	int w = 0, h = 0;
-	s_pHoloAtlas->GetTexDataAsRGBA32(&pixels, &w, &h);
-	if (!pixels || w <= 0 || h <= 0)
+static bool EnsureHoloRasterizer(void)
+{
+	if (s_hHoloDC && s_hHoloDIB && s_pHoloDibBits &&
+	    s_hHoloFontClip && s_hHoloFontReserve && s_hHoloFontStat && s_hHoloFontLabel)
 	{
-		DestroyHoloFontAtlas();
+		return true;
+	}
+
+	DestroyHoloRasterizer();
+
+	s_hHoloDC = CreateCompatibleDC(NULL);
+	if (!s_hHoloDC)
+		return false;
+
+	BITMAPINFO bmi;
+	memset(&bmi, 0, sizeof(bmi));
+	bmi.bmiHeader.biSize        = sizeof(BITMAPINFOHEADER);
+	bmi.bmiHeader.biWidth       = HOLO_TEX_W;
+	bmi.bmiHeader.biHeight      = -HOLO_TEX_H; // Top-down rows (row 0 = top)
+	bmi.bmiHeader.biPlanes      = 1;
+	bmi.bmiHeader.biBitCount    = 32;
+	bmi.bmiHeader.biCompression = BI_RGB;
+
+	void* bits = NULL;
+	s_hHoloDIB = CreateDIBSection(s_hHoloDC, &bmi, DIB_RGB_COLORS, &bits, NULL, 0);
+	if (!s_hHoloDIB || !bits)
+	{
+		DestroyHoloRasterizer();
 		return false;
 	}
+	s_pHoloDibBits = (unsigned int*)bits;
+	s_hHoloOldBmp = (HBITMAP)SelectObject(s_hHoloDC, s_hHoloDIB);
 
-	EnsureHoloGLProcs();
-	GLint prevActiveTex = GL_TEXTURE0, prevTex = 0;
-	GLint prevUnpackAlign = 4, prevUnpackRowLen = 0, prevUnpackSkipRows = 0, prevUnpackSkipPixels = 0;
-	glGetIntegerv(GL_ACTIVE_TEXTURE, &prevActiveTex);
-	if (pfnActiveTexture && prevActiveTex != GL_TEXTURE0)
-		pfnActiveTexture(GL_TEXTURE0);
-	glGetIntegerv(GL_TEXTURE_BINDING_2D, &prevTex);
-	glGetIntegerv(GL_UNPACK_ALIGNMENT, &prevUnpackAlign);
-	glGetIntegerv(GL_UNPACK_ROW_LENGTH, &prevUnpackRowLen);
-	glGetIntegerv(GL_UNPACK_SKIP_ROWS, &prevUnpackSkipRows);
-	glGetIntegerv(GL_UNPACK_SKIP_PIXELS, &prevUnpackSkipPixels);
+	SetBkMode(s_hHoloDC, TRANSPARENT);
+	SetTextColor(s_hHoloDC, RGB(255, 255, 255));
+	SetTextAlign(s_hHoloDC, TA_LEFT | TA_TOP);
 
-	glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
-	glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
-	glPixelStorei(GL_UNPACK_SKIP_ROWS, 0);
-	glPixelStorei(GL_UNPACK_SKIP_PIXELS, 0);
+	// Positive lfHeight == exact cell height (ascent + descent), matching ImGui AddFontFromFileTTF
+	s_hHoloFontClip    = CreateHoloGdiFont("Franklin Gothic Medium", 104, FW_NORMAL);
+	s_hHoloFontReserve = CreateHoloGdiFont("Franklin Gothic Medium",  40, FW_NORMAL);
+	s_hHoloFontStat    = CreateHoloGdiFont("Franklin Gothic Medium",  46, FW_NORMAL);
+	s_hHoloFontLabel   = CreateHoloGdiFont("Segoe UI",                24, FW_BOLD);
 
-	glGenTextures(1, &s_uiHoloFontTex);
-	glBindTexture(GL_TEXTURE_2D, s_uiHoloFontTex);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+	if (!s_hHoloFontClip)    s_hHoloFontClip    = CreateHoloGdiFont("Arial", 104, FW_BOLD);
+	if (!s_hHoloFontReserve) s_hHoloFontReserve = CreateHoloGdiFont("Arial",  40, FW_BOLD);
+	if (!s_hHoloFontStat)    s_hHoloFontStat    = CreateHoloGdiFont("Arial",  46, FW_BOLD);
+	if (!s_hHoloFontLabel)   s_hHoloFontLabel   = CreateHoloGdiFont("Arial",  24, FW_BOLD);
 
-	s_pHoloAtlas->SetTexID((ImTextureID)(intptr_t)s_uiHoloFontTex);
+	if (!s_hHoloFontClip || !s_hHoloFontReserve || !s_hHoloFontStat || !s_hHoloFontLabel)
+	{
+		DestroyHoloRasterizer();
+		return false;
+	}
+	return true;
+}
 
-	glPixelStorei(GL_UNPACK_ALIGNMENT, prevUnpackAlign);
-	glPixelStorei(GL_UNPACK_ROW_LENGTH, prevUnpackRowLen);
-	glPixelStorei(GL_UNPACK_SKIP_ROWS, prevUnpackSkipRows);
-	glPixelStorei(GL_UNPACK_SKIP_PIXELS, prevUnpackSkipPixels);
-	glBindTexture(GL_TEXTURE_2D, (GLuint)prevTex);
-	if (pfnActiveTexture && prevActiveTex != GL_TEXTURE0)
-		pfnActiveTexture((GLenum)prevActiveTex);
+static inline void BlendPremulPixel(int x, int y, float sr, float sg, float sb, float sa)
+{
+	if ((unsigned)x >= HOLO_TEX_W || (unsigned)y >= HOLO_TEX_H || sa <= 0.0005f)
+		return;
+	if (sa > 1.0f) sa = 1.0f;
+	unsigned char* d = &s_HoloRGBA[(y * HOLO_TEX_W + x) * 4];
+	float inv = 1.0f - sa;
+	float nr = sr * sa + (float)d[0] * inv;
+	float ng = sg * sa + (float)d[1] * inv;
+	float nb = sb * sa + (float)d[2] * inv;
+	float na = sa * 255.0f + (float)d[3] * inv;
+	d[0] = (unsigned char)(nr >= 255.0f ? 255 : (int)(nr + 0.5f));
+	d[1] = (unsigned char)(ng >= 255.0f ? 255 : (int)(ng + 0.5f));
+	d[2] = (unsigned char)(nb >= 255.0f ? 255 : (int)(nb + 0.5f));
+	d[3] = (unsigned char)(na >= 255.0f ? 255 : (int)(na + 0.5f));
+}
 
-	return (s_uiHoloFontTex != 0);
+static void MeasureGdiText(HFONT hFont, const char* text, int& outW, int& outH)
+{
+	outW = 0;
+	outH = 0;
+	if (!s_hHoloDC || !hFont || !text || !text[0])
+		return;
+	HGDIOBJ old = SelectObject(s_hHoloDC, hFont);
+	SIZE sz = { 0, 0 };
+	GetTextExtentPoint32A(s_hHoloDC, text, (int)strlen(text), &sz);
+	SelectObject(s_hHoloDC, old);
+	outW = sz.cx;
+	outH = sz.cy;
+}
+
+static void DrawShadowTextCPU(HFONT hFont, float fx, float fy, unsigned char r, unsigned char g, unsigned char b, unsigned char a, const char* text, float shadowA = 0.62f)
+{
+	if (!s_hHoloDC || !s_pHoloDibBits || !hFont || !text || !text[0])
+		return;
+
+	int len = (int)strlen(text);
+	int ix = (int)floorf(fx + 0.5f);
+	int iy = (int)floorf(fy + 0.5f);
+
+	HGDIOBJ old = SelectObject(s_hHoloDC, hFont);
+	SIZE sz = { 0, 0 };
+	GetTextExtentPoint32A(s_hHoloDC, text, len, &sz);
+
+	int padL = 8, padT = 8, padR = 24, padB = 12;
+	int rx0 = ix - padL; if (rx0 < 0) rx0 = 0;
+	int ry0 = iy - padT; if (ry0 < 0) ry0 = 0;
+	int rx1 = ix + sz.cx + padR; if (rx1 > HOLO_TEX_W) rx1 = HOLO_TEX_W;
+	int ry1 = iy + sz.cy + padB; if (ry1 > HOLO_TEX_H) ry1 = HOLO_TEX_H;
+
+	if (rx1 <= rx0 || ry1 <= ry0)
+	{
+		SelectObject(s_hHoloDC, old);
+		return;
+	}
+
+	for (int y = ry0; y < ry1; ++y)
+		memset(s_pHoloDibBits + y * HOLO_TEX_W + rx0, 0, (size_t)(rx1 - rx0) * sizeof(unsigned int));
+
+	SetBkMode(s_hHoloDC, TRANSPARENT);
+	SetTextColor(s_hHoloDC, RGB(255, 255, 255));
+	TextOutA(s_hHoloDC, ix, iy, text, len);
+	GdiFlush();
+	SelectObject(s_hHoloDC, old);
+
+	float sr = (float)r, sg = (float)g, sb = (float)b;
+	float fa = (float)a / 255.0f;
+	float sh2 = shadowA;
+	float sh1 = shadowA * (110.0f / 255.0f);
+
+	// Shadow pass 1: (+2, +2)
+	for (int y = ry0; y < ry1; ++y)
+	{
+		const unsigned int* row = s_pHoloDibBits + y * HOLO_TEX_W;
+		for (int x = rx0; x < rx1; ++x)
+		{
+			unsigned int px = row[x];
+			unsigned int cov = (px & 0xFFu);
+			unsigned int cg = (px >> 8) & 0xFFu;
+			unsigned int cb = (px >> 16) & 0xFFu;
+			if (cg > cov) cov = cg;
+			if (cb > cov) cov = cb;
+			if (cov)
+				BlendPremulPixel(x + 2, y + 2, 0.0f, 0.0f, 0.0f, ((float)cov / 255.0f) * sh2);
+		}
+	}
+
+	// Shadow pass 2: (+1, +1)
+	for (int y = ry0; y < ry1; ++y)
+	{
+		const unsigned int* row = s_pHoloDibBits + y * HOLO_TEX_W;
+		for (int x = rx0; x < rx1; ++x)
+		{
+			unsigned int px = row[x];
+			unsigned int cov = (px & 0xFFu);
+			unsigned int cg = (px >> 8) & 0xFFu;
+			unsigned int cb = (px >> 16) & 0xFFu;
+			if (cg > cov) cov = cg;
+			if (cb > cov) cov = cb;
+			if (cov)
+				BlendPremulPixel(x + 1, y + 1, 0.0f, 0.0f, 0.0f, ((float)cov / 255.0f) * sh1);
+		}
+	}
+
+	// Foreground glyph pass: (0, 0)
+	for (int y = ry0; y < ry1; ++y)
+	{
+		const unsigned int* row = s_pHoloDibBits + y * HOLO_TEX_W;
+		for (int x = rx0; x < rx1; ++x)
+		{
+			unsigned int px = row[x];
+			unsigned int cov = (px & 0xFFu);
+			unsigned int cg = (px >> 8) & 0xFFu;
+			unsigned int cb = (px >> 16) & 0xFFu;
+			if (cg > cov) cov = cg;
+			if (cb > cov) cov = cb;
+			if (cov)
+				BlendPremulPixel(x, y, sr, sg, sb, ((float)cov / 255.0f) * fa);
+		}
+	}
+}
+
+static void FillRectCPU(float x0, float y0, float x1, float y1, unsigned char r, unsigned char g, unsigned char b, unsigned char a)
+{
+	if (x1 <= x0 || y1 <= y0 || a == 0)
+		return;
+	int ix0 = (int)floorf(x0); if (ix0 < 0) ix0 = 0;
+	int iy0 = (int)floorf(y0); if (iy0 < 0) iy0 = 0;
+	int ix1 = (int)ceilf(x1);  if (ix1 > HOLO_TEX_W) ix1 = HOLO_TEX_W;
+	int iy1 = (int)ceilf(y1);  if (iy1 > HOLO_TEX_H) iy1 = HOLO_TEX_H;
+	float fa = (float)a / 255.0f;
+	for (int y = iy0; y < iy1; ++y)
+	{
+		float cy = (float)y;
+		float covY = ((cy + 1.0f < y1) ? (cy + 1.0f) : y1) - ((cy > y0) ? cy : y0);
+		if (covY <= 0.0f) continue;
+		for (int x = ix0; x < ix1; ++x)
+		{
+			float cx = (float)x;
+			float covX = ((cx + 1.0f < x1) ? (cx + 1.0f) : x1) - ((cx > x0) ? cx : x0);
+			if (covX > 0.0f)
+				BlendPremulPixel(x, y, (float)r, (float)g, (float)b, covX * covY * fa);
+		}
+	}
+}
+
+static bool PointInConvexPoly(float px, float py, const float* xs, const float* ys, int n)
+{
+	bool hasPos = false, hasNeg = false;
+	for (int i = 0; i < n; ++i)
+	{
+		int j = (i + 1) % n;
+		float cross = (xs[j] - xs[i]) * (py - ys[i]) - (ys[j] - ys[i]) * (px - xs[i]);
+		if (cross > 1e-5f) hasPos = true;
+		else if (cross < -1e-5f) hasNeg = true;
+		if (hasPos && hasNeg) return false;
+	}
+	return true;
+}
+
+static float DistToSegment(float px, float py, float x0, float y0, float x1, float y1)
+{
+	float dx = x1 - x0, dy = y1 - y0;
+	float len2 = dx * dx + dy * dy;
+	float t = (len2 > 1e-6f) ? ((px - x0) * dx + (py - y0) * dy) / len2 : 0.0f;
+	if (t < 0.0f) t = 0.0f;
+	if (t > 1.0f) t = 1.0f;
+	float cx = x0 + t * dx, cy = y0 + t * dy;
+	return sqrtf((px - cx) * (px - cx) + (py - cy) * (py - cy));
+}
+
+static void FillConvexPolyAA(const float* xs, const float* ys, int n, unsigned char r, unsigned char g, unsigned char b, unsigned char a)
+{
+	float minX = xs[0], maxX = xs[0], minY = ys[0], maxY = ys[0];
+	for (int i = 1; i < n; ++i)
+	{
+		if (xs[i] < minX) minX = xs[i];
+		if (xs[i] > maxX) maxX = xs[i];
+		if (ys[i] < minY) minY = ys[i];
+		if (ys[i] > maxY) maxY = ys[i];
+	}
+	int ix0 = (int)floorf(minX) - 1; if (ix0 < 0) ix0 = 0;
+	int iy0 = (int)floorf(minY) - 1; if (iy0 < 0) iy0 = 0;
+	int ix1 = (int)ceilf(maxX) + 1;  if (ix1 > HOLO_TEX_W) ix1 = HOLO_TEX_W;
+	int iy1 = (int)ceilf(maxY) + 1;  if (iy1 > HOLO_TEX_H) iy1 = HOLO_TEX_H;
+	float fa = (float)a / 255.0f;
+
+	for (int y = iy0; y < iy1; ++y)
+	{
+		for (int x = ix0; x < ix1; ++x)
+		{
+			int hits = 0;
+			for (int sy = 0; sy < 4; ++sy)
+			{
+				float py = (float)y + (sy + 0.5f) * 0.25f;
+				for (int sx = 0; sx < 4; ++sx)
+				{
+					float px = (float)x + (sx + 0.5f) * 0.25f;
+					if (PointInConvexPoly(px, py, xs, ys, n))
+						hits++;
+				}
+			}
+			if (hits > 0)
+				BlendPremulPixel(x, y, (float)r, (float)g, (float)b, ((float)hits / 16.0f) * fa);
+		}
+	}
+}
+
+static void StrokeClosedPolyAA(const float* xs, const float* ys, int n, float thick, unsigned char r, unsigned char g, unsigned char b, unsigned char a)
+{
+	float minX = xs[0], maxX = xs[0], minY = ys[0], maxY = ys[0];
+	for (int i = 1; i < n; ++i)
+	{
+		if (xs[i] < minX) minX = xs[i];
+		if (xs[i] > maxX) maxX = xs[i];
+		if (ys[i] < minY) minY = ys[i];
+		if (ys[i] > maxY) maxY = ys[i];
+	}
+	float hw = thick * 0.5f;
+	int ix0 = (int)floorf(minX - hw - 1.5f); if (ix0 < 0) ix0 = 0;
+	int iy0 = (int)floorf(minY - hw - 1.5f); if (iy0 < 0) iy0 = 0;
+	int ix1 = (int)ceilf(maxX + hw + 1.5f);  if (ix1 > HOLO_TEX_W) ix1 = HOLO_TEX_W;
+	int iy1 = (int)ceilf(maxY + hw + 1.5f);  if (iy1 > HOLO_TEX_H) iy1 = HOLO_TEX_H;
+	float fa = (float)a / 255.0f;
+
+	for (int y = iy0; y < iy1; ++y)
+	{
+		float py = (float)y + 0.5f;
+		for (int x = ix0; x < ix1; ++x)
+		{
+			float px = (float)x + 0.5f;
+			float best = 1e9f;
+			for (int i = 0; i < n; ++i)
+			{
+				int j = (i + 1) % n;
+				float d = DistToSegment(px, py, xs[i], ys[i], xs[j], ys[j]);
+				if (d < best) best = d;
+			}
+			float cov = hw + 0.5f - best;
+			if (cov > 0.0f)
+				BlendPremulPixel(x, y, (float)r, (float)g, (float)b, (cov > 1.0f ? 1.0f : cov) * fa);
+		}
+	}
 }
 
 // =========================================================================
-// Offscreen FBO state
+// Texture state (no offscreen FBO needed!)
 // =========================================================================
-static GLuint s_uiHoloFBO = 0;
 static GLuint s_uiHoloTex = 0;
 static bool   s_bTexReady = false;
 
@@ -274,7 +528,7 @@ struct HoloDirtyKey
 	int moveKeys;
 	int weaponId;
 	int maskFlags;
-	GLuint fontTexId;
+	GLuint texId;
 	bool valid;
 };
 
@@ -599,10 +853,186 @@ static int FindIdleSequence(const studiohdr_t* hdr)
 	for (int s = 0; s < hdr->numseq; ++s)
 	{
 		LowerCopy(seqs[s].label, lbl, sizeof(lbl));
-		if (strstr(lbl, "idle") != NULL)
+		if (strstr(lbl, "idle") != NULL && strstr(lbl, "unsil") == NULL)
 			return s;
 	}
 	return 0;
+}
+
+static void StudioAngleQuaternion(const float angles[3], float q[4])
+{
+	float sy = sinf(angles[2] * 0.5f), cy = cosf(angles[2] * 0.5f);
+	float sp = sinf(angles[1] * 0.5f), cp = cosf(angles[1] * 0.5f);
+	float sr = sinf(angles[0] * 0.5f), cr = cosf(angles[0] * 0.5f);
+	q[0] = sr * cp * cy - cr * sp * sy;
+	q[1] = cr * sp * cy + sr * cp * sy;
+	q[2] = cr * cp * sy - sr * sp * cy;
+	q[3] = cr * cp * cy + sr * sp * sy;
+}
+
+static void StudioQuatSlerp(const float p[4], const float q[4], float t, float qt[4])
+{
+	float cosom = p[0] * q[0] + p[1] * q[1] + p[2] * q[2] + p[3] * q[3];
+	float q1[4];
+	if (cosom < 0.0f)
+	{
+		cosom = -cosom;
+		q1[0] = -q[0]; q1[1] = -q[1]; q1[2] = -q[2]; q1[3] = -q[3];
+	}
+	else
+	{
+		q1[0] = q[0]; q1[1] = q[1]; q1[2] = q[2]; q1[3] = q[3];
+	}
+	if (cosom > 1.0f) cosom = 1.0f;
+
+	float sclp, sclq;
+	if ((1.0f - cosom) > 0.0001f)
+	{
+		float omega = acosf(cosom);
+		float sinom = sinf(omega);
+		if (fabsf(sinom) > 1e-6f)
+		{
+			sclp = sinf((1.0f - t) * omega) / sinom;
+			sclq = sinf(t * omega) / sinom;
+		}
+		else { sclp = 1.0f - t; sclq = t; }
+	}
+	else { sclp = 1.0f - t; sclq = t; }
+
+	qt[0] = sclp * p[0] + sclq * q1[0];
+	qt[1] = sclp * p[1] + sclq * q1[1];
+	qt[2] = sclp * p[2] + sclq * q1[2];
+	qt[3] = sclp * p[3] + sclq * q1[3];
+}
+
+static void StudioQuatMatrix(const float q[4], const float pos[3], float out[3][4])
+{
+	float x = q[0], y = q[1], z = q[2], w = q[3];
+	out[0][0] = 1.0f - 2.0f * (y * y + z * z);
+	out[0][1] = 2.0f * (x * y - w * z);
+	out[0][2] = 2.0f * (x * z + w * y);
+	out[0][3] = pos[0];
+	out[1][0] = 2.0f * (x * y + w * z);
+	out[1][1] = 1.0f - 2.0f * (x * x + z * z);
+	out[1][2] = 2.0f * (y * z - w * x);
+	out[1][3] = pos[1];
+	out[2][0] = 2.0f * (x * z - w * y);
+	out[2][1] = 2.0f * (y * z + w * x);
+	out[2][2] = 1.0f - 2.0f * (x * x + y * y);
+	out[2][3] = pos[2];
+}
+
+static float StudioGetAnimVal(const unsigned char* base, int hdrLen, int panimOff, int dof, int frame, float baseVal, float scaleVal)
+{
+	if (panimOff <= 0 || panimOff + dof * 2 + 2 > hdrLen)
+		return baseVal;
+	unsigned short offset = *(const unsigned short*)(base + panimOff + dof * 2);
+	if (offset == 0)
+		return baseVal;
+	int vOff = panimOff + (int)offset;
+	int k = frame;
+	for (int iter = 0; iter < 4096 && vOff >= 0 && vOff + 2 <= hdrLen; ++iter)
+	{
+		unsigned char valid = base[vOff + 0];
+		unsigned char total = base[vOff + 1];
+		if (total == 0)
+			return baseVal;
+		if (k < (int)total)
+		{
+			int sampleIdx = (k < (int)valid) ? (k + 1) : (int)valid;
+			if (vOff + (sampleIdx + 1) * 2 > hdrLen)
+				return baseVal;
+			short sh = *(const short*)(base + vOff + sampleIdx * 2);
+			return baseVal + (float)sh * scaleVal;
+		}
+		k -= (int)total;
+		vOff += ((int)valid + 1) * 2;
+	}
+	return baseVal;
+}
+
+static bool StudioEvalSingleBone(const studiohdr_t* hdr, int seqIdx, float frame, int targetBone, float outMat[3][4])
+{
+	if (!hdr || hdr->length <= 244 || hdr->numbones <= 0 || hdr->numbones > 128 || hdr->boneindex <= 0 ||
+	    hdr->numseq <= 0 || hdr->seqindex <= 0 || seqIdx < 0 || seqIdx >= hdr->numseq ||
+	    targetBone < 0 || targetBone >= hdr->numbones)
+	{
+		return false;
+	}
+	const unsigned char* base = (const unsigned char*)hdr;
+	if (hdr->boneindex + hdr->numbones * (int)sizeof(mstudiobone_t) > hdr->length)
+		return false;
+	if (hdr->seqindex + hdr->numseq * (int)sizeof(mstudioseqdesc_t) > hdr->length)
+		return false;
+
+	const mstudioseqdesc_t* pseqs = (const mstudioseqdesc_t*)(base + hdr->seqindex);
+	const mstudiobone_t* pbones = (const mstudiobone_t*)(base + hdr->boneindex);
+	const mstudioseqdesc_t* pseq = &pseqs[seqIdx];
+	int numframes = (pseq->numframes > 0) ? pseq->numframes : 1;
+	int animIndex = pseq->animindex;
+
+	if (frame < 0.0f || !isfinite(frame)) frame = 0.0f;
+	int f0 = (int)frame;
+	int f1 = f0 + 1;
+	float frac = frame - (float)f0;
+	if (numframes <= 1)
+	{
+		f0 = f1 = 0;
+		frac = 0.0f;
+	}
+	else if (pseq->flags & 1) // STUDIO_LOOPING
+	{
+		f0 = f0 % numframes;
+		f1 = f1 % numframes;
+	}
+	else
+	{
+		if (f0 >= numframes - 1) { f0 = f1 = numframes - 1; frac = 0.0f; }
+		else if (f1 >= numframes) f1 = numframes - 1;
+	}
+
+	float world[128][3][4];
+	for (int b = 0; b <= targetBone && b < hdr->numbones; ++b)
+	{
+		float pos0[3], rot0[3], pos1[3], rot1[3], pos[3];
+		int panim = (animIndex > 0) ? (animIndex + b * (int)sizeof(mstudioanim_t)) : 0;
+		for (int j = 0; j < 3; ++j)
+		{
+			pos0[j] = StudioGetAnimVal(base, hdr->length, panim, j,     f0, pbones[b].value[j],     pbones[b].scale[j]);
+			rot0[j] = StudioGetAnimVal(base, hdr->length, panim, j + 3, f0, pbones[b].value[j + 3], pbones[b].scale[j + 3]);
+			if (f0 != f1)
+			{
+				pos1[j] = StudioGetAnimVal(base, hdr->length, panim, j,     f1, pbones[b].value[j],     pbones[b].scale[j]);
+				rot1[j] = StudioGetAnimVal(base, hdr->length, panim, j + 3, f1, pbones[b].value[j + 3], pbones[b].scale[j + 3]);
+			}
+			else
+			{
+				pos1[j] = pos0[j];
+				rot1[j] = rot0[j];
+			}
+			pos[j] = pos0[j] * (1.0f - frac) + pos1[j] * frac;
+		}
+		float q0[4], q1[4], q[4];
+		StudioAngleQuaternion(rot0, q0);
+		if (f0 != f1)
+		{
+			StudioAngleQuaternion(rot1, q1);
+			StudioQuatSlerp(q0, q1, frac, q);
+		}
+		else
+		{
+			memcpy(q, q0, sizeof(q));
+		}
+		float localM[3][4];
+		StudioQuatMatrix(q, pos, localM);
+		if (pbones[b].parent < 0 || pbones[b].parent >= b)
+			memcpy(world[b], localM, sizeof(localM));
+		else
+			Mat3x4_Mul(world[pbones[b].parent], localM, world[b]);
+	}
+
+	memcpy(outMat, world[targetBone], sizeof(float[3][4]));
+	return true;
 }
 
 static bool IsIdleSequence(const studiohdr_t* hdr, int seqIdx, int idleSeq)
@@ -692,7 +1122,9 @@ static int GetWeaponMaxClip(int weaponId)
 struct HoloModelCacheEntry
 {
 	bool valid;
+	bool hasCalib;
 	bool idleRefined;
+	bool hasPrevViewBone;
 	char modelName[128];
 	int weaponId;
 	bool isKnife;
@@ -702,6 +1134,8 @@ struct HoloModelCacheEntry
 	int anchorBone;
 	int idleSeq;
 	int settledIdleFrames;
+	Vec3 prevViewBonePos;
+	Vec3 prevViewBoneFwd;
 	Vec3 localCenter;
 	Vec3 localRight;
 	Vec3 localUp;
@@ -833,12 +1267,13 @@ static int FindOrCreateModelCache(const char* modelName, int weaponId, bool isKn
 	return slot;
 }
 
-static bool CalibrateFromSettledIdle(
+static bool CalibrateFromPose(
 	HoloModelCacheEntry& entry,
 	int anchorBone,
 	const float boneWorldMat[3][4],
 	const GLfloat mvMat[16],
-	const GLfloat projMat[16])
+	const GLfloat projMat[16],
+	bool markRefined)
 {
 	float mv3x4[3][4], bvIdle[3][4];
 	GLMat4_To_3x4(mvMat, mv3x4);
@@ -881,7 +1316,9 @@ static bool CalibrateFromSettledIdle(
 	entry.baseHW      = hw;
 	entry.baseHH      = hh;
 	entry.scaleUnit   = hw * 0.14f;
-	entry.idleRefined = true;
+	entry.hasCalib    = true;
+	if (markRefined)
+		entry.idleRefined = true;
 	return true;
 }
 
@@ -912,14 +1349,8 @@ void ValorantHolo_RegisterCVars(cvar_t* (*pfnReg)(const char*, const char*, int)
 	vh_holo_low_alert   = pfnReg("vh_holo_low_alert",   "1",    FCVAR_ARCHIVE);
 }
 
-static void DestroyHoloFBO(void)
+static void DestroyHoloTexture(void)
 {
-	EnsureHoloGLProcs();
-	if (s_uiHoloFBO && pfnDeleteFramebuffers)
-	{
-		pfnDeleteFramebuffers(1, &s_uiHoloFBO);
-		s_uiHoloFBO = 0;
-	}
 	if (s_uiHoloTex)
 	{
 		glDeleteTextures(1, &s_uiHoloTex);
@@ -929,23 +1360,40 @@ static void DestroyHoloFBO(void)
 	memset(&s_LastKey, 0, sizeof(s_LastKey));
 }
 
-static bool EnsureHoloFBO(void)
+static bool EnsureHoloTexture(void)
 {
-	EnsureHoloGLProcs();
-	if (!pfnGenFramebuffers || !pfnBindFramebuffer || !pfnFramebufferTexture2D || !pfnCheckFramebufferStatus)
-		return false;
-
-	if (s_uiHoloFBO && s_uiHoloTex)
+	if (s_uiHoloTex)
 		return true;
 
-	DestroyHoloFBO();
+	EnsureHoloGLProcs();
 
-	GLint prevTex = 0, prevDrawFBO = 0, prevReadFBO = 0;
+	GLint prevActiveTex = GL_TEXTURE0, prevTex = 0, prevPBO = 0;
+	GLint prevUnpackAlign = 4, prevUnpackRowLen = 0, prevUnpackSkipRows = 0, prevUnpackSkipPixels = 0;
+	GLint prevSwap = 0, prevLsb = 0;
+	glGetIntegerv(GL_ACTIVE_TEXTURE, &prevActiveTex);
+	if (pfnActiveTexture && prevActiveTex != GL_TEXTURE0)
+		pfnActiveTexture(GL_TEXTURE0);
 	glGetIntegerv(GL_TEXTURE_BINDING_2D, &prevTex);
-	glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prevDrawFBO);
-	glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &prevReadFBO);
+	if (pfnBindBuffer)
+	{
+		glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING, &prevPBO);
+		if (prevPBO != 0) pfnBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+	}
+	glGetIntegerv(GL_UNPACK_ALIGNMENT, &prevUnpackAlign);
+	glGetIntegerv(GL_UNPACK_ROW_LENGTH, &prevUnpackRowLen);
+	glGetIntegerv(GL_UNPACK_SKIP_ROWS, &prevUnpackSkipRows);
+	glGetIntegerv(GL_UNPACK_SKIP_PIXELS, &prevUnpackSkipPixels);
+	glGetIntegerv(GL_UNPACK_SWAP_BYTES, &prevSwap);
+	glGetIntegerv(GL_UNPACK_LSB_FIRST, &prevLsb);
 
-	unsigned char* zeroBuf = (unsigned char*)calloc(HOLO_TEX_W * HOLO_TEX_H * 4, 1);
+	glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+	glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+	glPixelStorei(GL_UNPACK_SKIP_ROWS, 0);
+	glPixelStorei(GL_UNPACK_SKIP_PIXELS, 0);
+	glPixelStorei(GL_UNPACK_SWAP_BYTES, 0);
+	glPixelStorei(GL_UNPACK_LSB_FIRST, 0);
+
+	memset(s_HoloRGBA, 0, sizeof(s_HoloRGBA));
 
 	glGenTextures(1, &s_uiHoloTex);
 	glBindTexture(GL_TEXTURE_2D, s_uiHoloTex);
@@ -953,31 +1401,23 @@ static bool EnsureHoloFBO(void)
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, HOLO_TEX_W, HOLO_TEX_H, 0, GL_RGBA, GL_UNSIGNED_BYTE, zeroBuf);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL, 0);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, HOLO_TEX_W, HOLO_TEX_H, 0, GL_RGBA, GL_UNSIGNED_BYTE, s_HoloRGBA);
 
-	if (zeroBuf)
-		free(zeroBuf);
-
-	pfnGenFramebuffers(1, &s_uiHoloFBO);
-	pfnBindFramebuffer(GL_FRAMEBUFFER, s_uiHoloFBO);
-	pfnFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, s_uiHoloTex, 0);
-
-	GLenum status = pfnCheckFramebufferStatus(GL_FRAMEBUFFER);
-	if (prevDrawFBO == prevReadFBO)
-		pfnBindFramebuffer(GL_FRAMEBUFFER, (GLuint)prevDrawFBO);
-	else
-	{
-		pfnBindFramebuffer(GL_DRAW_FRAMEBUFFER, (GLuint)prevDrawFBO);
-		pfnBindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint)prevReadFBO);
-	}
+	glPixelStorei(GL_UNPACK_ALIGNMENT, prevUnpackAlign);
+	glPixelStorei(GL_UNPACK_ROW_LENGTH, prevUnpackRowLen);
+	glPixelStorei(GL_UNPACK_SKIP_ROWS, prevUnpackSkipRows);
+	glPixelStorei(GL_UNPACK_SKIP_PIXELS, prevUnpackSkipPixels);
+	glPixelStorei(GL_UNPACK_SWAP_BYTES, prevSwap);
+	glPixelStorei(GL_UNPACK_LSB_FIRST, prevLsb);
+	if (pfnBindBuffer && prevPBO != 0)
+		pfnBindBuffer(GL_PIXEL_UNPACK_BUFFER, (GLuint)prevPBO);
 	glBindTexture(GL_TEXTURE_2D, (GLuint)prevTex);
+	if (pfnActiveTexture && prevActiveTex != GL_TEXTURE0)
+		pfnActiveTexture((GLenum)prevActiveTex);
 
-	if (status != GL_FRAMEBUFFER_COMPLETE)
-	{
-		DestroyHoloFBO();
-		return false;
-	}
-	return true;
+	return (s_uiHoloTex != 0);
 }
 
 void ValorantHolo_Init(void)
@@ -992,8 +1432,8 @@ void ValorantHolo_Init(void)
 
 void ValorantHolo_VidInit(void)
 {
-	DestroyHoloFBO();
-	DestroyHoloFontAtlas();
+	DestroyHoloTexture();
+	DestroyHoloRasterizer();
 	memset(&s_HoloFrame, 0, sizeof(s_HoloFrame));
 	memset(s_ModelCache, 0, sizeof(s_ModelCache));
 	s_ModelCacheCount = 0;
@@ -1003,8 +1443,8 @@ void ValorantHolo_VidInit(void)
 
 void ValorantHolo_Shutdown(void)
 {
-	DestroyHoloFBO();
-	DestroyHoloFontAtlas();
+	DestroyHoloTexture();
+	DestroyHoloRasterizer();
 	memset(&s_HoloFrame, 0, sizeof(s_HoloFrame));
 }
 
@@ -1109,16 +1549,68 @@ void ValorantHolo_CaptureFromStudioDrawPoints(void* pStudioRenderer, struct engi
 	bool notBlending = (pViewModel->latched.prevsequence == curSeq) ||
 	                   (pViewModel->curstate.animtime > 0.0f && (curTime - pViewModel->curstate.animtime) >= 0.25f);
 
-	// Only snap-lock bone calibration on a genuinely settled calm idle pose (3 consecutive frames)!
-	// Never lock onto a spinning draw/deploy or draw->idle blend frame!
+	// Track bone stability in view space so we never lock idleRefined onto a moving csldr inspect/draw pose
+	float mv3x4[3][4], bvCur[3][4];
+	GLMat4_To_3x4(mv, mv3x4);
+	Mat3x4_Mul(mv3x4, boneMat[anchorBone], bvCur);
+	Vec3 curViewPos = V3(bvCur[0][3], bvCur[1][3], bvCur[2][3]);
+	Vec3 curViewFwd = VNorm(V3(bvCur[0][0], bvCur[1][0], bvCur[2][0]));
+	bool boneStable = false;
+	if (entry.hasPrevViewBone)
+	{
+		float posDelta = VLen(VSub(curViewPos, entry.prevViewBonePos));
+		float fwdDot = VDot(curViewFwd, entry.prevViewBoneFwd);
+		boneStable = (posDelta < 0.45f && fwdDot > 0.9985f);
+	}
+	entry.prevViewBonePos = curViewPos;
+	entry.prevViewBoneFwd = curViewFwd;
+	entry.hasPrevViewBone = true;
+
+	// 1) Immediate Frame-1 bone calibration so the hologram NEVER gets stuck static on Deagle / Knife / mode switches!
+	if (!entry.hasCalib)
+	{
+		bool calibrated = false;
+		if (!isIdleNow && hdr->seqindex > 0 && hdr->numseq > 0 &&
+		    curSeq >= 0 && curSeq < hdr->numseq &&
+		    hdr->seqindex + hdr->numseq * (int)sizeof(mstudioseqdesc_t) <= hdr->length)
+		{
+			const mstudioseqdesc_t* pseqs = (const mstudioseqdesc_t*)((const unsigned char*)hdr + hdr->seqindex);
+			const mstudioseqdesc_t* pseq = &pseqs[curSeq];
+			float rate = pViewModel->curstate.framerate;
+			if (rate <= 0.0f || !isfinite(rate)) rate = 1.0f;
+			float animElapsed = curTime - pViewModel->curstate.animtime;
+			float estFrame = 0.0f;
+			if (pViewModel->curstate.animtime > 0.0f && animElapsed >= 0.0f && animElapsed < 600.0f && pseq->numframes > 1)
+				estFrame = animElapsed * pseq->fps * rate;
+			else if (pseq->numframes > 1)
+				estFrame = (pViewModel->curstate.frame / 255.0f) * (float)(pseq->numframes - 1);
+
+			float animCur[3][4], animIdle[3][4], invAnimCur[3][4], entMat[3][4], estIdleWorld[3][4];
+			if (StudioEvalSingleBone(hdr, curSeq, estFrame, anchorBone, animCur) &&
+			    StudioEvalSingleBone(hdr, entry.idleSeq, 0.0f, anchorBone, animIdle) &&
+			    Mat3x4_Inv(animCur, invAnimCur))
+			{
+				Mat3x4_Mul(boneMat[anchorBone], invAnimCur, entMat);
+				Mat3x4_Mul(entMat, animIdle, estIdleWorld);
+				calibrated = CalibrateFromPose(entry, anchorBone, estIdleWorld, mv, proj, false);
+			}
+		}
+
+		if (!calibrated)
+		{
+			CalibrateFromPose(entry, anchorBone, boneMat[anchorBone], mv, proj, false);
+		}
+	}
+
+	// 2) Refine once a genuinely calm, non-blending, non-inspecting idle pose settles for 3 consecutive frames
 	if (!entry.idleRefined)
 	{
-		if (isIdleNow && notBlending)
+		if (isIdleNow && notBlending && boneStable)
 		{
 			entry.settledIdleFrames++;
 			if (entry.settledIdleFrames >= 3)
 			{
-				CalibrateFromSettledIdle(entry, anchorBone, boneMat[anchorBone], mv, proj);
+				CalibrateFromPose(entry, anchorBone, boneMat[anchorBone], mv, proj, true);
 			}
 		}
 		else
@@ -1127,7 +1619,7 @@ void ValorantHolo_CaptureFromStudioDrawPoints(void* pStudioRenderer, struct engi
 		}
 	}
 
-	if (entry.idleRefined)
+	if (entry.hasCalib)
 	{
 		memcpy(s_HoloFrame.boneMat, boneMat[anchorBone], sizeof(s_HoloFrame.boneMat));
 		s_HoloFrame.hasBone = true;
@@ -1135,137 +1627,59 @@ void ValorantHolo_CaptureFromStudioDrawPoints(void* pStudioRenderer, struct engi
 }
 
 // =========================================================================
-// Crisp Strict Esports UI Drawing into 640x320 Transparent Premultiplied FBO
+// Crisp Strict Esports UI Drawing into CPU 640x320 Premultiplied RGBA Buffer
 // =========================================================================
-static void DrawShadowText(ImDrawList* dl, ImFont* font, float size, ImVec2 pos, ImU32 col, const char* text, float shadowA = 0.62f)
-{
-	if (!font || !text || !text[0])
-		return;
-	ImU32 shCol = IM_COL32(0, 0, 0, (int)(255.0f * shadowA));
-	dl->AddText(font, size, ImVec2(pos.x + 2.0f, pos.y + 2.0f), shCol, text);
-	dl->AddText(font, size, ImVec2(pos.x + 1.0f, pos.y + 1.0f), IM_COL32(0, 0, 0, (int)(110.0f * shadowA)), text);
-	dl->AddText(font, size, pos, col, text);
-}
-
-static void DrawBulletIcon(ImDrawList* dl, float x, float y, float h, ImU32 col)
+static void DrawBulletIconCPU(float x, float y, float h, unsigned char r, unsigned char g, unsigned char b, unsigned char a)
 {
 	float w = h * 0.30f;
 	float tipH = h * 0.34f;
 	float cx = x + w * 0.5f;
 	float bodyTop = y + tipH;
 	float bot = y + h;
-	ImU32 sh = IM_COL32(0, 0, 0, 145);
 
-	dl->AddTriangleFilled(ImVec2(cx + 1.5f, y + 1.5f), ImVec2(x + 1.5f, bodyTop + 1.5f), ImVec2(x + w + 1.5f, bodyTop + 1.5f), sh);
-	dl->AddRectFilled(ImVec2(x + 1.5f, bodyTop + 1.5f), ImVec2(x + w + 1.5f, bot + 1.5f), sh);
+	float txs[3] = { cx, x + w, x };
+	float tys[3] = { y, bodyTop, bodyTop };
+	float sxs[3] = { cx + 1.5f, x + w + 1.5f, x + 1.5f };
+	float sys[3] = { y + 1.5f, bodyTop + 1.5f, bodyTop + 1.5f };
 
-	dl->AddTriangleFilled(ImVec2(cx, y), ImVec2(x, bodyTop), ImVec2(x + w, bodyTop), col);
-	dl->AddRectFilled(ImVec2(x, bodyTop), ImVec2(x + w, bot - 4.0f), col);
-	dl->AddRectFilled(ImVec2(x - 1.0f, bot - 2.5f), ImVec2(x + w + 1.0f, bot), col);
+	FillConvexPolyAA(sxs, sys, 3, 0, 0, 0, 145);
+	FillRectCPU(x + 1.5f, bodyTop + 1.5f, x + w + 1.5f, bot + 1.5f, 0, 0, 0, 145);
+
+	FillConvexPolyAA(txs, tys, 3, r, g, b, a);
+	FillRectCPU(x, bodyTop, x + w, bot - 4.0f, r, g, b, a);
+	FillRectCPU(x - 1.0f, bot - 2.5f, x + w + 1.0f, bot, r, g, b, a);
 }
 
-static void DrawCrossIcon(ImDrawList* dl, float cx, float cy, float halfArm, float thick, ImU32 col)
+static void DrawCrossIconCPU(float cx, float cy, float halfArm, float thick, unsigned char r, unsigned char g, unsigned char b, unsigned char a)
 {
-	ImU32 sh = IM_COL32(0, 0, 0, 155);
-	dl->AddRectFilled(ImVec2(cx - thick + 1.5f, cy - halfArm + 1.5f), ImVec2(cx + thick + 1.5f, cy + halfArm + 1.5f), sh);
-	dl->AddRectFilled(ImVec2(cx - halfArm + 1.5f, cy - thick + 1.5f), ImVec2(cx + halfArm + 1.5f, cy + thick + 1.5f), sh);
+	FillRectCPU(cx - thick + 1.5f, cy - halfArm + 1.5f, cx + thick + 1.5f, cy + halfArm + 1.5f, 0, 0, 0, 155);
+	FillRectCPU(cx - halfArm + 1.5f, cy - thick + 1.5f, cx + halfArm + 1.5f, cy + thick + 1.5f, 0, 0, 0, 155);
 
-	dl->AddRectFilled(ImVec2(cx - thick, cy - halfArm), ImVec2(cx + thick, cy + halfArm), col);
-	dl->AddRectFilled(ImVec2(cx - halfArm, cy - thick), ImVec2(cx + halfArm, cy + thick), col);
+	FillRectCPU(cx - thick, cy - halfArm, cx + thick, cy + halfArm, r, g, b, a);
+	FillRectCPU(cx - halfArm, cy - thick, cx + halfArm, cy + thick, r, g, b, a);
 }
 
-static void DrawShieldIcon(ImDrawList* dl, float cx, float cy, float w, float h, ImU32 col, bool filled)
+static void DrawShieldIconCPU(float cx, float cy, float w, float h, unsigned char r, unsigned char g, unsigned char b, unsigned char a, bool filled)
 {
 	float hw = w * 0.5f;
 	float top = cy - h * 0.5f;
 	float mid = cy + h * 0.08f;
 	float bot = cy + h * 0.5f;
-	ImVec2 ptsL[6] = {
-		ImVec2(cx, top),
-		ImVec2(cx + hw, top + h * 0.16f),
-		ImVec2(cx + hw * 0.82f, mid),
-		ImVec2(cx, bot),
-		ImVec2(cx - hw * 0.82f, mid),
-		ImVec2(cx - hw, top + h * 0.16f)
-	};
-	ImVec2 shPts[6];
-	for (int i = 0; i < 6; ++i) shPts[i] = ImVec2(ptsL[i].x + 1.5f, ptsL[i].y + 1.5f);
+	float xs[6] = { cx, cx + hw, cx + hw * 0.82f, cx, cx - hw * 0.82f, cx - hw };
+	float ys[6] = { top, top + h * 0.16f, mid, bot, mid, top + h * 0.16f };
+	float sxs[6], sys[6];
+	for (int i = 0; i < 6; ++i) { sxs[i] = xs[i] + 1.5f; sys[i] = ys[i] + 1.5f; }
 
 	if (filled)
 	{
-		dl->AddConvexPolyFilled(shPts, 6, IM_COL32(0, 0, 0, 150));
-		dl->AddConvexPolyFilled(ptsL, 6, col);
+		FillConvexPolyAA(sxs, sys, 6, 0, 0, 0, 150);
+		FillConvexPolyAA(xs, ys, 6, r, g, b, a);
 	}
 	else
 	{
-		dl->AddPolyline(shPts, 6, IM_COL32(0, 0, 0, 145), ImDrawFlags_Closed, 2.6f);
-		dl->AddPolyline(ptsL, 6, col, ImDrawFlags_Closed, 2.4f);
+		StrokeClosedPolyAA(sxs, sys, 6, 2.6f, 0, 0, 0, 145);
+		StrokeClosedPolyAA(xs, ys, 6, 2.4f, r, g, b, a);
 	}
-}
-
-static void RenderImDrawListPremultiplied(ImDrawList* dl, float w, float h)
-{
-	if (!dl || dl->CmdBuffer.Size == 0 || dl->VtxBuffer.Size == 0)
-		return;
-
-	glDisable(GL_CULL_FACE);
-	glDisable(GL_DEPTH_TEST);
-	glDisable(GL_STENCIL_TEST);
-	glDisable(GL_LIGHTING);
-	glDisable(GL_FOG);
-	glDisable(GL_ALPHA_TEST);
-	glDisable(GL_DITHER);
-	glEnable(GL_SCISSOR_TEST);
-	glEnable(GL_TEXTURE_2D);
-	glEnable(GL_BLEND);
-
-	if (pfnBlendFuncSeparate)
-		pfnBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
-	else
-		glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-
-	glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
-	glShadeModel(GL_SMOOTH);
-	glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
-
-	glMatrixMode(GL_PROJECTION);
-	glLoadIdentity();
-	glOrtho(0.0, (double)w, (double)h, 0.0, -1.0, 1.0);
-	glMatrixMode(GL_MODELVIEW);
-	glLoadIdentity();
-
-	glEnableClientState(GL_VERTEX_ARRAY);
-	glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-	glEnableClientState(GL_COLOR_ARRAY);
-	glDisableClientState(GL_NORMAL_ARRAY);
-
-	const ImDrawVert* vtxBase = dl->VtxBuffer.Data;
-	const ImDrawIdx* idxBase = dl->IdxBuffer.Data;
-	glVertexPointer(2, GL_FLOAT, sizeof(ImDrawVert), (const GLvoid*)((const char*)vtxBase + offsetof(ImDrawVert, pos)));
-	glTexCoordPointer(2, GL_FLOAT, sizeof(ImDrawVert), (const GLvoid*)((const char*)vtxBase + offsetof(ImDrawVert, uv)));
-	glColorPointer(4, GL_UNSIGNED_BYTE, sizeof(ImDrawVert), (const GLvoid*)((const char*)vtxBase + offsetof(ImDrawVert, col)));
-
-	for (int cmd_i = 0; cmd_i < dl->CmdBuffer.Size; ++cmd_i)
-	{
-		const ImDrawCmd* pcmd = &dl->CmdBuffer[cmd_i];
-		if (pcmd->ElemCount == 0 || pcmd->UserCallback)
-			continue;
-
-		GLint sx = (GLint)pcmd->ClipRect.x;
-		GLint sy = (GLint)(h - pcmd->ClipRect.w);
-		GLint sw = (GLint)(pcmd->ClipRect.z - pcmd->ClipRect.x);
-		GLint sh = (GLint)(pcmd->ClipRect.w - pcmd->ClipRect.y);
-		if (sw <= 0 || sh <= 0)
-			continue;
-
-		glScissor(sx, sy, sw, sh);
-		glBindTexture(GL_TEXTURE_2D, (GLuint)(intptr_t)pcmd->GetTexID());
-		glDrawElements(GL_TRIANGLES, (GLsizei)pcmd->ElemCount, sizeof(ImDrawIdx) == 2 ? GL_UNSIGNED_SHORT : GL_UNSIGNED_INT, idxBase + pcmd->IdxOffset);
-	}
-
-	glDisableClientState(GL_VERTEX_ARRAY);
-	glDisableClientState(GL_TEXTURE_COORD_ARRAY);
-	glDisableClientState(GL_COLOR_ARRAY);
 }
 
 void ValorantHolo_UpdateTexture(float curTime)
@@ -1274,11 +1688,7 @@ void ValorantHolo_UpdateTexture(float curTime)
 	if (!IsHoloMasterAllowed())
 		return;
 
-	ImGuiContext* ctx = ImGui::GetCurrentContext();
-	if (!ctx)
-		return;
-
-	if (!EnsureHoloFontAtlas() || !EnsureHoloFBO())
+	if (!EnsureHoloRasterizer() || !EnsureHoloTexture())
 		return;
 
 	bool showAmmo  = (!vh_holo_show_ammo  || vh_holo_show_ammo->value  > 0.0f);
@@ -1310,7 +1720,7 @@ void ValorantHolo_UpdateTexture(float curTime)
 	    s_LastKey.moveKeys == keys &&
 	    s_LastKey.weaponId == wpnId &&
 	    s_LastKey.maskFlags == maskFlags &&
-	    s_LastKey.fontTexId == s_uiHoloFontTex)
+	    s_LastKey.texId == s_uiHoloTex)
 	{
 		return;
 	}
@@ -1323,43 +1733,14 @@ void ValorantHolo_UpdateTexture(float curTime)
 	s_LastKey.moveKeys = keys;
 	s_LastKey.weaponId = wpnId;
 	s_LastKey.maskFlags = maskFlags;
-	s_LastKey.fontTexId = s_uiHoloFontTex;
+	s_LastKey.texId = s_uiHoloTex;
 	s_LastKey.valid = true;
 
-	ImFont* fClip  = s_pHoloFontClip;
-	ImFont* fRsv   = s_pHoloFontReserve;
-	ImFont* fStat  = s_pHoloFontStat;
-	ImFont* fLabel = s_pHoloFontLabel;
+	// Guaranteed clean transparent buffer in RAM (zero FBO clear hazards!)
+	memset(s_HoloRGBA, 0, sizeof(s_HoloRGBA));
 
-	const float szClip  = fClip->FontSize;
-	const float szRsv   = fRsv->FontSize;
-	const float szStat  = fStat->FontSize;
-	const float szLabel = fLabel->FontSize;
-
-	ImDrawListSharedData* sharedData = ImGui::GetDrawListSharedData();
-	ImFont* prevShFont = sharedData->Font;
-	float prevShFontSize = sharedData->FontSize;
-	ImVec2 prevWhiteUv = sharedData->TexUvWhitePixel;
-	const ImVec4* prevLinesUv = sharedData->TexUvLines;
-
-	sharedData->Font = fLabel;
-	sharedData->FontSize = szLabel;
-	sharedData->TexUvWhitePixel = s_pHoloAtlas->TexUvWhitePixel;
-	sharedData->TexUvLines = s_pHoloAtlas->TexUvLines;
-
-	ImDrawList dl(sharedData);
-	dl._ResetForNewFrame();
-	dl.PushTextureID((ImTextureID)(intptr_t)s_uiHoloFontTex);
-	dl.PushClipRect(ImVec2(0.0f, 0.0f), ImVec2((float)HOLO_TEX_W, (float)HOLO_TEX_H), false);
-
-	const ImU32 colWhite  = IM_COL32(252, 253, 255, 255);
-	const ImU32 colSoft   = IM_COL32(215, 220, 228, 215);
-	const ImU32 colDim    = IM_COL32(205, 210, 218, 138);
-	const ImU32 colTrack  = IM_COL32(255, 255, 255, 48);
-	const ImU32 colKeyOn  = IM_COL32(248, 204, 62, 255);
-	const ImU32 colAlert  = IM_COL32(255, 86, 76, 255);
-	const ImU32 colCross  = (lowAlert && hp <= 30) ? colAlert : IM_COL32(236, 114, 108, 255);
-
+	const float szRsv   = 40.0f;
+	const float szStat  = 46.0f;
 	const float leftColX  = 46.0f;
 	const float rightColX = 286.0f;
 	const float colBarW   = 196.0f;
@@ -1369,27 +1750,31 @@ void ValorantHolo_UpdateTexture(float curTime)
 	{
 		int maxClip = GetWeaponMaxClip(wpnId);
 		bool isLowClip = lowAlert && (clip == 0 || (maxClip > 0 && clip * 4 <= maxClip));
-		ImU32 clipCol = isLowClip ? colAlert : colWhite;
 
 		char clipBuf[16];
 		snprintf(clipBuf, sizeof(clipBuf), "%d", clip);
-		ImVec2 clipSz = fClip->CalcTextSizeA(szClip, 1000.0f, 0.0f, clipBuf);
+		int clipW = 0, clipH = 0;
+		MeasureGdiText(s_hHoloFontClip, clipBuf, clipW, clipH);
 		float clipX = leftColX + 12.0f;
 		float clipY = 32.0f;
-		DrawShadowText(&dl, fClip, szClip, ImVec2(clipX, clipY), clipCol, clipBuf, 0.65f);
+		if (isLowClip)
+			DrawShadowTextCPU(s_hHoloFontClip, clipX, clipY, 255, 86, 76, 255, clipBuf, 0.65f);
+		else
+			DrawShadowTextCPU(s_hHoloFontClip, clipX, clipY, 252, 253, 255, 255, clipBuf, 0.65f);
 
 		if (reserve >= 0)
 		{
 			char rsvBuf[24];
 			snprintf(rsvBuf, sizeof(rsvBuf), "/ %d", reserve);
 			float rsvX = rightColX + 4.0f;
-			if (rsvX < clipX + clipSz.x + 22.0f)
-				rsvX = clipX + clipSz.x + 22.0f;
-			float rsvY = clipY + (clipSz.y - szRsv) * 0.56f;
-			DrawShadowText(&dl, fRsv, szRsv, ImVec2(rsvX, rsvY), colSoft, rsvBuf, 0.58f);
+			if (rsvX < clipX + (float)clipW + 22.0f)
+				rsvX = clipX + (float)clipW + 22.0f;
+			float rsvY = clipY + ((float)clipH - szRsv) * 0.56f;
+			DrawShadowTextCPU(s_hHoloFontReserve, rsvX, rsvY, 215, 220, 228, 215, rsvBuf, 0.58f);
 
-			ImVec2 rsvSz = fRsv->CalcTextSizeA(szRsv, 1000.0f, 0.0f, rsvBuf);
-			DrawBulletIcon(&dl, rsvX + rsvSz.x + 18.0f, rsvY + 6.0f, szRsv - 10.0f, colSoft);
+			int rsvW = 0, rsvH = 0;
+			MeasureGdiText(s_hHoloFontReserve, rsvBuf, rsvW, rsvH);
+			DrawBulletIconCPU(rsvX + (float)rsvW + 18.0f, rsvY + 6.0f, szRsv - 10.0f, 215, 220, 228, 215);
 		}
 	}
 
@@ -1398,21 +1783,32 @@ void ValorantHolo_UpdateTexture(float curTime)
 	if (showHP)
 	{
 		bool isLowHP = lowAlert && hp <= 30;
-		ImU32 hpCol = isLowHP ? colAlert : colWhite;
-
 		char hpBuf[16];
 		snprintf(hpBuf, sizeof(hpBuf), "%d", hp);
-		DrawCrossIcon(&dl, leftColX + 26.0f, statY + szStat * 0.50f, 11.0f, 3.6f, colCross);
-		DrawShadowText(&dl, fStat, szStat, ImVec2(leftColX + 52.0f, statY), hpCol, hpBuf, 0.62f);
+		if (isLowHP)
+		{
+			DrawCrossIconCPU(leftColX + 26.0f, statY + szStat * 0.50f, 11.0f, 3.6f, 255, 86, 76, 255);
+			DrawShadowTextCPU(s_hHoloFontStat, leftColX + 52.0f, statY, 255, 86, 76, 255, hpBuf, 0.62f);
+		}
+		else
+		{
+			DrawCrossIconCPU(leftColX + 26.0f, statY + szStat * 0.50f, 11.0f, 3.6f, 236, 114, 108, 255);
+			DrawShadowTextCPU(s_hHoloFontStat, leftColX + 52.0f, statY, 252, 253, 255, 255, hpBuf, 0.62f);
+		}
 
 		float frac = (float)hp / 100.0f;
 		if (frac < 0.0f) frac = 0.0f;
 		if (frac > 1.0f) frac = 1.0f;
 		float barY = statY + szStat + 3.0f;
-		dl.AddRectFilled(ImVec2(leftColX + 12.0f, barY + 1.5f), ImVec2(leftColX + 12.0f + colBarW, barY + 4.5f), IM_COL32(0, 0, 0, 120));
-		dl.AddRectFilled(ImVec2(leftColX + 12.0f, barY), ImVec2(leftColX + 12.0f + colBarW, barY + 3.0f), colTrack);
+		FillRectCPU(leftColX + 12.0f, barY + 1.5f, leftColX + 12.0f + colBarW, barY + 4.5f, 0, 0, 0, 120);
+		FillRectCPU(leftColX + 12.0f, barY, leftColX + 12.0f + colBarW, barY + 3.0f, 255, 255, 255, 48);
 		if (frac > 0.001f)
-			dl.AddRectFilled(ImVec2(leftColX + 12.0f, barY), ImVec2(leftColX + 12.0f + colBarW * frac, barY + 3.0f), isLowHP ? colAlert : colWhite);
+		{
+			if (isLowHP)
+				FillRectCPU(leftColX + 12.0f, barY, leftColX + 12.0f + colBarW * frac, barY + 3.0f, 255, 86, 76, 255);
+			else
+				FillRectCPU(leftColX + 12.0f, barY, leftColX + 12.0f + colBarW * frac, barY + 3.0f, 252, 253, 255, 255);
+		}
 	}
 
 	// 3) ARMOR ROW
@@ -1420,19 +1816,26 @@ void ValorantHolo_UpdateTexture(float curTime)
 	{
 		char armBuf[16];
 		snprintf(armBuf, sizeof(armBuf), "%d", armor);
-		ImU32 armCol = (armor > 0) ? colWhite : colDim;
-		DrawShieldIcon(&dl, rightColX + 22.0f, statY + szStat * 0.50f, 24.0f, 26.0f, armCol, armor > 0);
-		DrawShadowText(&dl, fStat, szStat, ImVec2(rightColX + 48.0f, statY), armCol, armBuf, 0.60f);
+		if (armor > 0)
+		{
+			DrawShieldIconCPU(rightColX + 22.0f, statY + szStat * 0.50f, 24.0f, 26.0f, 252, 253, 255, 255, true);
+			DrawShadowTextCPU(s_hHoloFontStat, rightColX + 48.0f, statY, 252, 253, 255, 255, armBuf, 0.60f);
+		}
+		else
+		{
+			DrawShieldIconCPU(rightColX + 22.0f, statY + szStat * 0.50f, 24.0f, 26.0f, 205, 210, 218, 138, false);
+			DrawShadowTextCPU(s_hHoloFontStat, rightColX + 48.0f, statY, 205, 210, 218, 138, armBuf, 0.60f);
+		}
 
 		float frac = (float)armor / 100.0f;
 		if (frac < 0.0f) frac = 0.0f;
 		if (frac > 1.0f) frac = 1.0f;
 		float barY = statY + szStat + 3.0f;
 		float armBarW = 166.0f;
-		dl.AddRectFilled(ImVec2(rightColX + 4.0f, barY + 1.5f), ImVec2(rightColX + 4.0f + armBarW, barY + 4.5f), IM_COL32(0, 0, 0, 120));
-		dl.AddRectFilled(ImVec2(rightColX + 4.0f, barY), ImVec2(rightColX + 4.0f + armBarW, barY + 3.0f), colTrack);
+		FillRectCPU(rightColX + 4.0f, barY + 1.5f, rightColX + 4.0f + armBarW, barY + 4.5f, 0, 0, 0, 120);
+		FillRectCPU(rightColX + 4.0f, barY, rightColX + 4.0f + armBarW, barY + 3.0f, 255, 255, 255, 48);
 		if (frac > 0.001f)
-			dl.AddRectFilled(ImVec2(rightColX + 4.0f, barY), ImVec2(rightColX + 4.0f + armBarW * frac, barY + 3.0f), colWhite);
+			FillRectCPU(rightColX + 4.0f, barY, rightColX + 4.0f + armBarW * frac, barY + 3.0f, 252, 253, 255, 255);
 	}
 
 	// 4) WASD KEYSTROKE INDICATOR
@@ -1443,24 +1846,26 @@ void ValorantHolo_UpdateTexture(float curTime)
 		const float rowASDY = 248.0f;
 		const float stepX = 40.0f;
 
-		bool wOn = (keys & 1) != 0;
-		bool sOn = (keys & 2) != 0;
-		bool aOn = (keys & 4) != 0;
-		bool dOn = (keys & 8) != 0;
-
 		auto drawKey = [&](const char* lbl, float kx, float ky, bool on)
 		{
-			ImVec2 tsz = fLabel->CalcTextSizeA(szLabel, 1000.0f, 0.0f, lbl);
-			float tx = kx - tsz.x * 0.5f;
-			DrawShadowText(&dl, fLabel, szLabel, ImVec2(tx, ky), on ? colKeyOn : colDim, lbl, on ? 0.68f : 0.48f);
+			int kw = 0, kh = 0;
+			MeasureGdiText(s_hHoloFontLabel, lbl, kw, kh);
+			float tx = kx - (float)kw * 0.5f;
 			if (on)
-				dl.AddRectFilled(ImVec2(tx - 2.0f, ky + tsz.y + 1.0f), ImVec2(tx + tsz.x + 2.0f, ky + tsz.y + 3.0f), colKeyOn);
+			{
+				DrawShadowTextCPU(s_hHoloFontLabel, tx, ky, 248, 204, 62, 255, lbl, 0.68f);
+				FillRectCPU(tx - 2.0f, ky + (float)kh + 1.0f, tx + (float)kw + 2.0f, ky + (float)kh + 3.0f, 248, 204, 62, 255);
+			}
+			else
+			{
+				DrawShadowTextCPU(s_hHoloFontLabel, tx, ky, 205, 210, 218, 138, lbl, 0.48f);
+			}
 		};
 
-		drawKey("W", cx, rowWY, wOn);
-		drawKey("A", cx - stepX, rowASDY, aOn);
-		drawKey("S", cx,         rowASDY, sOn);
-		drawKey("D", cx + stepX, rowASDY, dOn);
+		drawKey("W", cx, rowWY, (keys & 1) != 0);
+		drawKey("A", cx - stepX, rowASDY, (keys & 4) != 0);
+		drawKey("S", cx,         rowASDY, (keys & 2) != 0);
+		drawKey("D", cx + stepX, rowASDY, (keys & 8) != 0);
 	}
 
 	// 5) SPEED ROW
@@ -1469,94 +1874,54 @@ void ValorantHolo_UpdateTexture(float curTime)
 		char spdNum[16];
 		snprintf(spdNum, sizeof(spdNum), "%d", spd);
 		const float spdY = 214.0f;
-		DrawShadowText(&dl, fLabel, szLabel, ImVec2(rightColX + 4.0f, spdY), colSoft, "SPD", 0.55f);
-		ImVec2 lblSz = fLabel->CalcTextSizeA(szLabel, 1000.0f, 0.0f, "SPD");
-		DrawShadowText(&dl, fLabel, szLabel, ImVec2(rightColX + 4.0f + lblSz.x + 12.0f, spdY), colWhite, spdNum, 0.62f);
+		DrawShadowTextCPU(s_hHoloFontLabel, rightColX + 4.0f, spdY, 215, 220, 228, 215, "SPD", 0.55f);
+		int lblW = 0, lblH = 0;
+		MeasureGdiText(s_hHoloFontLabel, "SPD", lblW, lblH);
+		DrawShadowTextCPU(s_hHoloFontLabel, rightColX + 4.0f + (float)lblW + 12.0f, spdY, 252, 253, 255, 255, spdNum, 0.62f);
 	}
 
-	dl.PopClipRect();
-	dl.PopTextureID();
-
-	sharedData->Font = prevShFont;
-	sharedData->FontSize = prevShFontSize;
-	sharedData->TexUvWhitePixel = prevWhiteUv;
-	sharedData->TexUvLines = prevLinesUv;
-
-	// Save full GL state including VBO/EBO bindings!
-	GLint prevDrawFBO = 0, prevReadFBO = 0, prevProg = 0, prevActiveTex = GL_TEXTURE0, prevTex = 0;
-	GLint prevArrayBuf = 0, prevElemBuf = 0;
-	GLint prevViewport[4] = { 0 };
-	glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prevDrawFBO);
-	glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &prevReadFBO);
-	glGetIntegerv(GL_CURRENT_PROGRAM, &prevProg);
+	// Clean atomic texture upload with full unpack & PBO guard
+	EnsureHoloGLProcs();
+	GLint prevActiveTex = GL_TEXTURE0, prevTex = 0, prevPBO = 0;
+	GLint prevUnpackAlign = 4, prevUnpackRowLen = 0, prevUnpackSkipRows = 0, prevUnpackSkipPixels = 0;
+	GLint prevSwap = 0, prevLsb = 0;
 	glGetIntegerv(GL_ACTIVE_TEXTURE, &prevActiveTex);
-	glGetIntegerv(GL_VIEWPORT, prevViewport);
-	if (pfnBindBuffer)
-	{
-		glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &prevArrayBuf);
-		glGetIntegerv(GL_ELEMENT_ARRAY_BUFFER_BINDING, &prevElemBuf);
-	}
-
-	glPushAttrib(GL_ENABLE_BIT | GL_COLOR_BUFFER_BIT | GL_SCISSOR_BIT | GL_TEXTURE_BIT | GL_POLYGON_BIT | GL_CURRENT_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
-	glMatrixMode(GL_PROJECTION);
-	glPushMatrix();
-	glMatrixMode(GL_MODELVIEW);
-	glPushMatrix();
-
-	if (pfnUseProgram && prevProg != 0)
-		pfnUseProgram(0);
-	if (pfnActiveTexture)
+	if (pfnActiveTexture && prevActiveTex != GL_TEXTURE0)
 		pfnActiveTexture(GL_TEXTURE0);
-	if (pfnBindBuffer)
-	{
-		pfnBindBuffer(GL_ARRAY_BUFFER, 0);
-		pfnBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
-	}
 	glGetIntegerv(GL_TEXTURE_BINDING_2D, &prevTex);
-
-	pfnBindFramebuffer(GL_FRAMEBUFFER, s_uiHoloFBO);
-	glViewport(0, 0, HOLO_TEX_W, HOLO_TEX_H);
-
-	// Guaranteed full RGBA clear — immune to prior scissor/colormask/stencil/dither/blend state!
-	glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-	glDisable(GL_SCISSOR_TEST);
-	glDisable(GL_STENCIL_TEST);
-	glDisable(GL_DEPTH_TEST);
-	glDisable(GL_ALPHA_TEST);
-	glDisable(GL_DITHER);
-	glDisable(GL_BLEND);
-	glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
-	glClear(GL_COLOR_BUFFER_BIT);
-
-	RenderImDrawListPremultiplied(&dl, (float)HOLO_TEX_W, (float)HOLO_TEX_H);
-	glFlush();
-
-	// Restore GL state cleanly
-	glBindTexture(GL_TEXTURE_2D, (GLuint)prevTex);
-	if (prevDrawFBO == prevReadFBO)
-		pfnBindFramebuffer(GL_FRAMEBUFFER, (GLuint)prevDrawFBO);
-	else
-	{
-		pfnBindFramebuffer(GL_DRAW_FRAMEBUFFER, (GLuint)prevDrawFBO);
-		pfnBindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint)prevReadFBO);
-	}
-	glViewport(prevViewport[0], prevViewport[1], prevViewport[2], prevViewport[3]);
-
-	glMatrixMode(GL_MODELVIEW);
-	glPopMatrix();
-	glMatrixMode(GL_PROJECTION);
-	glPopMatrix();
-	glPopAttrib();
-
 	if (pfnBindBuffer)
 	{
-		if (prevArrayBuf != 0) pfnBindBuffer(GL_ARRAY_BUFFER, (GLuint)prevArrayBuf);
-		if (prevElemBuf != 0)  pfnBindBuffer(GL_ELEMENT_ARRAY_BUFFER, (GLuint)prevElemBuf);
+		glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING, &prevPBO);
+		if (prevPBO != 0) pfnBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
 	}
+	glGetIntegerv(GL_UNPACK_ALIGNMENT, &prevUnpackAlign);
+	glGetIntegerv(GL_UNPACK_ROW_LENGTH, &prevUnpackRowLen);
+	glGetIntegerv(GL_UNPACK_SKIP_ROWS, &prevUnpackSkipRows);
+	glGetIntegerv(GL_UNPACK_SKIP_PIXELS, &prevUnpackSkipPixels);
+	glGetIntegerv(GL_UNPACK_SWAP_BYTES, &prevSwap);
+	glGetIntegerv(GL_UNPACK_LSB_FIRST, &prevLsb);
+
+	glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+	glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+	glPixelStorei(GL_UNPACK_SKIP_ROWS, 0);
+	glPixelStorei(GL_UNPACK_SKIP_PIXELS, 0);
+	glPixelStorei(GL_UNPACK_SWAP_BYTES, 0);
+	glPixelStorei(GL_UNPACK_LSB_FIRST, 0);
+
+	glBindTexture(GL_TEXTURE_2D, s_uiHoloTex);
+	glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, HOLO_TEX_W, HOLO_TEX_H, GL_RGBA, GL_UNSIGNED_BYTE, s_HoloRGBA);
+
+	glPixelStorei(GL_UNPACK_ALIGNMENT, prevUnpackAlign);
+	glPixelStorei(GL_UNPACK_ROW_LENGTH, prevUnpackRowLen);
+	glPixelStorei(GL_UNPACK_SKIP_ROWS, prevUnpackSkipRows);
+	glPixelStorei(GL_UNPACK_SKIP_PIXELS, prevUnpackSkipPixels);
+	glPixelStorei(GL_UNPACK_SWAP_BYTES, prevSwap);
+	glPixelStorei(GL_UNPACK_LSB_FIRST, prevLsb);
+	if (pfnBindBuffer && prevPBO != 0)
+		pfnBindBuffer(GL_PIXEL_UNPACK_BUFFER, (GLuint)prevPBO);
+	glBindTexture(GL_TEXTURE_2D, (GLuint)prevTex);
 	if (pfnActiveTexture && prevActiveTex != GL_TEXTURE0)
 		pfnActiveTexture((GLenum)prevActiveTex);
-	if (pfnUseProgram && prevProg != 0)
-		pfnUseProgram((GLuint)prevProg);
 
 	s_bTexReady = true;
 }
@@ -1583,7 +1948,7 @@ extern "C" __declspec(dllexport) void ValorantHolo_Render3D(void)
 
 	EnsureHoloGLProcs();
 
-	bool useBoneFrame = s_HoloFrame.hasBone && entry.idleRefined &&
+	bool useBoneFrame = s_HoloFrame.hasBone && entry.hasCalib &&
 	                    !(s_HoloFrame.isKnife && GetKnifeMode() == 3);
 
 	Vec3 center, right, up, fwd;
@@ -1749,6 +2114,7 @@ extern "C" __declspec(dllexport) void ValorantHolo_Render3D(void)
 	glDisable(GL_ALPHA_TEST);
 	glDisable(GL_SCISSOR_TEST);
 	glEnable(GL_TEXTURE_2D);
+	glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
 	glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
 
 	glEnable(GL_BLEND);
@@ -1770,11 +2136,12 @@ extern "C" __declspec(dllexport) void ValorantHolo_Render3D(void)
 	glBindTexture(GL_TEXTURE_2D, s_uiHoloTex);
 	glColor4f(userAlpha, userAlpha, userAlpha, userAlpha);
 
+	// s_HoloRGBA is top-down (row 0 = top -> OpenGL v = 0.0)
 	glBegin(GL_QUADS);
-		glTexCoord2f(0.0f, 1.0f); glVertex3f(tl.x, tl.y, tl.z);
-		glTexCoord2f(1.0f, 1.0f); glVertex3f(tr.x, tr.y, tr.z);
-		glTexCoord2f(1.0f, 0.0f); glVertex3f(br.x, br.y, br.z);
-		glTexCoord2f(0.0f, 0.0f); glVertex3f(bl.x, bl.y, bl.z);
+		glTexCoord2f(0.0f, 0.0f); glVertex3f(tl.x, tl.y, tl.z);
+		glTexCoord2f(1.0f, 0.0f); glVertex3f(tr.x, tr.y, tr.z);
+		glTexCoord2f(1.0f, 1.0f); glVertex3f(br.x, br.y, br.z);
+		glTexCoord2f(0.0f, 1.0f); glVertex3f(bl.x, bl.y, bl.z);
 	glEnd();
 
 	glBindTexture(GL_TEXTURE_2D, (GLuint)prevTex);

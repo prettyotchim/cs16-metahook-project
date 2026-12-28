@@ -1119,6 +1119,7 @@ void MasterMenuGUI_Render(float flTime)
     }
 
     ImGuiIO& io = ImGui::GetIO();
+    io.ConfigWindowsMoveFromTitleBarOnly = true;
     SCREENINFO scrinfo;
     memset(&scrinfo, 0, sizeof(scrinfo));
     scrinfo.iSize = sizeof(scrinfo);
@@ -1218,7 +1219,8 @@ void MasterMenuGUI_Render(float flTime)
         ImGui::SetNextWindowSizeConstraints(ImVec2(minW, minH), ImVec2(maxW, maxH));
 
         ImGuiWindowFlags windowFlags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse |
-                                       ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
+                                       ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollbar |
+                                       ImGuiWindowFlags_NoScrollWithMouse;
 
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
         bool bOpen = ImGui::Begin("##MasterMenuMain", NULL, windowFlags);
@@ -1321,6 +1323,32 @@ void MasterMenuGUI_Render(float flTime)
                 MasterMenu_PlayClickSFX();
                 ResetAllWaitingStates();
                 MasterMenu_Close();
+            }
+
+            // Explicit header-only drag zone (excludes RU|EN, LIGHT|DARK, and Close buttons)
+            {
+                static ImVec2 s_HeaderDragOffset(0.0f, 0.0f);
+                float dragW = ImMax(1.0f, (langX - 6.0f * scale) - winPos.x);
+                ImGui::SetCursorScreenPos(winPos);
+                ImGui::InvisibleButton("##TopHeaderDrag", ImVec2(dragW, topH));
+                if (ImGui::IsItemActivated())
+                {
+                    s_HeaderDragOffset = ImVec2(io.MousePos.x - winPos.x, io.MousePos.y - winPos.y);
+                }
+                if (ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 0.0f) && ImGui::IsMousePosValid())
+                {
+                    float nx = io.MousePos.x - s_HeaderDragOffset.x;
+                    float ny = io.MousePos.y - s_HeaderDragOffset.y;
+                    float minVisX = 80.0f * scale - winW;
+                    float maxVisX = (float)scrinfo.iWidth - 80.0f * scale;
+                    float maxVisY = (float)scrinfo.iHeight - topH;
+                    nx = ImClamp(nx, minVisX, ImMax(minVisX, maxVisX));
+                    ny = ImClamp(ny, 0.0f, ImMax(0.0f, maxVisY));
+                    ImGui::SetWindowPos(ImVec2(nx, ny), ImGuiCond_Always);
+                    winPos = ImGui::GetWindowPos();
+                }
+                if (ImGui::IsItemHovered() || ImGui::IsItemActive())
+                    ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
             }
 
             // ---------------------------------------------------------

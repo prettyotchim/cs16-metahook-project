@@ -1262,8 +1262,12 @@ static void UpdateHoloPreviewTexture(const HoloPreviewParams& hp)
 	s_iPrevHoloKeyWpn = hp.weaponId;
 	s_iPrevHoloKeyMask = mask;
 
-	int clip = 25, rsv = 90;
+	int clip = 30, rsv = 90;
 	if (hp.weaponId == 18) { clip = 7; rsv = 30; }
+	else if (hp.weaponId == 3) { clip = 10; rsv = 90; }
+	else if (hp.weaponId == 15) { clip = 25; rsv = 90; }
+	else if (hp.weaponId == 22) { clip = 30; rsv = 90; }
+	else if (hp.weaponId == 28) { clip = 30; rsv = 90; }
 	else if (hp.weaponId == 26) { clip = 7; rsv = 35; }
 	else if (hp.weaponId == 16) { clip = 12; rsv = 100; }
 	else if (hp.weaponId == 17) { clip = 20; rsv = 120; }

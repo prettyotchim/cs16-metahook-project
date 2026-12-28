@@ -15,7 +15,8 @@
 static int   s_iSubTabInterface = 0;
 
 // Live 3D hologram preview state
-static int   s_iPrevWeaponSlot  = 0;   // 0=AWP, 1=AK-47, 2=Pistol, 3=Knife
+static int   s_iPrevWeaponSlot  = 0;   // 0=Rifles, 1=Pistols, 2=Knife
+static int   s_iPrevRifleType   = 0;   // 0=AWP, 1=AK-47, 2=M4A1, 3=FAMAS, 4=Scout
 static int   s_iPrevPistolType  = 0;   // 0=Deagle, 1=USP, 2=Glock
 static float s_flPrevYaw        = 0.0f;
 static float s_flPrevPitch      = 0.0f;
@@ -40,21 +41,42 @@ static void DrawInterfaceDivider(float scale)
     ImGui::Dummy(ImVec2(1.0f, 4.0f * scale));
 }
 
-static void ResolvePreviewWeapon(int slot, int pistolType, const char** outSkinKey, int* outCswId, const char** outDefaultMdl)
+static void ResolvePreviewWeapon(int slot, int rifleType, int pistolType, const char** outSkinKey, int* outCswId, const char** outDefaultMdl)
 {
     if (slot == 0)
     {
-        *outSkinKey = "awp";
-        *outCswId = 18;
-        *outDefaultMdl = "models/v_awp.mdl";
+        if (rifleType == 1)
+        {
+            *outSkinKey = "ak47";
+            *outCswId = 28;
+            *outDefaultMdl = "models/v_ak47.mdl";
+        }
+        else if (rifleType == 2)
+        {
+            *outSkinKey = "m4a1";
+            *outCswId = 22;
+            *outDefaultMdl = "models/v_m4a1.mdl";
+        }
+        else if (rifleType == 3)
+        {
+            *outSkinKey = "famas";
+            *outCswId = 15;
+            *outDefaultMdl = "models/v_famas.mdl";
+        }
+        else if (rifleType == 4)
+        {
+            *outSkinKey = "scout";
+            *outCswId = 3;
+            *outDefaultMdl = "models/v_scout.mdl";
+        }
+        else
+        {
+            *outSkinKey = "awp";
+            *outCswId = 18;
+            *outDefaultMdl = "models/v_awp.mdl";
+        }
     }
     else if (slot == 1)
-    {
-        *outSkinKey = "ak47";
-        *outCswId = 28;
-        *outDefaultMdl = "models/v_ak47.mdl";
-    }
-    else if (slot == 2)
     {
         if (pistolType == 1)
         {
@@ -87,21 +109,27 @@ static void DrawSubtab_HudAndHologram(float scale)
 {
     const TacPalette& p = MasterTheme_GetPalette();
     ImFont* regFont = MasterTheme_GetFontRegular();
-    float availW = ImGui::GetContentRegionAvail().x;
+    ImVec2 avail = ImGui::GetContentRegionAvail();
+    float availW = avail.x;
     float colGap = 14.0f * scale;
     float leftW = floorf(availW * 0.48f);
     float rightW = availW - leftW - colGap;
+    float splitH = ImMax(280.0f * scale, avail.y - 2.0f * scale);
+    float shadowPad = 4.0f * scale;
+    float leftCardW = ImMax(120.0f, leftW - shadowPad);
+    float rightCardW = ImMax(120.0f, rightW - shadowPad);
     ImVec2 rowStart = ImGui::GetCursorScreenPos();
 
     bool bHoloEnabled = GetCVarBool("vh_holo_enable", true);
     int hudMode = bHoloEnabled ? 0 : 1; // 0 = 3D Hologram, 1 = Classic HUD
 
     // -------------------------------------------------------------------------
-    // Left Column: Compact Mode Switcher + Focused Settings
+    // Left Column: Scrollable settings pane (preview on right stays pinned!)
     // -------------------------------------------------------------------------
-    ImGui::BeginGroup();
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+    ImGui::BeginChild("HudHoloLeftScroll", ImVec2(leftW, splitH), false, ImGuiWindowFlags_NoScrollbar);
     {
-        if (Tac_BeginModuleCard("HudStyleCard", Loc("Стиль HUD", "HUD Style"), leftW, 0.0f))
+        if (Tac_BeginModuleCard("HudStyleCard", Loc("Стиль HUD", "HUD Style"), leftCardW, 0.0f))
         {
             const char* styleLabels[2] = {
                 Loc("3D Голограмма", "3D Hologram"),
@@ -176,7 +204,7 @@ static void DrawSubtab_HudAndHologram(float scale)
 
         if (bHoloEnabled)
         {
-            if (Tac_BeginModuleCard("HudHoloCard", Loc("Настройка голограммы", "Hologram Settings"), leftW, 0.0f))
+            if (Tac_BeginModuleCard("HudHoloCard", Loc("Настройка голограммы", "Hologram Settings"), leftCardW, 0.0f))
             {
                 ImGui::TextColored(p.InkSoft, "%s", Loc("Что показывать", "Visible Elements"));
                 ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(4.0f * scale, 1.0f * scale));
@@ -251,47 +279,6 @@ static void DrawSubtab_HudAndHologram(float scale)
 
                 DrawInterfaceDivider(scale);
 
-                ImGui::TextColored(p.InkSoft, "%s", Loc("Быстрые пресеты угла", "Quick Presets"));
-                float hScale = GetCVarFloat("vh_holo_scale", 1.0f);
-                float hYaw   = GetCVarFloat("vh_holo_tilt_yaw", 18.0f);
-                float hPitch = GetCVarFloat("vh_holo_tilt_pitch", -4.0f);
-                int presetIdx = -1;
-                if (fabsf(hScale - 1.0f) < 0.03f && fabsf(hYaw - 18.0f) < 1.0f && fabsf(hPitch + 4.0f) < 1.0f)
-                    presetIdx = 0;
-                else if (fabsf(hYaw) < 1.0f && fabsf(hPitch) < 1.0f)
-                    presetIdx = 1;
-                else if (fabsf(hScale - 0.82f) < 0.03f)
-                    presetIdx = 2;
-                const char* presetLabels[3] = {
-                    Loc("Как у Donk", "Pro Style"),
-                    Loc("Прямо", "Flat"),
-                    Loc("Компактно", "Compact")
-                };
-                if (Tac_PresetGrid("##HoloPresets", &presetIdx, presetLabels, 3, 3, 24.0f))
-                {
-                    if (presetIdx == 0)
-                    {
-                        SetCVarFloat("vh_holo_scale", 1.0f);
-                        SetCVarFloat("vh_holo_alpha", 0.96f);
-                        SetCVarFloat("vh_holo_offset_x", 0.0f);
-                        SetCVarFloat("vh_holo_offset_y", 0.0f);
-                        SetCVarFloat("vh_holo_offset_z", 0.0f);
-                        SetCVarFloat("vh_holo_tilt_yaw", 18.0f);
-                        SetCVarFloat("vh_holo_tilt_pitch", -4.0f);
-                    }
-                    else if (presetIdx == 1)
-                    {
-                        SetCVarFloat("vh_holo_tilt_yaw", 0.0f);
-                        SetCVarFloat("vh_holo_tilt_pitch", 0.0f);
-                    }
-                    else if (presetIdx == 2)
-                    {
-                        SetCVarFloat("vh_holo_scale", 0.82f);
-                    }
-                }
-
-                DrawInterfaceDivider(scale);
-
                 float holoScale = GetCVarFloat("vh_holo_scale", 1.0f);
                 if (Tac_SliderFloat(Loc("Размер", "Size"), &holoScale, 0.5f, 2.0f, "%.2fx"))
                     SetCVarFloat("vh_holo_scale", holoScale);
@@ -337,7 +324,7 @@ static void DrawSubtab_HudAndHologram(float scale)
         }
         else
         {
-            if (Tac_BeginModuleCard("HudClassicCard", Loc("Классический Ribbon HUD", "Classic Ribbon HUD"), leftW, 0.0f))
+            if (Tac_BeginModuleCard("HudClassicCard", Loc("Классический Ribbon HUD", "Classic Ribbon HUD"), leftCardW, 0.0f))
             {
                 float hudScale = GetCVarFloat("vh_scale", 1.0f);
                 if (Tac_SliderFloat(Loc("Масштаб HUD", "HUD Scale"), &hudScale, 0.6f, 2.0f, "%.2fx"))
@@ -402,42 +389,59 @@ static void DrawSubtab_HudAndHologram(float scale)
             }
             Tac_EndModuleCard();
         }
+        ImGui::Dummy(ImVec2(1.0f, 6.0f * scale));
     }
-    ImGui::EndGroup();
-    float col1Bottom = ImGui::GetItemRectMax().y;
+    ImGui::EndChild();
+    ImGui::PopStyleVar();
 
     // -------------------------------------------------------------------------
-    // Right Column: Live 3D Weapon + Hologram Preview (right-handed, click=inspect!)
+    // Right Column: Pinned non-scrolling 3D Weapon + Hologram Preview
     // -------------------------------------------------------------------------
     ImGui::SetCursorScreenPos(ImVec2(rowStart.x + leftW + colGap, rowStart.y));
-    ImGui::BeginGroup();
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+    ImGui::BeginChild("HudHoloRightFixed", ImVec2(rightW, splitH), false,
+                      ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
     {
-        if (Tac_BeginModuleCard("HudPreviewCard", Loc("3D ПРЕВЬЮ НА ОРУЖИИ", "3D WEAPON PREVIEW"), rightW, 0.0f,
-                                s_bPrevHovered ? ImGuiWindowFlags_NoScrollWithMouse : 0))
+        if (Tac_BeginModuleCard("HudPreviewCard", Loc("3D ПРЕВЬЮ НА ОРУЖИИ", "3D WEAPON PREVIEW"), rightCardW, 0.0f,
+                                ImGuiWindowFlags_NoScrollWithMouse))
         {
-            const char* wpnTabs[4] = {
-                "AWP",
-                "AK-47",
-                Loc("Пистолет", "Pistol"),
+            const char* wpnTabs[3] = {
+                Loc("Винтовки", "Rifles"),
+                Loc("Пистолеты", "Pistols"),
                 Loc("Нож", "Knife")
             };
-            if (Tac_Segmented("##HoloPrevWeapon", &s_iPrevWeaponSlot, wpnTabs, 4, 26.0f))
+            if (Tac_Segmented("##HoloPrevWeapon", &s_iPrevWeaponSlot, wpnTabs, 3, 26.0f))
             {
                 s_flPrevYaw = 0.0f;
                 s_flPrevPitch = 0.0f;
                 s_flPrevZoom = 1.0f;
             }
 
-            if (s_iPrevWeaponSlot == 2)
+            if (s_iPrevWeaponSlot == 0)
+            {
+                const char* rifleTabs[5] = { "AWP", "AK-47", "M4A1", "FAMAS", "Scout" };
+                if (Tac_Segmented("##HoloPrevRifle", &s_iPrevRifleType, rifleTabs, 5, 22.0f))
+                {
+                    s_flPrevYaw = 0.0f;
+                    s_flPrevPitch = 0.0f;
+                    s_flPrevZoom = 1.0f;
+                }
+            }
+            else if (s_iPrevWeaponSlot == 1)
             {
                 const char* pistolTabs[3] = { "Deagle", "USP", "Glock" };
-                Tac_Segmented("##HoloPrevPistol", &s_iPrevPistolType, pistolTabs, 3, 22.0f);
+                if (Tac_Segmented("##HoloPrevPistol", &s_iPrevPistolType, pistolTabs, 3, 22.0f))
+                {
+                    s_flPrevYaw = 0.0f;
+                    s_flPrevPitch = 0.0f;
+                    s_flPrevZoom = 1.0f;
+                }
             }
 
             const char* skinKey = "awp";
             int cswId = 18;
             const char* defaultMdl = "models/v_awp.mdl";
-            ResolvePreviewWeapon(s_iPrevWeaponSlot, s_iPrevPistolType, &skinKey, &cswId, &defaultMdl);
+            ResolvePreviewWeapon(s_iPrevWeaponSlot, s_iPrevRifleType, s_iPrevPistolType, &skinKey, &cswId, &defaultMdl);
 
             const char* equippedId = MasterMenu_GetEquippedSkin(skinKey);
             const char* mdlPathC = MasterMenu_GetSkinViewModelPath(skinKey, equippedId);
@@ -472,8 +476,12 @@ static void DrawSubtab_HudAndHologram(float scale)
             holo.showSPD    = GetCVarBool("vh_holo_show_spd", true);
             holo.lowAlert   = GetCVarBool("vh_holo_low_alert", true);
 
+            float btnH = 28.0f * scale;
+            float hintH = regFont->FontSize + 6.0f * scale;
+            float footerReserve = btnH + hintH + 26.0f * scale;
+            float remainH = (rowStart.y + splitH - shadowPad) - ImGui::GetCursorScreenPos().y - footerReserve;
             float vpW = ImMax(160.0f, ImGui::GetContentRegionAvail().x);
-            float vpH = ImMax(240.0f * scale, ImMin(360.0f * scale, vpW * 0.68f));
+            float vpH = ImClamp(remainH, 160.0f * scale, ImMax(240.0f * scale, vpW * 0.78f));
             ImVec2 vpSz(vpW, vpH);
 
             GLuint tex = ModelRenderer_RenderModel(mdlPath, s_flPrevYaw, s_flPrevPitch, s_flPrevZoom, false,
@@ -486,12 +494,11 @@ static void DrawSubtab_HudAndHologram(float scale)
 
             if (tex != 0)
             {
-                ImGui::Image((ImTextureID)(intptr_t)tex, vpSz, ImVec2(0.0f, 1.0f), ImVec2(1.0f, 0.0f));
+                vdl->AddImage((ImTextureID)(intptr_t)tex, p0, p1, ImVec2(0.0f, 1.0f), ImVec2(1.0f, 0.0f));
             }
-            else
-            {
-                ImGui::Dummy(vpSz);
-            }
+            ImGui::InvisibleButton("##HoloPrevHit", vpSz);
+            s_bPrevHovered = ImGui::IsItemHovered();
+            bool prevActive = ImGui::IsItemActive();
 
             // Crisp tactical border + corner brackets
             vdl->AddRect(p0, p1, ImGui::GetColorU32(p.BorderInk), 0.0f, 0, 1.5f);
@@ -506,18 +513,23 @@ static void DrawSubtab_HudAndHologram(float scale)
             vdl->AddLine(ImVec2(p1.x - br, p1.y - 1.0f), ImVec2(p1.x, p1.y - 1.0f), acc, 2.0f);
             vdl->AddLine(ImVec2(p1.x - 1.0f, p1.y - br), ImVec2(p1.x - 1.0f, p1.y), acc, 2.0f);
 
-            // Interaction: click-to-inspect, drag-to-rotate, wheel-to-zoom
-            s_bPrevHovered = ImGui::IsItemHovered();
-            if (ImGui::IsItemClicked(ImGuiMouseButton_Left))
+            // Interaction: click-to-inspect (without triggering during camera drag), drag-to-rotate, wheel-to-zoom
+            static bool s_bPrevWasDragged = false;
+            if (ImGui::IsItemActivated())
+                s_bPrevWasDragged = false;
+            if (prevActive && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 0.0f))
+            {
+                ImGuiIO& io = ImGui::GetIO();
+                s_flPrevYaw += io.MouseDelta.x * 0.5f;
+                s_flPrevPitch += io.MouseDelta.y * 0.5f;
+                if (ImGui::IsMouseDragging(ImGuiMouseButton_Left, 4.0f))
+                    s_bPrevWasDragged = true;
+            }
+            if (ImGui::IsItemDeactivated() && !s_bPrevWasDragged && s_bPrevHovered)
                 ModelRenderer_TriggerInspect(mdlPath);
             if (s_bPrevHovered)
             {
                 ImGuiIO& io = ImGui::GetIO();
-                if (ImGui::IsMouseDragging(ImGuiMouseButton_Left))
-                {
-                    s_flPrevYaw += io.MouseDelta.x * 0.5f;
-                    s_flPrevPitch += io.MouseDelta.y * 0.5f;
-                }
                 if (io.MouseWheel != 0.0f)
                 {
                     s_flPrevZoom += io.MouseWheel * 0.05f;
@@ -529,7 +541,6 @@ static void DrawSubtab_HudAndHologram(float scale)
             float tbW = ImGui::GetContentRegionAvail().x;
             float btnGap = 6.0f * scale;
             float btnW = floorf((tbW - btnGap) * 0.5f);
-            float btnH = 28.0f * scale;
             if (Tac_Button(Loc("Сброс вида", "Reset View"), ImVec2(btnW, btnH), TAC_BTN_SECONDARY))
             {
                 s_flPrevYaw = 0.0f;
@@ -552,10 +563,10 @@ static void DrawSubtab_HudAndHologram(float scale)
         }
         Tac_EndModuleCard();
     }
-    ImGui::EndGroup();
-    float col2Bottom = ImGui::GetItemRectMax().y;
+    ImGui::EndChild();
+    ImGui::PopStyleVar();
 
-    ImGui::SetCursorScreenPos(ImVec2(rowStart.x, ImMax(col1Bottom, col2Bottom) + 4.0f * scale));
+    ImGui::SetCursorScreenPos(ImVec2(rowStart.x, rowStart.y + splitH));
     ImGui::Dummy(ImVec2(1.0f, 0.0f));
 }
 

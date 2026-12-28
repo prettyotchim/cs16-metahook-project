@@ -333,7 +333,7 @@ static const MasterSearchEntry s_Catalog[] = {
       "радар миникарта minimap radar круглый радиус зум карты", "vh_minimap", true },
     { 3, 0, "HudHoloCard", "3D Голограмма на оружии (элементы и позиция)", "3D Weapon Hologram (Stats & Position)",
       "Настройка голограммы", "Hologram Settings", "HUD и Голограмма", "HUD & Hologram",
-      "голограмма 3d патроны хп броня wasd скорость spd наклон поворот масштаб позиция перекрытие donk", "vh_holo_enable", true },
+      "голограмма 3d патроны хп броня wasd скорость spd наклон поворот масштаб позиция перекрытие", "vh_holo_enable", true },
     { 3, 0, "HudHoloCard", "Режим голограммы для ножа (статично / рука / нож)", "Knife Hologram Mode",
       "Настройка голограммы", "Hologram Settings", "HUD и Голограмма", "HUD & Hologram",
       "нож голограмма рука правая левая статично осмотр knife mode", "vh_holo_knife_mode", false },
