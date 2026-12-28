@@ -407,6 +407,9 @@ void HUD_V_CalcRefdef(struct ref_params_s *pparams)
 	if (gExportfuncs.V_CalcRefdef)
 		gExportfuncs.V_CalcRefdef(pparams);
 
+	if (pparams && !bEndScreen)
+		ValorantHUD_UpdateSimVel(pparams->simvel);
+
 	if (bEndScreen)
 	{
 		EnsureClientCamThirdPersonPtr();

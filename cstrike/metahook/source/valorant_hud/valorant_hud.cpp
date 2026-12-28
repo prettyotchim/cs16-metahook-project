@@ -1961,6 +1961,7 @@ void ValorantHUD_SaveConfig(void)
 	if (vh_holo_hide_bottom) fprintf(f, "vh_holo_hide_bottom %d\n", (int)vh_holo_hide_bottom->value);
 	if (vh_holo_depth_test) fprintf(f, "vh_holo_depth_test %d\n", (int)vh_holo_depth_test->value);
 	if (vh_holo_follow_mode) fprintf(f, "vh_holo_follow_mode %d\n", (int)vh_holo_follow_mode->value);
+	if (vh_holo_knife_mode) fprintf(f, "vh_holo_knife_mode %d\n", (int)vh_holo_knife_mode->value);
 	if (vh_holo_scale) fprintf(f, "vh_holo_scale %.2f\n", vh_holo_scale->value);
 	if (vh_holo_alpha) fprintf(f, "vh_holo_alpha %.2f\n", vh_holo_alpha->value);
 	if (vh_holo_offset_x) fprintf(f, "vh_holo_offset_x %.1f\n", vh_holo_offset_x->value);
@@ -2059,6 +2060,17 @@ void ValorantHUD_UpdateClientData(struct client_data_s *cdata, float flTime)
 	}
 }
 
+static float s_flLastSimVelTime = -1000.0f;
+
+void ValorantHUD_UpdateSimVel(const float simvel[3])
+{
+	if (!simvel)
+		return;
+	float curTime = gEngfuncs.GetClientTime();
+	s_flLastSimVelTime = curTime;
+	g_HUDState.speed2D = sqrtf(simvel[0] * simvel[0] + simvel[1] * simvel[1]);
+}
+
 void ValorantHUD_TxferPredictionData(struct clientdata_s *pcd)
 {
 	if (pcd)
@@ -2066,7 +2078,10 @@ void ValorantHUD_TxferPredictionData(struct clientdata_s *pcd)
 		g_HUDState.health = (int)pcd->health;
 		g_HUDState.isAlive = (pcd->health > 0.0f && pcd->deadflag == 0);
 		g_HUDState.fov = pcd->fov;
-		g_HUDState.speed2D = sqrtf(pcd->velocity[0] * pcd->velocity[0] + pcd->velocity[1] * pcd->velocity[1]);
+		// Only fall back to unpredicted packet velocity if V_CalcRefdef simvel hasn't run recently
+		float curTime = gEngfuncs.GetClientTime();
+		if (curTime - s_flLastSimVelTime > 0.25f)
+			g_HUDState.speed2D = sqrtf(pcd->velocity[0] * pcd->velocity[0] + pcd->velocity[1] * pcd->velocity[1]);
 
 		// Keybind prompt on spawn removed per user request
 		g_bKeyPromptTriggered = true;

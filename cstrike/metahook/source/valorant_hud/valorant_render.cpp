@@ -356,25 +356,6 @@ static void LoadHUDHighResFonts(float scale, float endScale)
 	g_pFontSBNum = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\tahomabd.ttf", 28.0f * sbs, &sbCfg, io.Fonts->GetGlyphRangesCyrillic());
 	if (!g_pFontSBNum) g_pFontSBNum = g_pFontSBTitle;
 
-	// High-res condensed strict esports fonts for 640x320 diegetic weapon hologram FBO
-	ImFontConfig holoCfg;
-	holoCfg.OversampleH = 2;
-	holoCfg.OversampleV = 2;
-	holoCfg.PixelSnapH = false;
-	static const ImWchar kHoloRanges[] = { 0x0020, 0x007E, 0 };
-
-	g_pFontHoloClip = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\framd.ttf", 104.0f, &holoCfg, kHoloRanges);
-	if (!g_pFontHoloClip) g_pFontHoloClip = g_pFontHugeBold;
-
-	g_pFontHoloReserve = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\framd.ttf", 40.0f, &holoCfg, kHoloRanges);
-	if (!g_pFontHoloReserve) g_pFontHoloReserve = g_pFontMediumBold;
-
-	g_pFontHoloStat = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\framd.ttf", 46.0f, &holoCfg, kHoloRanges);
-	if (!g_pFontHoloStat) g_pFontHoloStat = g_pFontMediumBold;
-
-	g_pFontHoloLabel = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\segoeuib.ttf", 24.0f, &holoCfg, kHoloRanges);
-	if (!g_pFontHoloLabel) g_pFontHoloLabel = g_pFontSmall;
-
 	ImGui_ImplOpenGL2_DestroyDeviceObjects();
 	ImGui_ImplOpenGL2_CreateDeviceObjects();
 }

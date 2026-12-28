@@ -10,6 +10,8 @@
 #include <string>
 #include <algorithm>
 #include "imgui/imgui.h"
+#include "imgui/imgui_internal.h"
+#include <ctype.h>
 
 typedef float vec3_t[3];
 typedef unsigned char byte;
@@ -76,6 +78,7 @@ typedef void (APIENTRY *PFN_glFramebufferRenderbuffer)(GLenum target, GLenum att
 typedef void (APIENTRY *PFN_glUseProgram)(GLuint program);
 typedef void (APIENTRY *PFN_glActiveTexture)(GLenum texture);
 typedef void (APIENTRY *PFN_glBindBuffer)(GLenum target, GLuint buffer);
+typedef void (APIENTRY *PFN_glBlendFuncSeparate)(GLenum srcRGB, GLenum dstRGB, GLenum srcAlpha, GLenum dstAlpha);
 
 static PFN_glGenFramebuffers pglGenFramebuffers = NULL;
 static PFN_glDeleteFramebuffers pglDeleteFramebuffers = NULL;
@@ -90,6 +93,7 @@ static PFN_glFramebufferRenderbuffer pglFramebufferRenderbuffer = NULL;
 static PFN_glUseProgram pglUseProgram = NULL;
 static PFN_glActiveTexture pglActiveTexture = NULL;
 static PFN_glBindBuffer pglBindBuffer = NULL;
+static PFN_glBlendFuncSeparate pglBlendFuncSeparate = NULL;
 
 static bool g_bGLExtensionsLoaded = false;
 static bool g_bFBOInitialized = false;
@@ -266,6 +270,9 @@ struct CachedModel
 	double lastTime;
 	double nextActionTime;
 	bool isActionPlaying;
+
+	// Auto-detected CS 1.6 handedness (true = authored left-handed, flip X to display right-handed)
+	bool flipX;
 };
 
 static std::map<std::string, CachedModel> g_ModelCache;
@@ -314,6 +321,9 @@ static void LoadGLExtensions(void)
 
 	pglBindBuffer = (PFN_glBindBuffer)wglGetProcAddress("glBindBuffer");
 	if (!pglBindBuffer) pglBindBuffer = (PFN_glBindBuffer)wglGetProcAddress("glBindBufferARB");
+
+	pglBlendFuncSeparate = (PFN_glBlendFuncSeparate)wglGetProcAddress("glBlendFuncSeparate");
+	if (!pglBlendFuncSeparate) pglBlendFuncSeparate = (PFN_glBlendFuncSeparate)wglGetProcAddress("glBlendFuncSeparateEXT");
 
 	if (pglGenFramebuffers && pglBindFramebuffer && pglFramebufferTexture2D && pglCheckFramebufferStatus)
 	{
@@ -452,8 +462,11 @@ bool ModelRenderer_Init(void)
 	return EnsureFBO(512, 512);
 }
 
+static void DestroyHoloPreviewResources(void);
+
 void ModelRenderer_Shutdown(void)
 {
+	DestroyHoloPreviewResources();
 	ModelRenderer_ClearCache();
 
 	if (g_uiFBO && pglDeleteFramebuffers)
@@ -991,11 +1004,522 @@ static bool LoadModelData(const std::string& path, CachedModel& outModel)
 	}
 
 	outModel.currentSeq = outModel.idleSeq;
+	outModel.flipX = false;
+
+	// Auto-detect left-handed CS 1.6 viewmodel from idleSeq frame 0 right-hand bone Y coordinate
+	if (hdr->numbones > 0 && hdr->boneindex > 0 && hdr->numseq > 0 && hdr->seqindex > 0)
+	{
+		mstudioseqdesc_t* pseqs = (mstudioseqdesc_t*)(outModel.fileData.data() + hdr->seqindex);
+		int idSeq = (outModel.idleSeq >= 0 && outModel.idleSeq < hdr->numseq) ? outModel.idleSeq : 0;
+		int animIndex = pseqs[idSeq].animindex;
+		mstudiobone_t* pbones = (mstudiobone_t*)(outModel.fileData.data() + hdr->boneindex);
+		if (animIndex > 0 && (size_t)(hdr->boneindex + hdr->numbones * (int)sizeof(mstudiobone_t)) <= outModel.fileData.size())
+		{
+			std::vector<Matrix3x4> idleWorld(hdr->numbones);
+			for (int b = 0; b < hdr->numbones; b++)
+			{
+				float pos[3], rot[3];
+				int panim_off = animIndex + b * (int)sizeof(mstudioanim_t);
+				for (int j = 0; j < 3; j++)
+				{
+					pos[j] = GetAnimVal(outModel.fileData.data(), outModel.fileData.size(), panim_off, j, 0, pbones[b].value[j], pbones[b].scale[j]);
+					rot[j] = GetAnimVal(outModel.fileData.data(), outModel.fileData.size(), panim_off, j + 3, 0, pbones[b].value[j + 3], pbones[b].scale[j + 3]);
+				}
+				float q[4];
+				AngleQuaternion(rot, q);
+				Matrix3x4 localM;
+				QuaternionMatrix(q, pos, localM);
+				if (pbones[b].parent < 0 || pbones[b].parent >= b)
+					idleWorld[b] = localM;
+				else
+					ConcatTransforms(idleWorld[pbones[b].parent], localM, idleWorld[b]);
+			}
+
+			auto lowCopy = [](const char* s, char* d, size_t n) {
+				size_t i = 0;
+				for (; i + 1 < n && s && s[i]; ++i) d[i] = (char)tolower((unsigned char)s[i]);
+				d[i] = '\0';
+			};
+			static const char* const kRHandKeys[] = {
+				"v_weapon.bip01_r_hand", "r_hand", "bip01 r hand", "fvarm-bone r hand", "right hand", "bone_righthand", "bone04"
+			};
+			char bname[64];
+			int found = -1;
+			for (size_t k = 0; k < sizeof(kRHandKeys) / sizeof(kRHandKeys[0]) && found < 0; ++k)
+			{
+				for (int b = 0; b < hdr->numbones; ++b)
+				{
+					lowCopy(pbones[b].name, bname, sizeof(bname));
+					if (strcmp(bname, kRHandKeys[k]) == 0)
+					{
+						found = b;
+						break;
+					}
+				}
+			}
+			if (found >= 0 && idleWorld[found].m[1][3] > 0.0f)
+				outModel.flipX = true;
+		}
+	}
+
 	outModel.valid = true;
 	return true;
 }
 
-GLuint ModelRenderer_RenderModel(const std::string& mdlPath, float yaw, float pitch, float zoom, bool showHands, int viewW, int viewH, const char* paintPath, unsigned int paintSlotMask)
+// =========================================================================
+// Live 3D Hologram Preview Helpers (matches valorant_holo.cpp 1:1!)
+// =========================================================================
+#define HOLO_PREV_W 640
+#define HOLO_PREV_H 320
+
+static ImFontAtlas* s_pPrevHoloAtlas   = nullptr;
+static ImFont*      s_pPrevFontClip    = nullptr;
+static ImFont*      s_pPrevFontReserve = nullptr;
+static ImFont*      s_pPrevFontStat    = nullptr;
+static ImFont*      s_pPrevFontLabel   = nullptr;
+static GLuint       s_uiPrevHoloFontTex = 0;
+static GLuint       s_uiPrevHoloFBO    = 0;
+static GLuint       s_uiPrevHoloTex    = 0;
+static int          s_iPrevHoloKeyWpn  = -1;
+static int          s_iPrevHoloKeyMask = -1;
+
+struct PrevVec3 { float x, y, z; };
+static inline PrevVec3 PV3(float x, float y, float z) { PrevVec3 v = { x, y, z }; return v; }
+static inline PrevVec3 PVAdd(PrevVec3 a, PrevVec3 b) { return PV3(a.x + b.x, a.y + b.y, a.z + b.z); }
+static inline PrevVec3 PVSub(PrevVec3 a, PrevVec3 b) { return PV3(a.x - b.x, a.y - b.y, a.z - b.z); }
+static inline PrevVec3 PVScale(PrevVec3 a, float s) { return PV3(a.x * s, a.y * s, a.z * s); }
+static inline float PVDot(PrevVec3 a, PrevVec3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+static inline PrevVec3 PVCross(PrevVec3 a, PrevVec3 b) { return PV3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x); }
+static inline float PVLen(PrevVec3 a) { return sqrtf(PVDot(a, a)); }
+static inline PrevVec3 PVNorm(PrevVec3 a) { float l = PVLen(a); return (l > 1e-6f) ? PVScale(a, 1.0f / l) : PV3(0, 0, 0); }
+static inline PrevVec3 PRotAxis(PrevVec3 v, PrevVec3 axis, float rad)
+{
+	axis = PVNorm(axis);
+	float c = cosf(rad), s = sinf(rad);
+	return PVAdd(PVAdd(PVScale(v, c), PVScale(PVCross(axis, v), s)), PVScale(axis, PVDot(axis, v) * (1.0f - c)));
+}
+static inline void PGLMat4To3x4(const GLfloat m[16], float out[3][4])
+{
+	for (int i = 0; i < 3; ++i)
+	{
+		out[i][0] = m[0 * 4 + i]; out[i][1] = m[1 * 4 + i];
+		out[i][2] = m[2 * 4 + i]; out[i][3] = m[3 * 4 + i];
+	}
+}
+static inline void PMat3x4Mul(const float a[3][4], const float b[3][4], float out[3][4])
+{
+	float t[3][4];
+	for (int i = 0; i < 3; ++i)
+	{
+		for (int j = 0; j < 3; ++j)
+			t[i][j] = a[i][0] * b[0][j] + a[i][1] * b[1][j] + a[i][2] * b[2][j];
+		t[i][3] = a[i][0] * b[0][3] + a[i][1] * b[1][3] + a[i][2] * b[2][3] + a[i][3];
+	}
+	memcpy(out, t, sizeof(t));
+}
+static bool PMat3x4Inv(const float m[3][4], float out[3][4])
+{
+	float a00 = m[0][0], a01 = m[0][1], a02 = m[0][2];
+	float a10 = m[1][0], a11 = m[1][1], a12 = m[1][2];
+	float a20 = m[2][0], a21 = m[2][1], a22 = m[2][2];
+	float c00 = (a11 * a22 - a12 * a21), c01 = -(a10 * a22 - a12 * a20), c02 = (a10 * a21 - a11 * a20);
+	float det = a00 * c00 + a01 * c01 + a02 * c02;
+	if (fabsf(det) < 1e-8f) return false;
+	float inv = 1.0f / det;
+	float r[3][3] = {
+		{ c00 * inv, -(a01 * a22 - a02 * a21) * inv, (a01 * a12 - a02 * a11) * inv },
+		{ c01 * inv,  (a00 * a22 - a02 * a20) * inv, -(a00 * a12 - a02 * a10) * inv },
+		{ c02 * inv, -(a00 * a21 - a01 * a20) * inv,  (a00 * a11 - a01 * a10) * inv }
+	};
+	for (int i = 0; i < 3; ++i)
+	{
+		out[i][0] = r[i][0]; out[i][1] = r[i][1]; out[i][2] = r[i][2];
+		out[i][3] = -(r[i][0] * m[0][3] + r[i][1] * m[1][3] + r[i][2] * m[2][3]);
+	}
+	return true;
+}
+static inline PrevVec3 PMulPt(const float m[3][4], PrevVec3 p)
+{
+	return PV3(m[0][0] * p.x + m[0][1] * p.y + m[0][2] * p.z + m[0][3],
+	           m[1][0] * p.x + m[1][1] * p.y + m[1][2] * p.z + m[1][3],
+	           m[2][0] * p.x + m[2][1] * p.y + m[2][2] * p.z + m[2][3]);
+}
+static inline PrevVec3 PMulVec(const float m[3][4], PrevVec3 v)
+{
+	return PV3(m[0][0] * v.x + m[0][1] * v.y + m[0][2] * v.z,
+	           m[1][0] * v.x + m[1][1] * v.y + m[1][2] * v.z,
+	           m[2][0] * v.x + m[2][1] * v.y + m[2][2] * v.z);
+}
+
+static void DestroyHoloPreviewResources(void)
+{
+	if (s_uiPrevHoloFBO && pglDeleteFramebuffers) { pglDeleteFramebuffers(1, &s_uiPrevHoloFBO); s_uiPrevHoloFBO = 0; }
+	if (s_uiPrevHoloTex) { glDeleteTextures(1, &s_uiPrevHoloTex); s_uiPrevHoloTex = 0; }
+	if (s_uiPrevHoloFontTex) { glDeleteTextures(1, &s_uiPrevHoloFontTex); s_uiPrevHoloFontTex = 0; }
+	if (s_pPrevHoloAtlas) { delete s_pPrevHoloAtlas; s_pPrevHoloAtlas = nullptr; }
+	s_pPrevFontClip = s_pPrevFontReserve = s_pPrevFontStat = s_pPrevFontLabel = nullptr;
+	s_iPrevHoloKeyWpn = -1;
+	s_iPrevHoloKeyMask = -1;
+}
+
+static bool EnsureHoloPreviewResources(void)
+{
+	LoadGLExtensions();
+	if (!pglGenFramebuffers || !pglBindFramebuffer || !pglFramebufferTexture2D || !pglCheckFramebufferStatus)
+		return false;
+
+	if (!s_pPrevHoloAtlas || !s_uiPrevHoloFontTex)
+	{
+		if (s_uiPrevHoloFontTex) { glDeleteTextures(1, &s_uiPrevHoloFontTex); s_uiPrevHoloFontTex = 0; }
+		if (s_pPrevHoloAtlas) { delete s_pPrevHoloAtlas; s_pPrevHoloAtlas = nullptr; }
+
+		s_pPrevHoloAtlas = new ImFontAtlas();
+		s_pPrevHoloAtlas->TexGlyphPadding = 4;
+		ImFontConfig cfg;
+		cfg.OversampleH = 2;
+		cfg.OversampleV = 2;
+		cfg.PixelSnapH = true;
+		static const ImWchar kAscii[] = { 0x0020, 0x007E, 0 };
+		s_pPrevFontClip    = s_pPrevHoloAtlas->AddFontFromFileTTF("C:\\Windows\\Fonts\\framd.ttf",    104.0f, &cfg, kAscii);
+		s_pPrevFontReserve = s_pPrevHoloAtlas->AddFontFromFileTTF("C:\\Windows\\Fonts\\framd.ttf",     40.0f, &cfg, kAscii);
+		s_pPrevFontStat    = s_pPrevHoloAtlas->AddFontFromFileTTF("C:\\Windows\\Fonts\\framd.ttf",     46.0f, &cfg, kAscii);
+		s_pPrevFontLabel   = s_pPrevHoloAtlas->AddFontFromFileTTF("C:\\Windows\\Fonts\\segoeuib.ttf",  24.0f, &cfg, kAscii);
+		if (!s_pPrevFontClip || !s_pPrevFontLabel)
+		{
+			s_pPrevHoloAtlas->AddFontDefault(&cfg);
+			if (!s_pPrevFontClip) s_pPrevFontClip = s_pPrevHoloAtlas->Fonts[0];
+			if (!s_pPrevFontLabel) s_pPrevFontLabel = s_pPrevHoloAtlas->Fonts[0];
+		}
+		if (!s_pPrevFontReserve) s_pPrevFontReserve = s_pPrevFontClip;
+		if (!s_pPrevFontStat) s_pPrevFontStat = s_pPrevFontReserve;
+
+		unsigned char* px = nullptr;
+		int fw = 0, fh = 0;
+		s_pPrevHoloAtlas->GetTexDataAsRGBA32(&px, &fw, &fh);
+		if (!px || fw <= 0 || fh <= 0) return false;
+
+		GLint prevTex = 0; glGetIntegerv(GL_TEXTURE_BINDING_2D, &prevTex);
+		glGenTextures(1, &s_uiPrevHoloFontTex);
+		glBindTexture(GL_TEXTURE_2D, s_uiPrevHoloFontTex);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, fw, fh, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
+		s_pPrevHoloAtlas->SetTexID((ImTextureID)(intptr_t)s_uiPrevHoloFontTex);
+		glBindTexture(GL_TEXTURE_2D, (GLuint)prevTex);
+	}
+
+	if (!s_uiPrevHoloFBO || !s_uiPrevHoloTex)
+	{
+		GLint prevTex = 0, prevDraw = 0, prevRead = 0;
+		glGetIntegerv(GL_TEXTURE_BINDING_2D, &prevTex);
+		glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &prevDraw);
+		glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &prevRead);
+
+		std::vector<byte> zeros(HOLO_PREV_W * HOLO_PREV_H * 4, 0);
+		glGenTextures(1, &s_uiPrevHoloTex);
+		glBindTexture(GL_TEXTURE_2D, s_uiPrevHoloTex);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, HOLO_PREV_W, HOLO_PREV_H, 0, GL_RGBA, GL_UNSIGNED_BYTE, zeros.data());
+
+		pglGenFramebuffers(1, &s_uiPrevHoloFBO);
+		pglBindFramebuffer(GL_FRAMEBUFFER, s_uiPrevHoloFBO);
+		pglFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, s_uiPrevHoloTex, 0);
+		GLenum st = pglCheckFramebufferStatus(GL_FRAMEBUFFER);
+
+		pglBindFramebuffer(GL_DRAW_FRAMEBUFFER, (GLuint)prevDraw);
+		pglBindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint)prevRead);
+		glBindTexture(GL_TEXTURE_2D, (GLuint)prevTex);
+		if (st != GL_FRAMEBUFFER_COMPLETE)
+		{
+			DestroyHoloPreviewResources();
+			return false;
+		}
+	}
+	return true;
+}
+
+static void PrevDrawShadowText(ImDrawList* dl, ImFont* font, float size, ImVec2 pos, ImU32 col, const char* text, float shA = 0.62f)
+{
+	dl->AddText(font, size, ImVec2(pos.x + 2.0f, pos.y + 2.0f), IM_COL32(0, 0, 0, (int)(255.0f * shA)), text);
+	dl->AddText(font, size, ImVec2(pos.x + 1.0f, pos.y + 1.0f), IM_COL32(0, 0, 0, (int)(110.0f * shA)), text);
+	dl->AddText(font, size, pos, col, text);
+}
+
+static void UpdateHoloPreviewTexture(const HoloPreviewParams& hp)
+{
+	if (!EnsureHoloPreviewResources() || !ImGui::GetCurrentContext())
+		return;
+
+	int mask = (hp.showAmmo ? 1 : 0) | (hp.showHP ? 2 : 0) | (hp.showArmor ? 4 : 0) |
+	           (hp.showWASD ? 8 : 0) | (hp.showSPD ? 16 : 0) | (hp.lowAlert ? 32 : 0);
+	if (s_iPrevHoloKeyWpn == hp.weaponId && s_iPrevHoloKeyMask == mask)
+		return;
+	s_iPrevHoloKeyWpn = hp.weaponId;
+	s_iPrevHoloKeyMask = mask;
+
+	int clip = 25, rsv = 90;
+	if (hp.weaponId == 18) { clip = 7; rsv = 30; }
+	else if (hp.weaponId == 26) { clip = 7; rsv = 35; }
+	else if (hp.weaponId == 16) { clip = 12; rsv = 100; }
+	else if (hp.weaponId == 17) { clip = 20; rsv = 120; }
+	else if (hp.weaponId == 29) { clip = -1; rsv = -1; }
+
+	ImDrawListSharedData* sd = ImGui::GetDrawListSharedData();
+	ImFont* prevF = sd->Font; float prevFS = sd->FontSize;
+	ImVec2 prevW = sd->TexUvWhitePixel; const ImVec4* prevL = sd->TexUvLines;
+	sd->Font = s_pPrevFontLabel; sd->FontSize = s_pPrevFontLabel->FontSize;
+	sd->TexUvWhitePixel = s_pPrevHoloAtlas->TexUvWhitePixel; sd->TexUvLines = s_pPrevHoloAtlas->TexUvLines;
+
+	ImDrawList dl(sd);
+	dl._ResetForNewFrame();
+	dl.PushTextureID((ImTextureID)(intptr_t)s_uiPrevHoloFontTex);
+	dl.PushClipRect(ImVec2(0, 0), ImVec2((float)HOLO_PREV_W, (float)HOLO_PREV_H), false);
+
+	const ImU32 colWhite = IM_COL32(252, 253, 255, 255);
+	const ImU32 colSoft  = IM_COL32(215, 220, 228, 215);
+	const ImU32 colDim   = IM_COL32(205, 210, 218, 138);
+	const ImU32 colTrack = IM_COL32(255, 255, 255, 48);
+	const ImU32 colKeyOn = IM_COL32(248, 204, 62, 255);
+	const ImU32 colCross = IM_COL32(236, 114, 108, 255);
+
+	const float leftColX = 46.0f, rightColX = 286.0f, colBarW = 196.0f, statY = 148.0f;
+	const float szClip = s_pPrevFontClip->FontSize, szRsv = s_pPrevFontReserve->FontSize;
+	const float szStat = s_pPrevFontStat->FontSize, szLabel = s_pPrevFontLabel->FontSize;
+
+	if (hp.showAmmo && clip >= 0)
+	{
+		char cbuf[16], rbuf[24];
+		snprintf(cbuf, sizeof(cbuf), "%d", clip);
+		snprintf(rbuf, sizeof(rbuf), "/ %d", rsv);
+		ImVec2 csz = s_pPrevFontClip->CalcTextSizeA(szClip, 1000.0f, 0.0f, cbuf);
+		PrevDrawShadowText(&dl, s_pPrevFontClip, szClip, ImVec2(leftColX + 12.0f, 32.0f), colWhite, cbuf, 0.65f);
+		float rsvX = rightColX + 4.0f;
+		if (rsvX < leftColX + 12.0f + csz.x + 22.0f) rsvX = leftColX + 12.0f + csz.x + 22.0f;
+		float rsvY = 32.0f + (csz.y - szRsv) * 0.56f;
+		PrevDrawShadowText(&dl, s_pPrevFontReserve, szRsv, ImVec2(rsvX, rsvY), colSoft, rbuf, 0.58f);
+		ImVec2 rsz = s_pPrevFontReserve->CalcTextSizeA(szRsv, 1000.0f, 0.0f, rbuf);
+		float bx = rsvX + rsz.x + 18.0f, by = rsvY + 6.0f, bh = szRsv - 10.0f, bw = bh * 0.30f, tip = bh * 0.34f;
+		dl.AddTriangleFilled(ImVec2(bx + bw * 0.5f, by), ImVec2(bx, by + tip), ImVec2(bx + bw, by + tip), colSoft);
+		dl.AddRectFilled(ImVec2(bx, by + tip), ImVec2(bx + bw, by + bh - 4.0f), colSoft);
+		dl.AddRectFilled(ImVec2(bx - 1.0f, by + bh - 2.5f), ImVec2(bx + bw + 1.0f, by + bh), colSoft);
+	}
+	if (hp.showHP)
+	{
+		float cx = leftColX + 26.0f, cy = statY + szStat * 0.50f;
+		dl.AddRectFilled(ImVec2(cx - 3.6f, cy - 11.0f), ImVec2(cx + 3.6f, cy + 11.0f), colCross);
+		dl.AddRectFilled(ImVec2(cx - 11.0f, cy - 3.6f), ImVec2(cx + 11.0f, cy + 3.6f), colCross);
+		PrevDrawShadowText(&dl, s_pPrevFontStat, szStat, ImVec2(leftColX + 52.0f, statY), colWhite, "100", 0.62f);
+		float barY = statY + szStat + 3.0f;
+		dl.AddRectFilled(ImVec2(leftColX + 12.0f, barY), ImVec2(leftColX + 12.0f + colBarW, barY + 3.0f), colTrack);
+		dl.AddRectFilled(ImVec2(leftColX + 12.0f, barY), ImVec2(leftColX + 12.0f + colBarW, barY + 3.0f), colWhite);
+	}
+	if (hp.showArmor)
+	{
+		float cx = rightColX + 22.0f, cy = statY + szStat * 0.50f, w = 24.0f, h = 26.0f;
+		ImVec2 pts[6] = { ImVec2(cx, cy - h * 0.5f), ImVec2(cx + w * 0.5f, cy - h * 0.34f), ImVec2(cx + w * 0.41f, cy + h * 0.08f),
+		                  ImVec2(cx, cy + h * 0.5f), ImVec2(cx - w * 0.41f, cy + h * 0.08f), ImVec2(cx - w * 0.5f, cy - h * 0.34f) };
+		dl.AddConvexPolyFilled(pts, 6, colWhite);
+		PrevDrawShadowText(&dl, s_pPrevFontStat, szStat, ImVec2(rightColX + 48.0f, statY), colWhite, "100", 0.60f);
+		float barY = statY + szStat + 3.0f;
+		dl.AddRectFilled(ImVec2(rightColX + 4.0f, barY), ImVec2(rightColX + 170.0f, barY + 3.0f), colTrack);
+		dl.AddRectFilled(ImVec2(rightColX + 4.0f, barY), ImVec2(rightColX + 170.0f, barY + 3.0f), colWhite);
+	}
+	if (hp.showWASD)
+	{
+		float cx = leftColX + 12.0f + colBarW * 0.50f;
+		auto dk = [&](const char* lbl, float kx, float ky, bool on) {
+			ImVec2 tsz = s_pPrevFontLabel->CalcTextSizeA(szLabel, 1000.0f, 0.0f, lbl);
+			float tx = kx - tsz.x * 0.5f;
+			PrevDrawShadowText(&dl, s_pPrevFontLabel, szLabel, ImVec2(tx, ky), on ? colKeyOn : colDim, lbl, on ? 0.68f : 0.48f);
+			if (on) dl.AddRectFilled(ImVec2(tx - 2.0f, ky + tsz.y + 1.0f), ImVec2(tx + tsz.x + 2.0f, ky + tsz.y + 3.0f), colKeyOn);
+		};
+		dk("W", cx, 212.0f, true);
+		dk("A", cx - 40.0f, 248.0f, false);
+		dk("S", cx, 248.0f, false);
+		dk("D", cx + 40.0f, 248.0f, false);
+	}
+	if (hp.showSPD)
+	{
+		PrevDrawShadowText(&dl, s_pPrevFontLabel, szLabel, ImVec2(rightColX + 4.0f, 214.0f), colSoft, "SPD", 0.55f);
+		ImVec2 lsz = s_pPrevFontLabel->CalcTextSizeA(szLabel, 1000.0f, 0.0f, "SPD");
+		PrevDrawShadowText(&dl, s_pPrevFontLabel, szLabel, ImVec2(rightColX + 4.0f + lsz.x + 12.0f, 214.0f), colWhite, "250", 0.62f);
+	}
+	dl.PopClipRect();
+	dl.PopTextureID();
+	sd->Font = prevF; sd->FontSize = prevFS; sd->TexUvWhitePixel = prevW; sd->TexUvLines = prevL;
+
+	// Render premultiplied into s_uiPrevHoloFBO
+	GLint prevDraw = 0, prevRead = 0, prevTex = 0, prevVP[4] = { 0 };
+	glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &prevDraw);
+	glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &prevRead);
+	glGetIntegerv(GL_TEXTURE_BINDING_2D, &prevTex);
+	glGetIntegerv(GL_VIEWPORT, prevVP);
+
+	pglBindFramebuffer(GL_FRAMEBUFFER, s_uiPrevHoloFBO);
+	glViewport(0, 0, HOLO_PREV_W, HOLO_PREV_H);
+	glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+	glDisable(GL_SCISSOR_TEST);
+	glDisable(GL_DEPTH_TEST);
+	glDisable(GL_LIGHTING);
+	glDisable(GL_ALPHA_TEST);
+	glDisable(GL_BLEND);
+	glClearColor(0, 0, 0, 0);
+	glClear(GL_COLOR_BUFFER_BIT);
+
+	glEnable(GL_BLEND);
+	if (pglBlendFuncSeparate)
+		pglBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+	else
+		glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+	glEnable(GL_SCISSOR_TEST);
+	glEnable(GL_TEXTURE_2D);
+
+	glMatrixMode(GL_PROJECTION); glPushMatrix(); glLoadIdentity(); glOrtho(0, HOLO_PREV_W, HOLO_PREV_H, 0, -1, 1);
+	glMatrixMode(GL_MODELVIEW);  glPushMatrix(); glLoadIdentity();
+
+	glEnableClientState(GL_VERTEX_ARRAY);
+	glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+	glEnableClientState(GL_COLOR_ARRAY);
+	glDisableClientState(GL_NORMAL_ARRAY);
+	const ImDrawVert* vb = dl.VtxBuffer.Data;
+	const ImDrawIdx* ib = dl.IdxBuffer.Data;
+	glVertexPointer(2, GL_FLOAT, sizeof(ImDrawVert), (const GLvoid*)((const char*)vb + offsetof(ImDrawVert, pos)));
+	glTexCoordPointer(2, GL_FLOAT, sizeof(ImDrawVert), (const GLvoid*)((const char*)vb + offsetof(ImDrawVert, uv)));
+	glColorPointer(4, GL_UNSIGNED_BYTE, sizeof(ImDrawVert), (const GLvoid*)((const char*)vb + offsetof(ImDrawVert, col)));
+	for (int i = 0; i < dl.CmdBuffer.Size; ++i)
+	{
+		const ImDrawCmd* c = &dl.CmdBuffer[i];
+		if (!c->ElemCount || c->UserCallback) continue;
+		GLint sx = (GLint)c->ClipRect.x, sy = (GLint)(HOLO_PREV_H - c->ClipRect.w);
+		GLint sw = (GLint)(c->ClipRect.z - c->ClipRect.x), sh = (GLint)(c->ClipRect.w - c->ClipRect.y);
+		if (sw <= 0 || sh <= 0) continue;
+		glScissor(sx, sy, sw, sh);
+		glBindTexture(GL_TEXTURE_2D, (GLuint)(intptr_t)c->GetTexID());
+		glDrawElements(GL_TRIANGLES, (GLsizei)c->ElemCount, sizeof(ImDrawIdx) == 2 ? GL_UNSIGNED_SHORT : GL_UNSIGNED_INT, ib + c->IdxOffset);
+	}
+	glDisableClientState(GL_VERTEX_ARRAY);
+	glDisableClientState(GL_TEXTURE_COORD_ARRAY);
+	glDisableClientState(GL_COLOR_ARRAY);
+	glFlush();
+
+	glMatrixMode(GL_MODELVIEW); glPopMatrix();
+	glMatrixMode(GL_PROJECTION); glPopMatrix();
+	glDisable(GL_SCISSOR_TEST);
+	glBindTexture(GL_TEXTURE_2D, (GLuint)prevTex);
+	pglBindFramebuffer(GL_DRAW_FRAMEBUFFER, (GLuint)prevDraw);
+	pglBindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint)prevRead);
+	glViewport(prevVP[0], prevVP[1], prevVP[2], prevVP[3]);
+}
+
+static int PickPreviewAnchorBone(const studiohdr_t* hdr, const std::vector<byte>& fileData, int weaponId, int knifeMode)
+{
+	if (!hdr || hdr->numbones <= 0 || hdr->numbones > 128) return 0;
+	const mstudiobone_t* bones = (const mstudiobone_t*)(fileData.data() + hdr->boneindex);
+	auto lowStr = [](const char* s) {
+		std::string r;
+		for (; s && *s; ++s) r.push_back((char)tolower((unsigned char)*s));
+		return r;
+	};
+	auto findExact = [&](const char* const* keys, size_t n) -> int {
+		for (size_t k = 0; k < n; ++k)
+			for (int i = 0; i < hdr->numbones; ++i)
+				if (lowStr(bones[i].name) == keys[k]) return i;
+		return -1;
+	};
+	static const char* const kRH[] = { "v_weapon.bip01_r_hand", "r_hand", "bip01 r hand", "fvarm-bone r hand", "right hand", "bone_righthand" };
+	static const char* const kLH[] = { "v_weapon.bip01_l_hand", "l_hand", "bip01 l hand", "fvarm-bone l hand", "left hand", "bone_lefthand" };
+	static const char* const kKn[] = { "v_weapon.knife", "root2", "masterweapon", "r_weaponmaster" };
+	static const char* const kVal[] = { "root2", "masterweapon", "r_weaponmaster" };
+
+	if (weaponId == 29)
+	{
+		if (knifeMode == 1) { int b = findExact(kRH, 6); if (b >= 0) return b; }
+		if (knifeMode == 2) { int b = findExact(kLH, 6); if (b >= 0) return b; }
+		int bk = findExact(kKn, 4); if (bk >= 0) return bk;
+	}
+	else
+	{
+		for (int i = 0; i < hdr->numbones; ++i)
+		{
+			std::string n = lowStr(bones[i].name);
+			if (n.rfind("v_weapon.", 0) == 0 && n.find("_parent") != std::string::npos &&
+			    n.find("mag") == std::string::npos && n.find("slide") == std::string::npos &&
+			    n.find("bullet") == std::string::npos && n.find("shell") == std::string::npos &&
+			    n.find("charm") == std::string::npos && n.find("clip") == std::string::npos)
+				return i;
+		}
+		int bv = findExact(kVal, 3); if (bv >= 0) return bv;
+	}
+
+	// Vertex-count weapon-body picker for classic CS 1.6 skins
+	if (hdr->numbodyparts > 0 && hdr->bodypartindex > 0)
+	{
+		int vc[128] = { 0 };
+		const mstudiobodyparts_t* bps = (const mstudiobodyparts_t*)(fileData.data() + hdr->bodypartindex);
+		for (int bp = 0; bp < hdr->numbodyparts; ++bp)
+		{
+			if (bps[bp].modelindex <= 0 || bps[bp].nummodels <= 0) continue;
+			const mstudiomodel_t* mods = (const mstudiomodel_t*)(fileData.data() + bps[bp].modelindex);
+			for (int m = 0; m < bps[bp].nummodels; ++m)
+			{
+				if (mods[m].numverts <= 0 || mods[m].vertinfoindex <= 0) continue;
+				const byte* vi = fileData.data() + mods[m].vertinfoindex;
+				if ((size_t)(mods[m].vertinfoindex + mods[m].numverts) > fileData.size()) continue;
+				for (int k = 0; k < mods[m].numverts; ++k)
+					if (vi[k] < hdr->numbones) vc[vi[k]]++;
+			}
+		}
+		static const char* const kSkip[] = {
+			"hand","arm","elbow","shoulder","clavicle","forearm","upperarm","wrist",
+			"finger","thumb","index","middle","ring","pinky","twist","sleeve",
+			"mag","clip","slide","bolt","charging","trigger","hammer","bullet",
+			"shell","charm","muzzle","ejector","spine","pelvis","neck","head",
+			"bip01","root","skeleton","wing","gunbuddy","battery"
+		};
+		int bestB = -1, bestC = 0;
+		for (int i = 0; i < hdr->numbones; ++i)
+		{
+			if (vc[i] <= bestC) continue;
+			std::string n = lowStr(bones[i].name);
+			bool skip = false;
+			for (size_t s = 0; s < sizeof(kSkip) / sizeof(kSkip[0]); ++s)
+				if (n.find(kSkip[s]) != std::string::npos) { skip = true; break; }
+			if (!skip) { bestC = vc[i]; bestB = i; }
+		}
+		if (bestC >= 20) return bestB;
+	}
+	int br = findExact(kRH, 6);
+	return (br >= 0) ? br : 0;
+}
+
+static void EvalModelBonesAt(const studiohdr_t* hdr, const std::vector<byte>& data, int seqIdx, int frame, std::vector<Matrix3x4>& out)
+{
+	out.resize(hdr->numbones);
+	const mstudioseqdesc_t* pseqs = (const mstudioseqdesc_t*)(data.data() + hdr->seqindex);
+	const mstudiobone_t* pbones = (const mstudiobone_t*)(data.data() + hdr->boneindex);
+	int animIndex = pseqs[seqIdx].animindex;
+	for (int b = 0; b < hdr->numbones; b++)
+	{
+		float pos[3], rot[3];
+		int panim = animIndex ? (animIndex + b * (int)sizeof(mstudioanim_t)) : 0;
+		for (int j = 0; j < 3; j++)
+		{
+			pos[j] = GetAnimVal(data.data(), data.size(), panim, j, frame, pbones[b].value[j], pbones[b].scale[j]);
+			rot[j] = GetAnimVal(data.data(), data.size(), panim, j + 3, frame, pbones[b].value[j + 3], pbones[b].scale[j + 3]);
+		}
+		float q[4]; AngleQuaternion(rot, q);
+		Matrix3x4 lm; QuaternionMatrix(q, pos, lm);
+		if (pbones[b].parent < 0 || pbones[b].parent >= b) out[b] = lm;
+		else ConcatTransforms(out[pbones[b].parent], lm, out[b]);
+	}
+}
+
+GLuint ModelRenderer_RenderModel(const std::string& mdlPath, float yaw, float pitch, float zoom, bool showHands, int viewW, int viewH, const char* paintPath, unsigned int paintSlotMask, const HoloPreviewParams* holo)
 {
 	(void)showHands;
 
@@ -1274,17 +1798,27 @@ GLuint ModelRenderer_RenderModel(const std::string& mdlPath, float yaw, float pi
 	glPushMatrix();
 	glLoadIdentity();
 
-	// Framing pullback and centering so weapon, hands, and barrel are comfortably visible without clipping
-	glTranslatef(0.4f, -0.4f, -2.8f);
+	// Framing pullback and centering so right-handed weapons sit cleanly on the right
+	glTranslatef(model.flipX ? -0.15f : 0.15f, -0.35f, -2.8f);
 
 	if (pitch != 0.0f) glRotatef(pitch, 1.0f, 0.0f, 0.0f);
 	if (yaw != 0.0f) glRotatef(yaw, 0.0f, 1.0f, 0.0f);
+
+	// Mirror left-handed CS 1.6 viewmodels to true right-handed view (matches cl_righthand 1!)
+	if (model.flipX)
+		glScalef(-1.0f, 1.0f, 1.0f);
 
 	// Convert GoldSrc coordinate space (+X fwd, +Y left, +Z up) to OpenGL eye space (+X right, +Y up, -Z fwd)
 	glRotatef(-90.0f, 1.0f, 0.0f, 0.0f);
 	glRotatef(90.0f, 0.0f, 0.0f, 1.0f);
 
+	GLfloat curProjMat[16] = { 0 };
+	GLfloat curMVMat[16] = { 0 };
+	glGetFloatv(GL_PROJECTION_MATRIX, curProjMat);
+	glGetFloatv(GL_MODELVIEW_MATRIX, curMVMat);
+
 	// Lighting (Key light from top-left, fill light from front)
+	glEnable(GL_NORMALIZE);
 	glEnable(GL_LIGHTING);
 	glEnable(GL_LIGHT0);
 	glEnable(GL_LIGHT1);
@@ -1438,6 +1972,119 @@ GLuint ModelRenderer_RenderModel(const std::string& mdlPath, float yaw, float pi
 					}
 					glEnd();
 				}
+			}
+		}
+	}
+
+	// Live 3D Hologram Quad Overlay (matches in-game ValorantHolo_Render3D!)
+	if (holo && holo->enable)
+	{
+		UpdateHoloPreviewTexture(*holo);
+		if (s_uiPrevHoloTex)
+		{
+			bool isKnife = (holo->weaponId == 29);
+			float ndcX = isKnife ? 0.27f : ((holo->weaponId == 26 || holo->weaponId == 16 || holo->weaponId == 17) ? 0.29f : 0.34f);
+			float ndcY = isKnife ? -0.36f : ((holo->weaponId == 26 || holo->weaponId == 16 || holo->weaponId == 17) ? -0.35f : -0.39f);
+			float halfFracW = isKnife ? 0.128f : ((holo->weaponId == 26 || holo->weaponId == 16 || holo->weaponId == 17) ? 0.138f : 0.150f);
+			float px = curProjMat[0], py = curProjMat[5];
+
+			if (px > 0.05f && py > 0.05f)
+			{
+				bool useBone = !(isKnife && holo->knifeMode == 3);
+				PrevVec3 center, right, up, fwd;
+				float baseHW = 0.0f, baseHH = 0.0f, scaleUnit = 1.0f;
+
+				if (useBone)
+				{
+					int anchorBone = PickPreviewAnchorBone(hdr, model.fileData, holo->weaponId, holo->knifeMode);
+					std::vector<Matrix3x4> idleBones;
+					EvalModelBonesAt(hdr, model.fileData, model.idleSeq, 0, idleBones);
+
+					float mv3x4[3][4], bvIdle[3][4], bvLive[3][4], invBVIdle[3][4];
+					PGLMat4To3x4(curMVMat, mv3x4);
+					PMat3x4Mul(mv3x4, idleBones[anchorBone].m, bvIdle);
+					PMat3x4Mul(mv3x4, boneWorld[anchorBone].m, bvLive);
+
+					float dBone = -bvIdle[2][3];
+					if (dBone >= 2.0f && dBone <= 600.0f && PMat3x4Inv(bvIdle, invBVIdle))
+					{
+						float dTarget = dBone * 0.88f;
+						if (dTarget < 3.0f) dTarget = 3.0f;
+						if (dTarget > 300.0f) dTarget = 300.0f;
+						PrevVec3 targetView = PV3(ndcX * dTarget / px, ndcY * dTarget / py, -dTarget);
+						PrevVec3 lCenter = PMulPt(invBVIdle, targetView);
+						PrevVec3 lRight  = PMulVec(invBVIdle, PV3(1, 0, 0));
+						PrevVec3 lUp     = PMulVec(invBVIdle, PV3(0, 1, 0));
+						PrevVec3 lFwd    = PMulVec(invBVIdle, PV3(0, 0, 1));
+
+						center = PMulPt(bvLive, lCenter);
+						right  = PVNorm(PMulVec(bvLive, lRight));
+						up     = PVNorm(PMulVec(bvLive, lUp));
+						fwd    = PVNorm(PVCross(right, up));
+						up     = PVNorm(PVCross(fwd, right));
+						baseHW = halfFracW * dTarget / px;
+						baseHH = baseHW * ((float)HOLO_PREV_H / (float)HOLO_PREV_W);
+						scaleUnit = baseHW * 0.14f;
+
+						if (holo->followMode == 1)
+						{
+							PrevVec3 tUp = PVNorm(PVAdd(PVScale(up, 0.35f), PVScale(PV3(0, 1, 0), 0.65f)));
+							PrevVec3 rN = PVNorm(PVCross(tUp, fwd));
+							if (PVLen(rN) > 0.1f) { right = rN; up = PVNorm(PVCross(fwd, right)); }
+						}
+					}
+					else
+					{
+						useBone = false;
+					}
+				}
+
+				if (!useBone)
+				{
+					float dTarget = 22.0f;
+					center = PV3(ndcX * dTarget / px, ndcY * dTarget / py, -dTarget);
+					right = PV3(1, 0, 0); up = PV3(0, 1, 0); fwd = PV3(0, 0, 1);
+					baseHW = halfFracW * dTarget / px;
+					baseHH = baseHW * ((float)HOLO_PREV_H / (float)HOLO_PREV_W);
+					scaleUnit = baseHW * 0.14f;
+				}
+
+				float sc = holo->scale; if (sc < 0.4f) sc = 0.4f; if (sc > 2.5f) sc = 2.5f;
+				float al = holo->alpha; if (al < 0.1f) al = 0.1f; if (al > 1.0f) al = 1.0f;
+				center = PVAdd(center, PVScale(right, holo->offsetX * scaleUnit));
+				center = PVAdd(center, PVScale(up,    holo->offsetZ * scaleUnit));
+				center = PVAdd(center, PVScale(fwd,   holo->offsetY * scaleUnit));
+				float yRad = holo->tiltYaw * (3.14159265f / 180.0f);
+				float pRad = holo->tiltPitch * (3.14159265f / 180.0f);
+				right = PRotAxis(right, up, yRad); fwd = PRotAxis(fwd, up, yRad);
+				up = PRotAxis(up, right, pRad); fwd = PRotAxis(fwd, right, pRad);
+				PrevVec3 uE = PVScale(right, baseHW * sc), vE = PVScale(up, baseHH * sc);
+				PrevVec3 tl = PVAdd(PVSub(center, uE), vE), tr = PVAdd(PVAdd(center, uE), vE);
+				PrevVec3 br = PVSub(PVAdd(center, uE), vE), bl = PVSub(PVSub(center, uE), vE);
+
+				glMatrixMode(GL_MODELVIEW);
+				glPushMatrix();
+				glLoadIdentity();
+				glDisable(GL_LIGHTING);
+				glDisable(GL_ALPHA_TEST);
+				glDisable(GL_CULL_FACE);
+				glEnable(GL_TEXTURE_2D);
+				glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+				glEnable(GL_BLEND);
+				glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+				if (useBone && holo->depthTest) { glEnable(GL_DEPTH_TEST); glDepthFunc(GL_LEQUAL); }
+				else glDisable(GL_DEPTH_TEST);
+				glDepthMask(GL_FALSE);
+				glBindTexture(GL_TEXTURE_2D, s_uiPrevHoloTex);
+				glColor4f(al, al, al, al);
+				glBegin(GL_QUADS);
+					glTexCoord2f(0.0f, 1.0f); glVertex3f(tl.x, tl.y, tl.z);
+					glTexCoord2f(1.0f, 1.0f); glVertex3f(tr.x, tr.y, tr.z);
+					glTexCoord2f(1.0f, 0.0f); glVertex3f(br.x, br.y, br.z);
+					glTexCoord2f(0.0f, 0.0f); glVertex3f(bl.x, bl.y, bl.z);
+				glEnd();
+				glDepthMask(GL_TRUE);
+				glPopMatrix();
 			}
 		}
 	}

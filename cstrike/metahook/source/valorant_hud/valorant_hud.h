@@ -304,6 +304,7 @@ void ValorantHUD_LoadConfig(void);
 
 void ValorantHUD_UpdateClientData(struct client_data_s *cdata, float flTime);
 void ValorantHUD_TxferPredictionData(struct clientdata_s *pcd);
+void ValorantHUD_UpdateSimVel(const float simvel[3]);
 void ValorantHUD_UpdateMoveKeys(const struct usercmd_s *cmd);
 void ValorantHUD_Redraw(float time, int intermission);
 

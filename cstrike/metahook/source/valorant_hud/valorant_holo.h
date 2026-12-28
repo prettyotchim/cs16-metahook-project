@@ -3,18 +3,12 @@
 #include <metahook.h>
 #include <cvardef.h>
 
-// Dedicated high-res condensed fonts built inside valorant_render.cpp's shared ImGui atlas
-struct ImFont;
-extern ImFont* g_pFontHoloClip;
-extern ImFont* g_pFontHoloReserve;
-extern ImFont* g_pFontHoloStat;
-extern ImFont* g_pFontHoloLabel;
-
 // CVars (registered in both valorant_hud and master_menu)
 extern cvar_t *vh_holo_enable;
 extern cvar_t *vh_holo_hide_bottom;
 extern cvar_t *vh_holo_depth_test;
 extern cvar_t *vh_holo_follow_mode;
+extern cvar_t *vh_holo_knife_mode;
 extern cvar_t *vh_holo_scale;
 extern cvar_t *vh_holo_alpha;
 extern cvar_t *vh_holo_offset_x;

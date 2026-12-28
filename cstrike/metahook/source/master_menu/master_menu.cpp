@@ -987,6 +987,7 @@ static const CVarConfigDef s_CVarConfigTable[] = {
     { "Interface", "holo_hide_bottom", "vh_holo_hide_bottom", "1" },
     { "Interface", "holo_depth_test", "vh_holo_depth_test", "1" },
     { "Interface", "holo_follow_mode", "vh_holo_follow_mode", "0" },
+    { "Interface", "holo_knife_mode", "vh_holo_knife_mode", "3" },
     { "Interface", "holo_scale", "vh_holo_scale", "1.0" },
     { "Interface", "holo_alpha", "vh_holo_alpha", "0.96" },
     { "Interface", "holo_offset_x", "vh_holo_offset_x", "0.0" },
@@ -4066,6 +4067,7 @@ static void SyncCrosshairCfg(void)
     fprintf(fp, "vh_holo_hide_bottom %s\n", GetCVarValueSafe("vh_holo_hide_bottom", "1"));
     fprintf(fp, "vh_holo_depth_test %s\n", GetCVarValueSafe("vh_holo_depth_test", "1"));
     fprintf(fp, "vh_holo_follow_mode %s\n", GetCVarValueSafe("vh_holo_follow_mode", "0"));
+    fprintf(fp, "vh_holo_knife_mode %s\n", GetCVarValueSafe("vh_holo_knife_mode", "3"));
     fprintf(fp, "vh_holo_scale %s\n", GetCVarValueSafe("vh_holo_scale", "1.0"));
     fprintf(fp, "vh_holo_alpha %s\n", GetCVarValueSafe("vh_holo_alpha", "0.96"));
     fprintf(fp, "vh_holo_offset_x %s\n", GetCVarValueSafe("vh_holo_offset_x", "0.0"));

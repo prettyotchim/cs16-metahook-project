@@ -8,6 +8,7 @@
 #include <GL/gl.h>
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
 #include <algorithm>
@@ -56,24 +57,28 @@
 #ifndef GL_FRAMEBUFFER_COMPLETE
 #define GL_FRAMEBUFFER_COMPLETE        0x8CD5
 #endif
-#ifndef GL_RGBA8
-#define GL_RGBA8                       0x8058
+#ifndef GL_ARRAY_BUFFER
+#define GL_ARRAY_BUFFER                0x8892
+#endif
+#ifndef GL_ELEMENT_ARRAY_BUFFER
+#define GL_ELEMENT_ARRAY_BUFFER        0x8893
+#endif
+#ifndef GL_ARRAY_BUFFER_BINDING
+#define GL_ARRAY_BUFFER_BINDING        0x8894
+#endif
+#ifndef GL_ELEMENT_ARRAY_BUFFER_BINDING
+#define GL_ELEMENT_ARRAY_BUFFER_BINDING 0x8895
 #endif
 
 #define HOLO_TEX_W 640
 #define HOLO_TEX_H 320
-
-// Dedicated fonts (loaded in valorant_render.cpp into the shared ImGui font atlas)
-ImFont* g_pFontHoloClip    = NULL;
-ImFont* g_pFontHoloReserve = NULL;
-ImFont* g_pFontHoloStat    = NULL;
-ImFont* g_pFontHoloLabel   = NULL;
 
 // CVars
 cvar_t *vh_holo_enable      = NULL;
 cvar_t *vh_holo_hide_bottom = NULL;
 cvar_t *vh_holo_depth_test  = NULL;
 cvar_t *vh_holo_follow_mode = NULL;
+cvar_t *vh_holo_knife_mode  = NULL;
 cvar_t *vh_holo_scale       = NULL;
 cvar_t *vh_holo_alpha       = NULL;
 cvar_t *vh_holo_offset_x    = NULL;
@@ -97,6 +102,7 @@ typedef GLenum (APIENTRY *PFN_glCheckFramebufferStatus_t)(GLenum target);
 typedef void   (APIENTRY *PFN_glUseProgram_t)(GLuint program);
 typedef void   (APIENTRY *PFN_glActiveTexture_t)(GLenum texture);
 typedef void   (APIENTRY *PFN_glBlendFuncSeparate_t)(GLenum srcRGB, GLenum dstRGB, GLenum srcAlpha, GLenum dstAlpha);
+typedef void   (APIENTRY *PFN_glBindBuffer_t)(GLenum target, GLuint buffer);
 
 static bool s_bGLProcsLoaded = false;
 static PFN_glGenFramebuffers_t        pfnGenFramebuffers        = NULL;
@@ -107,6 +113,7 @@ static PFN_glCheckFramebufferStatus_t pfnCheckFramebufferStatus = NULL;
 static PFN_glUseProgram_t             pfnUseProgram             = NULL;
 static PFN_glActiveTexture_t          pfnActiveTexture          = NULL;
 static PFN_glBlendFuncSeparate_t      pfnBlendFuncSeparate      = NULL;
+static PFN_glBindBuffer_t             pfnBindBuffer             = NULL;
 
 static void EnsureHoloGLProcs(void)
 {
@@ -130,11 +137,124 @@ static void EnsureHoloGLProcs(void)
 	if (!pfnCheckFramebufferStatus) pfnCheckFramebufferStatus = (PFN_glCheckFramebufferStatus_t)wglGetProcAddress("glCheckFramebufferStatusEXT");
 
 	pfnUseProgram = (PFN_glUseProgram_t)wglGetProcAddress("glUseProgram");
+	if (!pfnUseProgram) pfnUseProgram = (PFN_glUseProgram_t)wglGetProcAddress("glUseProgramObjectARB");
+
 	pfnActiveTexture = (PFN_glActiveTexture_t)wglGetProcAddress("glActiveTexture");
 	if (!pfnActiveTexture) pfnActiveTexture = (PFN_glActiveTexture_t)wglGetProcAddress("glActiveTextureARB");
 
 	pfnBlendFuncSeparate = (PFN_glBlendFuncSeparate_t)wglGetProcAddress("glBlendFuncSeparate");
 	if (!pfnBlendFuncSeparate) pfnBlendFuncSeparate = (PFN_glBlendFuncSeparate_t)wglGetProcAddress("glBlendFuncSeparateEXT");
+
+	pfnBindBuffer = (PFN_glBindBuffer_t)wglGetProcAddress("glBindBuffer");
+	if (!pfnBindBuffer) pfnBindBuffer = (PFN_glBindBuffer_t)wglGetProcAddress("glBindBufferARB");
+}
+
+// =========================================================================
+// Standalone Dedicated Font Atlas (ASCII only, TexGlyphPadding=4 -> zero bleed!)
+// =========================================================================
+static ImFontAtlas* s_pHoloAtlas       = NULL;
+static ImFont*      s_pHoloFontClip    = NULL;
+static ImFont*      s_pHoloFontReserve = NULL;
+static ImFont*      s_pHoloFontStat    = NULL;
+static ImFont*      s_pHoloFontLabel   = NULL;
+static GLuint       s_uiHoloFontTex    = 0;
+
+static void DestroyHoloFontAtlas(void)
+{
+	if (s_uiHoloFontTex)
+	{
+		glDeleteTextures(1, &s_uiHoloFontTex);
+		s_uiHoloFontTex = 0;
+	}
+	if (s_pHoloAtlas)
+	{
+		delete s_pHoloAtlas;
+		s_pHoloAtlas = NULL;
+	}
+	s_pHoloFontClip = NULL;
+	s_pHoloFontReserve = NULL;
+	s_pHoloFontStat = NULL;
+	s_pHoloFontLabel = NULL;
+}
+
+static bool EnsureHoloFontAtlas(void)
+{
+	if (s_pHoloAtlas && s_uiHoloFontTex && s_pHoloFontClip && s_pHoloFontLabel)
+		return true;
+
+	DestroyHoloFontAtlas();
+
+	s_pHoloAtlas = new ImFontAtlas();
+	s_pHoloAtlas->TexGlyphPadding = 4;
+
+	ImFontConfig cfg;
+	cfg.OversampleH = 2;
+	cfg.OversampleV = 2;
+	cfg.PixelSnapH = true;
+
+	static const ImWchar kAsciiRanges[] = { 0x0020, 0x007E, 0 };
+
+	s_pHoloFontClip    = s_pHoloAtlas->AddFontFromFileTTF("C:\\Windows\\Fonts\\framd.ttf",    104.0f, &cfg, kAsciiRanges);
+	s_pHoloFontReserve = s_pHoloAtlas->AddFontFromFileTTF("C:\\Windows\\Fonts\\framd.ttf",     40.0f, &cfg, kAsciiRanges);
+	s_pHoloFontStat    = s_pHoloAtlas->AddFontFromFileTTF("C:\\Windows\\Fonts\\framd.ttf",     46.0f, &cfg, kAsciiRanges);
+	s_pHoloFontLabel   = s_pHoloAtlas->AddFontFromFileTTF("C:\\Windows\\Fonts\\segoeuib.ttf",  24.0f, &cfg, kAsciiRanges);
+
+	if (!s_pHoloFontClip || !s_pHoloFontLabel)
+	{
+		s_pHoloAtlas->AddFontDefault(&cfg);
+		if (!s_pHoloFontClip)    s_pHoloFontClip    = s_pHoloAtlas->Fonts[0];
+		if (!s_pHoloFontReserve) s_pHoloFontReserve = s_pHoloAtlas->Fonts[0];
+		if (!s_pHoloFontStat)    s_pHoloFontStat    = s_pHoloAtlas->Fonts[0];
+		if (!s_pHoloFontLabel)   s_pHoloFontLabel   = s_pHoloAtlas->Fonts[0];
+	}
+	if (!s_pHoloFontReserve) s_pHoloFontReserve = s_pHoloFontClip;
+	if (!s_pHoloFontStat)    s_pHoloFontStat    = s_pHoloFontReserve;
+
+	unsigned char* pixels = NULL;
+	int w = 0, h = 0;
+	s_pHoloAtlas->GetTexDataAsRGBA32(&pixels, &w, &h);
+	if (!pixels || w <= 0 || h <= 0)
+	{
+		DestroyHoloFontAtlas();
+		return false;
+	}
+
+	EnsureHoloGLProcs();
+	GLint prevActiveTex = GL_TEXTURE0, prevTex = 0;
+	GLint prevUnpackAlign = 4, prevUnpackRowLen = 0, prevUnpackSkipRows = 0, prevUnpackSkipPixels = 0;
+	glGetIntegerv(GL_ACTIVE_TEXTURE, &prevActiveTex);
+	if (pfnActiveTexture && prevActiveTex != GL_TEXTURE0)
+		pfnActiveTexture(GL_TEXTURE0);
+	glGetIntegerv(GL_TEXTURE_BINDING_2D, &prevTex);
+	glGetIntegerv(GL_UNPACK_ALIGNMENT, &prevUnpackAlign);
+	glGetIntegerv(GL_UNPACK_ROW_LENGTH, &prevUnpackRowLen);
+	glGetIntegerv(GL_UNPACK_SKIP_ROWS, &prevUnpackSkipRows);
+	glGetIntegerv(GL_UNPACK_SKIP_PIXELS, &prevUnpackSkipPixels);
+
+	glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+	glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+	glPixelStorei(GL_UNPACK_SKIP_ROWS, 0);
+	glPixelStorei(GL_UNPACK_SKIP_PIXELS, 0);
+
+	glGenTextures(1, &s_uiHoloFontTex);
+	glBindTexture(GL_TEXTURE_2D, s_uiHoloFontTex);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+
+	s_pHoloAtlas->SetTexID((ImTextureID)(intptr_t)s_uiHoloFontTex);
+
+	glPixelStorei(GL_UNPACK_ALIGNMENT, prevUnpackAlign);
+	glPixelStorei(GL_UNPACK_ROW_LENGTH, prevUnpackRowLen);
+	glPixelStorei(GL_UNPACK_SKIP_ROWS, prevUnpackSkipRows);
+	glPixelStorei(GL_UNPACK_SKIP_PIXELS, prevUnpackSkipPixels);
+	glBindTexture(GL_TEXTURE_2D, (GLuint)prevTex);
+	if (pfnActiveTexture && prevActiveTex != GL_TEXTURE0)
+		pfnActiveTexture((GLenum)prevActiveTex);
+
+	return (s_uiHoloFontTex != 0);
 }
 
 // =========================================================================
@@ -154,7 +274,7 @@ struct HoloDirtyKey
 	int moveKeys;
 	int weaponId;
 	int maskFlags;
-	void* fontTexId;
+	GLuint fontTexId;
 	bool valid;
 };
 
@@ -192,12 +312,6 @@ static inline Vec3 RotateAroundAxis(Vec3 v, Vec3 axis, float rad)
 	return VAdd(VAdd(VScale(v, c), VScale(VCross(axis, v), s)), VScale(axis, VDot(axis, v) * (1.0f - c)));
 }
 
-static void Mat3x4_Identity(float out[3][4])
-{
-	memset(out, 0, sizeof(float) * 12);
-	out[0][0] = out[1][1] = out[2][2] = 1.0f;
-}
-
 static void Mat3x4_Mul(const float a[3][4], const float b[3][4], float out[3][4])
 {
 	float tmp[3][4];
@@ -212,7 +326,6 @@ static void Mat3x4_Mul(const float a[3][4], const float b[3][4], float out[3][4]
 
 static void GLMat4_To_3x4(const GLfloat m[16], float out[3][4])
 {
-	// OpenGL matrix is column-major: m[col * 4 + row]
 	for (int i = 0; i < 3; ++i)
 	{
 		out[i][0] = m[0 * 4 + i];
@@ -276,30 +389,8 @@ static inline Vec3 Mat3x4_MulVec(const float m[3][4], Vec3 v)
 	);
 }
 
-static void AngleMat_GoldSrc(float rx, float ry, float rz, const float t[3], float out[3][4])
-{
-	float cr = cosf(rx), sr = sinf(rx);
-	float cp = cosf(ry), sp = sinf(ry);
-	float cy = cosf(rz), sy = sinf(rz);
-
-	out[0][0] = cp * cy;
-	out[0][1] = sr * sp * cy - cr * sy;
-	out[0][2] = cr * sp * cy + sr * sy;
-	out[0][3] = t[0];
-
-	out[1][0] = cp * sy;
-	out[1][1] = sr * sp * sy + cr * cy;
-	out[1][2] = cr * sp * sy - sr * cy;
-	out[1][3] = t[1];
-
-	out[2][0] = -sp;
-	out[2][1] = sr * cp;
-	out[2][2] = cr * cp;
-	out[2][3] = t[2];
-}
-
 // =========================================================================
-// Rig Classifier & Studio Animation Evaluation (supports all 5 rig types)
+// Rig Classifier & Weapon-Body Anchor Picker
 // =========================================================================
 static void LowerCopy(const char* src, char* dst, size_t dstSize)
 {
@@ -314,7 +405,108 @@ static void LowerCopy(const char* src, char* dst, size_t dstSize)
 	dst[i] = '\0';
 }
 
-static int PickAnchorBone(const studiohdr_t* hdr)
+static bool IsKnifeModelOrWeapon(int weaponId, const char* mdlName)
+{
+	if (weaponId == 29)
+		return true;
+	if (!mdlName || !mdlName[0])
+		return false;
+	char low[128];
+	LowerCopy(mdlName, low, sizeof(low));
+	return (strstr(low, "knife") != NULL || strstr(low, "katana") != NULL);
+}
+
+static bool IsExcludedWeaponBodyBone(const char* lowName)
+{
+	static const char* const kSkip[] = {
+		"hand", "arm", "elbow", "shoulder", "clavicle", "forearm", "upperarm", "wrist",
+		"finger", "thumb", "index", "middle", "ring", "pinky", "twist", "sleeve",
+		"mag", "clip", "slide", "bolt", "charging", "trigger", "hammer", "bullet",
+		"shell", "charm", "muzzle", "ejector", "spine", "pelvis", "neck", "head",
+		"bip01", "root", "skeleton", "wing", "gunbuddy", "battery"
+	};
+	for (size_t i = 0; i < sizeof(kSkip) / sizeof(kSkip[0]); ++i)
+	{
+		if (strstr(lowName, kSkip[i]) != NULL)
+			return true;
+	}
+	return false;
+}
+
+static int PickWeaponBodyByVertexCount(const studiohdr_t* hdr)
+{
+	if (!hdr || hdr->numbones <= 0 || hdr->numbones > 128 || hdr->numbodyparts <= 0 || hdr->length <= 244)
+		return -1;
+
+	const unsigned char* base = (const unsigned char*)hdr;
+	const unsigned char* end = base + hdr->length;
+	const mstudiobone_t* bones = (const mstudiobone_t*)(base + hdr->boneindex);
+	const mstudiobodyparts_t* bps = (const mstudiobodyparts_t*)(base + hdr->bodypartindex);
+	if ((const unsigned char*)(bones + hdr->numbones) > end)
+		return -1;
+	if ((const unsigned char*)(bps + hdr->numbodyparts) > end)
+		return -1;
+
+	int vertCounts[128];
+	memset(vertCounts, 0, sizeof(vertCounts));
+
+	for (int bp = 0; bp < hdr->numbodyparts; ++bp)
+	{
+		if (bps[bp].nummodels <= 0 || bps[bp].modelindex <= 0)
+			continue;
+		const mstudiomodel_t* mods = (const mstudiomodel_t*)(base + bps[bp].modelindex);
+		if ((const unsigned char*)(mods + bps[bp].nummodels) > end)
+			continue;
+		for (int m = 0; m < bps[bp].nummodels; ++m)
+		{
+			int nv = mods[m].numverts;
+			if (nv <= 0 || mods[m].vertinfoindex <= 0)
+				continue;
+			const unsigned char* vinfo = base + mods[m].vertinfoindex;
+			if (vinfo + nv > end)
+				continue;
+			for (int k = 0; k < nv; ++k)
+			{
+				int b = vinfo[k];
+				if (b >= 0 && b < hdr->numbones)
+					vertCounts[b]++;
+			}
+		}
+	}
+
+	int bestBone = -1;
+	int bestCount = 0;
+	char name[64];
+	for (int i = 0; i < hdr->numbones; ++i)
+	{
+		if (vertCounts[i] <= bestCount)
+			continue;
+		LowerCopy(bones[i].name, name, sizeof(name));
+		if (IsExcludedWeaponBodyBone(name))
+			continue;
+		bestCount = vertCounts[i];
+		bestBone = i;
+	}
+	return (bestCount >= 20) ? bestBone : -1;
+}
+
+static int FindExactBone(const studiohdr_t* hdr, const char* const* keys, size_t count)
+{
+	const mstudiobone_t* bones = (const mstudiobone_t*)((const unsigned char*)hdr + hdr->boneindex);
+	char name[64];
+	for (size_t k = 0; k < count; ++k)
+	{
+		for (int i = 0; i < hdr->numbones; ++i)
+		{
+			LowerCopy(bones[i].name, name, sizeof(name));
+			if (strcmp(name, keys[k]) == 0)
+				return i;
+		}
+	}
+	return -1;
+}
+
+static int PickAnchorBone(const studiohdr_t* hdr, int weaponId, const char* mdlName, int knifeMode)
 {
 	if (!hdr || hdr->numbones <= 0 || hdr->numbones > 128)
 		return 0;
@@ -322,7 +514,42 @@ static int PickAnchorBone(const studiohdr_t* hdr)
 	const mstudiobone_t* bones = (const mstudiobone_t*)((const unsigned char*)hdr + hdr->boneindex);
 	char name[64];
 
-	// Priority 1: CS:GO/CS2 v_weapon.*_parent (skip magazines, slides, bullets, charms)
+	static const char* const kRHandKeys[] = {
+		"v_weapon.bip01_r_hand", "r_hand", "bip01 r hand", "fvarm-bone r hand", "right hand", "bone_righthand"
+	};
+	static const char* const kLHandKeys[] = {
+		"v_weapon.bip01_l_hand", "l_hand", "bip01 l hand", "fvarm-bone l hand", "left hand", "bone_lefthand"
+	};
+	static const char* const kKnifeKeys[] = {
+		"v_weapon.knife", "root2", "masterweapon", "r_weaponmaster"
+	};
+	static const char* const kValKeys[] = {
+		"root2", "masterweapon", "r_weaponmaster"
+	};
+
+	bool isKnife = IsKnifeModelOrWeapon(weaponId, mdlName);
+	if (isKnife)
+	{
+		if (knifeMode == 1) // Right hand
+		{
+			int b = FindExactBone(hdr, kRHandKeys, sizeof(kRHandKeys) / sizeof(kRHandKeys[0]));
+			if (b >= 0) return b;
+		}
+		else if (knifeMode == 2) // Left hand
+		{
+			int b = FindExactBone(hdr, kLHandKeys, sizeof(kLHandKeys) / sizeof(kLHandKeys[0]));
+			if (b >= 0) return b;
+		}
+		// Mode 0 (Knife bone) or fallback
+		int bk = FindExactBone(hdr, kKnifeKeys, sizeof(kKnifeKeys) / sizeof(kKnifeKeys[0]));
+		if (bk >= 0) return bk;
+		int bv = PickWeaponBodyByVertexCount(hdr);
+		if (bv >= 0) return bv;
+		int br = FindExactBone(hdr, kRHandKeys, sizeof(kRHandKeys) / sizeof(kRHandKeys[0]));
+		return (br >= 0) ? br : 0;
+	}
+
+	// Non-knife Priority 1: CS:GO/CS2 v_weapon.*_parent (skip magazines, slides, bullets, charms)
 	for (int i = 0; i < hdr->numbones; ++i)
 	{
 		LowerCopy(bones[i].name, name, sizeof(name));
@@ -337,156 +564,75 @@ static int PickAnchorBone(const studiohdr_t* hdr)
 	}
 
 	// Priority 2: Valorant / custom rig weapon body root (Root2, MasterWeapon, R_WeaponMaster)
-	static const char* const kValKeys[] = { "root2", "masterweapon", "r_weaponmaster" };
-	for (size_t k = 0; k < sizeof(kValKeys) / sizeof(kValKeys[0]); ++k)
-	{
-		for (int i = 0; i < hdr->numbones; ++i)
-		{
-			LowerCopy(bones[i].name, name, sizeof(name));
-			if (strcmp(name, kValKeys[k]) == 0)
-				return i;
-		}
-	}
+	int bVal = FindExactBone(hdr, kValKeys, sizeof(kValKeys) / sizeof(kValKeys[0]));
+	if (bVal >= 0) return bVal;
 
-	// Priority 3: Classic CS 1.6 / CS:GO knives / Bip01 / FvARM right hand
-	static const char* const kHandKeys[] = {
-		"bone_righthand", "v_weapon.bip01_r_hand", "bip01 r hand",
-		"fvarm-bone r hand", "r_hand", "right hand", "bone04"
-	};
-	for (size_t k = 0; k < sizeof(kHandKeys) / sizeof(kHandKeys[0]); ++k)
-	{
-		for (int i = 0; i < hdr->numbones; ++i)
-		{
-			LowerCopy(bones[i].name, name, sizeof(name));
-			if (strcmp(name, kHandKeys[k]) == 0)
-				return i;
-		}
-	}
+	// Priority 3: Classic CS 1.6 skins -> pick the REAL WEAPON BODY bone by vertex count
+	// (hits Bone_AK47, Bone02, Bone03, BONE_SteyrTMP, Bone47, Bone52, Bone01, m3_dragon — NOT the bolt-racking hand!)
+	int bBody = PickWeaponBodyByVertexCount(hdr);
+	if (bBody >= 0) return bBody;
+
+	// Priority 4: Fallback right hand
+	int bRH = FindExactBone(hdr, kRHandKeys, sizeof(kRHandKeys) / sizeof(kRHandKeys[0]));
+	if (bRH >= 0) return bRH;
 
 	return 0;
 }
 
-static float CalcAnimValue(const unsigned char* animBase, const mstudioanim_t* anim, int j, int frame, const unsigned char* dataEnd)
+static int FindIdleSequence(const studiohdr_t* hdr)
 {
-	if (!anim || anim->offset[j] == 0)
-		return 0.0f;
-
-	const mstudioanimvalue_t* av = (const mstudioanimvalue_t*)((const unsigned char*)anim + anim->offset[j]);
-	if ((const unsigned char*)av < animBase || (const unsigned char*)av + 2 > dataEnd)
-		return 0.0f;
-
-	int k = frame;
-	int guard = 0;
-	while (av->num.total <= k)
-	{
-		if (av->num.total == 0 || ++guard > 512)
-			return 0.0f;
-		k -= av->num.total;
-		av += av->num.valid + 1;
-		if ((const unsigned char*)av + 2 > dataEnd)
-			return 0.0f;
-	}
-
-	if (av->num.valid <= 0)
-		return 0.0f;
-
-	int idx = (av->num.valid > k) ? k : (av->num.valid - 1);
-	if (idx < 0) idx = 0;
-	const mstudioanimvalue_t* valPtr = av + 1 + idx;
-	if ((const unsigned char*)valPtr + 2 > dataEnd)
-		return 0.0f;
-
-	return (float)valPtr->value;
-}
-
-static bool EvalStudioBoneModelMatrix(const studiohdr_t* hdr, int seqIdx, int frame, int targetBone, float outMat[3][4])
-{
-	if (!hdr || hdr->numbones <= 0 || hdr->numbones > 128 || hdr->numseq <= 0)
-		return false;
-	if (seqIdx < 0 || seqIdx >= hdr->numseq || targetBone < 0 || targetBone >= hdr->numbones)
-		return false;
-	if (hdr->length <= 244 || hdr->boneindex <= 0 || hdr->seqindex <= 0)
-		return false;
-
+	if (!hdr || hdr->numseq <= 0 || hdr->seqindex <= 0 || hdr->length <= 244)
+		return 0;
 	const unsigned char* base = (const unsigned char*)hdr;
 	const unsigned char* end = base + hdr->length;
-
 	const mstudioseqdesc_t* seqs = (const mstudioseqdesc_t*)(base + hdr->seqindex);
-	const mstudioseqdesc_t* seq = &seqs[seqIdx];
-	if ((const unsigned char*)(seq + 1) > end)
-		return false;
+	if ((const unsigned char*)(seqs + hdr->numseq) > end)
+		return 0;
 
-	// Only evaluate demand-free group 0, single-blend animations safely
-	if (seq->seqgroup != 0 || seq->numblends != 1 || seq->animindex <= 0 || seq->numframes <= 0)
-		return false;
-
-	int clampedFrame = frame;
-	if (clampedFrame < 0) clampedFrame = 0;
-	if (clampedFrame >= seq->numframes) clampedFrame = seq->numframes - 1;
-
-	const mstudiobone_t* bones = (const mstudiobone_t*)(base + hdr->boneindex);
-	const mstudioanim_t* anims = (const mstudioanim_t*)(base + seq->animindex);
-	if ((const unsigned char*)(bones + hdr->numbones) > end)
-		return false;
-	if ((const unsigned char*)(anims + hdr->numbones) > end)
-		return false;
-
-	// Walk parent chain from targetBone up to root
-	int chain[128];
-	int chainLen = 0;
-	int cur = targetBone;
-	while (cur >= 0 && cur < hdr->numbones && chainLen < 128)
+	char lbl[64];
+	for (int s = 0; s < hdr->numseq; ++s)
 	{
-		chain[chainLen++] = cur;
-		int parent = bones[cur].parent;
-		if (parent == cur)
-			break;
-		cur = parent;
+		LowerCopy(seqs[s].label, lbl, sizeof(lbl));
+		if (strcmp(lbl, "idle") == 0 || strcmp(lbl, "idle1") == 0)
+			return s;
 	}
-
-	float acc[3][4];
-	Mat3x4_Identity(acc);
-
-	for (int ci = chainLen - 1; ci >= 0; --ci)
+	for (int s = 0; s < hdr->numseq; ++s)
 	{
-		int b = chain[ci];
-		const mstudiobone_t* bone = &bones[b];
-		const mstudioanim_t* anim = &anims[b];
-		float v[6];
-		for (int j = 0; j < 6; ++j)
-			v[j] = bone->value[j] + CalcAnimValue(base, anim, j, clampedFrame, end) * bone->scale[j];
-
-		float local[3][4];
-		AngleMat_GoldSrc(v[3], v[4], v[5], v, local);
-
-		if (ci == chainLen - 1)
-			memcpy(acc, local, sizeof(acc));
-		else
-			Mat3x4_Mul(acc, local, acc);
+		LowerCopy(seqs[s].label, lbl, sizeof(lbl));
+		if (strstr(lbl, "idle") != NULL)
+			return s;
 	}
-
-	memcpy(outMat, acc, sizeof(acc));
-	return true;
+	return 0;
 }
 
-static bool IsIdleSequence(const studiohdr_t* hdr, int seqIdx)
+static bool IsIdleSequence(const studiohdr_t* hdr, int seqIdx, int idleSeq)
 {
-	if (!hdr || seqIdx < 0 || seqIdx >= hdr->numseq || hdr->seqindex <= 0)
-		return (seqIdx == 0);
-	if (seqIdx == 0)
+	if (seqIdx == idleSeq)
 		return true;
+	if (!hdr || seqIdx < 0 || seqIdx >= hdr->numseq || hdr->seqindex <= 0)
+		return false;
 	const mstudioseqdesc_t* seqs = (const mstudioseqdesc_t*)((const unsigned char*)hdr + hdr->seqindex);
 	char lbl[64];
 	LowerCopy(seqs[seqIdx].label, lbl, sizeof(lbl));
-	return (strstr(lbl, "idle") != NULL);
+	if (strstr(lbl, "idle") != NULL)
+		return true;
+	return false;
 }
 
 // =========================================================================
 // Weapon Class Placement & Calibration Cache
 // =========================================================================
-static void GetWeaponBasePlacement(int weaponId, bool isRightHand, float& outNdcX, float& outNdcY, float& outHalfFracW)
+static void GetWeaponBasePlacement(int weaponId, bool isKnife, bool isRightHand, float& outNdcX, float& outNdcY, float& outHalfFracW)
 {
 	float sign = isRightHand ? 1.0f : -1.0f;
+
+	if (isKnife || weaponId == 4 || weaponId == 6 || weaponId == 9 || weaponId == 25 || weaponId == 29)
+	{
+		outNdcX = sign * 0.27f;
+		outNdcY = -0.36f;
+		outHalfFracW = 0.128f;
+		return;
+	}
 
 	switch (weaponId)
 	{
@@ -502,18 +648,7 @@ static void GetWeaponBasePlacement(int weaponId, bool isRightHand, float& outNdc
 		outHalfFracW = 0.138f;
 		break;
 
-	// Knife, C4, Grenades
-	case 4:  // HE
-	case 6:  // C4
-	case 9:  // Smoke
-	case 25: // Flash
-	case 29: // Knife
-		outNdcX = sign * 0.27f;
-		outNdcY = -0.36f;
-		outHalfFracW = 0.128f;
-		break;
-
-	// Rifles, SMGs, Snipers, Shotguns, M249 (matches screenshot M4A4 framing)
+	// Rifles, SMGs, Snipers, Shotguns, M249
 	default:
 		outNdcX = sign * 0.34f;
 		outNdcY = -0.39f;
@@ -560,9 +695,13 @@ struct HoloModelCacheEntry
 	bool idleRefined;
 	char modelName[128];
 	int weaponId;
+	bool isKnife;
 	bool isRightHand;
 	int aspectKey;
+	int knifeModeKey;
 	int anchorBone;
+	int idleSeq;
+	int settledIdleFrames;
 	Vec3 localCenter;
 	Vec3 localRight;
 	Vec3 localUp;
@@ -575,13 +714,16 @@ struct HoloModelCacheEntry
 #define MAX_HOLO_MODEL_CACHE 64
 static HoloModelCacheEntry s_ModelCache[MAX_HOLO_MODEL_CACHE];
 static int s_ModelCacheCount = 0;
+static int s_ModelCacheNextSlot = 0;
 
 struct HoloCapturedFrame
 {
 	bool valid;
+	bool hasBone;
+	bool isKnife;
 	float captureTime;
 	int cacheIdx;
-	int anchorBone;
+	int weaponId;
 	bool isRightHand;
 	GLfloat projMat[16];
 	GLfloat mvMat[16];
@@ -606,6 +748,16 @@ static bool IsRightHandEnabled(void)
 	if (!s_pRH && gEngfuncs.pfnGetCvarPointer)
 		s_pRH = gEngfuncs.pfnGetCvarPointer("cl_righthand");
 	return (!s_pRH || s_pRH->value != 0.0f);
+}
+
+static int GetKnifeMode(void)
+{
+	if (!vh_holo_knife_mode)
+		return 3;
+	int m = (int)vh_holo_knife_mode->value;
+	if (m < 0) m = 0;
+	if (m > 3) m = 3;
+	return m;
 }
 
 static bool IsPlayerThirdPerson(void)
@@ -642,7 +794,7 @@ static bool IsHoloMasterAllowed(void)
 	return true;
 }
 
-static int FindOrCreateModelCache(const char* modelName, int weaponId, bool isRightHand, int aspectKey)
+static int FindOrCreateModelCache(const char* modelName, int weaponId, bool isKnife, bool isRightHand, int aspectKey, int knifeModeKey)
 {
 	for (int i = 0; i < s_ModelCacheCount; ++i)
 	{
@@ -650,87 +802,58 @@ static int FindOrCreateModelCache(const char* modelName, int weaponId, bool isRi
 		    s_ModelCache[i].isRightHand == isRightHand &&
 		    s_ModelCache[i].weaponId == weaponId &&
 		    s_ModelCache[i].aspectKey == aspectKey &&
+		    s_ModelCache[i].knifeModeKey == knifeModeKey &&
 		    strcmp(s_ModelCache[i].modelName, modelName) == 0)
 		{
 			return i;
 		}
 	}
 
-	int slot = (s_ModelCacheCount < MAX_HOLO_MODEL_CACHE) ? s_ModelCacheCount++ : 0;
+	int slot;
+	if (s_ModelCacheCount < MAX_HOLO_MODEL_CACHE)
+	{
+		slot = s_ModelCacheCount++;
+	}
+	else
+	{
+		slot = s_ModelCacheNextSlot;
+		s_ModelCacheNextSlot = (s_ModelCacheNextSlot + 1) % MAX_HOLO_MODEL_CACHE;
+	}
+
 	memset(&s_ModelCache[slot], 0, sizeof(s_ModelCache[slot]));
 	strncpy(s_ModelCache[slot].modelName, modelName, sizeof(s_ModelCache[slot].modelName) - 1);
 	s_ModelCache[slot].weaponId = weaponId;
+	s_ModelCache[slot].isKnife = isKnife;
 	s_ModelCache[slot].isRightHand = isRightHand;
 	s_ModelCache[slot].aspectKey = aspectKey;
+	s_ModelCache[slot].knifeModeKey = knifeModeKey;
 	s_ModelCache[slot].anchorBone = -1;
+	s_ModelCache[slot].idleSeq = -1;
+	s_ModelCache[slot].valid = true;
 	return slot;
 }
 
-static bool CalibrateCacheEntry(
+static bool CalibrateFromSettledIdle(
 	HoloModelCacheEntry& entry,
-	const studiohdr_t* hdr,
-	const cl_entity_t* pEnt,
 	int anchorBone,
 	const float boneWorldMat[3][4],
 	const GLfloat mvMat[16],
-	const GLfloat projMat[16],
-	bool isIdleNow)
+	const GLfloat projMat[16])
 {
-	float mv3x4[3][4];
+	float mv3x4[3][4], bvIdle[3][4];
 	GLMat4_To_3x4(mvMat, mv3x4);
-
-	float bvLive[3][4];
-	Mat3x4_Mul(mv3x4, boneWorldMat, bvLive);
-
-	float bvIdle[3][4];
-	memcpy(bvIdle, bvLive, sizeof(bvIdle));
-
-	// When calibrating mid-draw/mid-reload before idle was seen, map live bone back to seq0 frame0 idle pose!
-	if (!isIdleNow && hdr && pEnt)
-	{
-		const mstudioseqdesc_t* seqs = (hdr->seqindex > 0 && hdr->numseq > 0)
-			? (const mstudioseqdesc_t*)((const unsigned char*)hdr + hdr->seqindex)
-			: NULL;
-		int curSeq = pEnt->curstate.sequence;
-		if (seqs && curSeq >= 0 && curSeq < hdr->numseq)
-		{
-			const mstudioseqdesc_t* sd = &seqs[curSeq];
-			float curTime = gEngfuncs.GetClientTime();
-			float f = 0.0f;
-			if (sd->numframes > 1)
-			{
-				if (pEnt->curstate.animtime > 0.0f && sd->fps > 0.0f)
-					f = (curTime - pEnt->curstate.animtime) * sd->fps * pEnt->curstate.framerate;
-				else
-					f = (pEnt->curstate.frame / 255.0f) * (float)(sd->numframes - 1);
-				if (f < 0.0f) f = 0.0f;
-				if (f >= (float)sd->numframes)
-					f = (sd->flags & 1) ? fmodf(f, (float)sd->numframes) : (float)(sd->numframes - 1);
-			}
-
-			float animLive[3][4], animIdle[3][4], invAnimLive[3][4], vmBase[3][4];
-			if (EvalStudioBoneModelMatrix(hdr, curSeq, (int)f, anchorBone, animLive) &&
-			    EvalStudioBoneModelMatrix(hdr, 0, 0, anchorBone, animIdle) &&
-			    Mat3x4_Inv(animLive, invAnimLive))
-			{
-				Mat3x4_Mul(bvLive, invAnimLive, vmBase);
-				Mat3x4_Mul(vmBase, animIdle, bvIdle);
-			}
-		}
-	}
+	Mat3x4_Mul(mv3x4, boneWorldMat, bvIdle);
 
 	float dBone = -bvIdle[2][3];
-	if (dBone < 1.0f || dBone > 1000.0f || !isfinite(dBone))
+	if (dBone < 2.0f || dBone > 600.0f || !isfinite(dBone))
 		return false;
 
-	// Position hologram slightly closer to camera than the bone center so it floats cleanly beside the gun
-	// while still allowing barrel/hand/mag geometry to occlude it in 3D during draw/reload/inspect!
 	float dTarget = dBone * 0.88f;
 	if (dTarget < 3.0f) dTarget = 3.0f;
 	if (dTarget > 300.0f) dTarget = 300.0f;
 
 	float ndcX = 0.34f, ndcY = -0.39f, halfFracW = 0.150f;
-	GetWeaponBasePlacement(entry.weaponId, entry.isRightHand, ndcX, ndcY, halfFracW);
+	GetWeaponBasePlacement(entry.weaponId, entry.isKnife, entry.isRightHand, ndcX, ndcY, halfFracW);
 
 	float px = projMat[0];
 	float py = projMat[5];
@@ -743,7 +866,6 @@ static bool CalibrateCacheEntry(
 		-dTarget
 	);
 
-	// True metric 2:1 half-extents (zero aspect stretching on 16:9 / 4:3 / 21:9!)
 	float hw = halfFracW * dTarget / px;
 	float hh = hw * ((float)HOLO_TEX_H / (float)HOLO_TEX_W);
 
@@ -759,8 +881,7 @@ static bool CalibrateCacheEntry(
 	entry.baseHW      = hw;
 	entry.baseHH      = hh;
 	entry.scaleUnit   = hw * 0.14f;
-	entry.idleRefined = isIdleNow;
-	entry.valid       = true;
+	entry.idleRefined = true;
 	return true;
 }
 
@@ -775,6 +896,7 @@ void ValorantHolo_RegisterCVars(cvar_t* (*pfnReg)(const char*, const char*, int)
 	vh_holo_hide_bottom = pfnReg("vh_holo_hide_bottom", "1",    FCVAR_ARCHIVE);
 	vh_holo_depth_test  = pfnReg("vh_holo_depth_test",  "1",    FCVAR_ARCHIVE);
 	vh_holo_follow_mode = pfnReg("vh_holo_follow_mode", "0",    FCVAR_ARCHIVE);
+	vh_holo_knife_mode  = pfnReg("vh_holo_knife_mode",  "3",    FCVAR_ARCHIVE);
 	vh_holo_scale       = pfnReg("vh_holo_scale",       "1.0",  FCVAR_ARCHIVE);
 	vh_holo_alpha       = pfnReg("vh_holo_alpha",       "0.96", FCVAR_ARCHIVE);
 	vh_holo_offset_x    = pfnReg("vh_holo_offset_x",    "0.0",  FCVAR_ARCHIVE);
@@ -823,13 +945,18 @@ static bool EnsureHoloFBO(void)
 	glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prevDrawFBO);
 	glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &prevReadFBO);
 
+	unsigned char* zeroBuf = (unsigned char*)calloc(HOLO_TEX_W * HOLO_TEX_H * 4, 1);
+
 	glGenTextures(1, &s_uiHoloTex);
 	glBindTexture(GL_TEXTURE_2D, s_uiHoloTex);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, HOLO_TEX_W, HOLO_TEX_H, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, HOLO_TEX_W, HOLO_TEX_H, 0, GL_RGBA, GL_UNSIGNED_BYTE, zeroBuf);
+
+	if (zeroBuf)
+		free(zeroBuf);
 
 	pfnGenFramebuffers(1, &s_uiHoloFBO);
 	pfnBindFramebuffer(GL_FRAMEBUFFER, s_uiHoloFBO);
@@ -858,6 +985,7 @@ void ValorantHolo_Init(void)
 	memset(&s_HoloFrame, 0, sizeof(s_HoloFrame));
 	memset(s_ModelCache, 0, sizeof(s_ModelCache));
 	s_ModelCacheCount = 0;
+	s_ModelCacheNextSlot = 0;
 	s_bSmoothedUpInit = false;
 	memset(&s_LastKey, 0, sizeof(s_LastKey));
 }
@@ -865,15 +993,18 @@ void ValorantHolo_Init(void)
 void ValorantHolo_VidInit(void)
 {
 	DestroyHoloFBO();
+	DestroyHoloFontAtlas();
 	memset(&s_HoloFrame, 0, sizeof(s_HoloFrame));
 	memset(s_ModelCache, 0, sizeof(s_ModelCache));
 	s_ModelCacheCount = 0;
+	s_ModelCacheNextSlot = 0;
 	s_bSmoothedUpInit = false;
 }
 
 void ValorantHolo_Shutdown(void)
 {
 	DestroyHoloFBO();
+	DestroyHoloFontAtlas();
 	memset(&s_HoloFrame, 0, sizeof(s_HoloFrame));
 }
 
@@ -919,7 +1050,6 @@ void ValorantHolo_CaptureFromStudioDrawPoints(void* pStudioRenderer, struct engi
 		return;
 
 	float curTime = gEngfuncs.GetClientTime();
-	// Only capture once per viewmodel render frame (skip extra submodels/hands after the first valid capture)
 	if (s_HoloFrame.valid && fabsf(curTime - s_flLastFrameMarker) < 0.0001f && s_iRenderedSeqCounter != s_iCaptureSeqCounter)
 		return;
 
@@ -932,48 +1062,76 @@ void ValorantHolo_CaptureFromStudioDrawPoints(void* pStudioRenderer, struct engi
 	if (fabsf(proj[11] + 1.0f) > 0.05f || fabsf(proj[15]) > 0.05f || proj[0] < 0.05f || proj[5] < 0.05f)
 		return;
 
-	float (*boneMat)[3][4] = (float (*)[3][4])pEngineStudio->StudioGetBoneTransform();
-	if (!boneMat || IsBadReadPtr(boneMat, (size_t)hdr->numbones * sizeof(float[3][4])))
-		return;
-
+	const char* mdlName = pViewModel->model->name;
+	int wpnId = g_HUDState.weaponId;
+	bool isKnife = IsKnifeModelOrWeapon(wpnId, mdlName);
 	bool isRightHand = IsRightHandEnabled();
 	float aspect = proj[5] / proj[0];
 	int aspectKey = (int)(aspect * 100.0f + 0.5f);
-	int wpnId = g_HUDState.weaponId;
-	const char* mdlName = pViewModel->model->name;
+	int knifeMode = isKnife ? GetKnifeMode() : 0;
 
-	int cacheIdx = FindOrCreateModelCache(mdlName, wpnId, isRightHand, aspectKey);
+	// Always save valid projection/viewport first so view-space static/pre-calibration fallback works immediately!
+	int cacheIdx = FindOrCreateModelCache(mdlName, wpnId, isKnife, isRightHand, aspectKey, knifeMode);
 	HoloModelCacheEntry& entry = s_ModelCache[cacheIdx];
 
-	int anchorBone = (entry.anchorBone >= 0 && entry.anchorBone < hdr->numbones)
-		? entry.anchorBone
-		: PickAnchorBone(hdr);
-
-	bool isIdleNow = IsIdleSequence(hdr, pViewModel->curstate.sequence);
-
-	// Calibrate on first sight (even mid-draw!) and refine once when a calm idle frame is observed
-	if (!entry.valid || (!entry.idleRefined && isIdleNow))
-	{
-		if (!CalibrateCacheEntry(entry, hdr, pViewModel, anchorBone, boneMat[anchorBone], mv, proj, isIdleNow))
-		{
-			if (!entry.valid)
-				return;
-		}
-	}
-
 	s_HoloFrame.valid = true;
+	s_HoloFrame.hasBone = false;
+	s_HoloFrame.isKnife = isKnife;
 	s_HoloFrame.captureTime = curTime;
 	s_HoloFrame.cacheIdx = cacheIdx;
-	s_HoloFrame.anchorBone = entry.anchorBone;
+	s_HoloFrame.weaponId = wpnId;
 	s_HoloFrame.isRightHand = isRightHand;
 	memcpy(s_HoloFrame.projMat, proj, sizeof(proj));
 	memcpy(s_HoloFrame.mvMat, mv, sizeof(mv));
 	glGetDoublev(GL_DEPTH_RANGE, s_HoloFrame.depthRange);
 	glGetIntegerv(GL_VIEWPORT, s_HoloFrame.viewport);
-	memcpy(s_HoloFrame.boneMat, boneMat[entry.anchorBone], sizeof(s_HoloFrame.boneMat));
-
 	s_flLastFrameMarker = curTime;
 	s_iCaptureSeqCounter++;
+
+	// Knife Mode 3 = Static HUD-locked view-space (never flies off-screen during inspect!)
+	if (isKnife && knifeMode == 3)
+		return;
+
+	float (*boneMat)[3][4] = (float (*)[3][4])pEngineStudio->StudioGetBoneTransform();
+	if (!boneMat || IsBadReadPtr(boneMat, (size_t)hdr->numbones * sizeof(float[3][4])))
+		return;
+
+	if (entry.idleSeq < 0 || entry.idleSeq >= hdr->numseq)
+		entry.idleSeq = FindIdleSequence(hdr);
+
+	int anchorBone = (entry.anchorBone >= 0 && entry.anchorBone < hdr->numbones)
+		? entry.anchorBone
+		: PickAnchorBone(hdr, wpnId, mdlName, knifeMode);
+	entry.anchorBone = anchorBone;
+
+	int curSeq = pViewModel->curstate.sequence;
+	bool isIdleNow = IsIdleSequence(hdr, curSeq, entry.idleSeq);
+	bool notBlending = (pViewModel->latched.prevsequence == curSeq) ||
+	                   (pViewModel->curstate.animtime > 0.0f && (curTime - pViewModel->curstate.animtime) >= 0.25f);
+
+	// Only snap-lock bone calibration on a genuinely settled calm idle pose (3 consecutive frames)!
+	// Never lock onto a spinning draw/deploy or draw->idle blend frame!
+	if (!entry.idleRefined)
+	{
+		if (isIdleNow && notBlending)
+		{
+			entry.settledIdleFrames++;
+			if (entry.settledIdleFrames >= 3)
+			{
+				CalibrateFromSettledIdle(entry, anchorBone, boneMat[anchorBone], mv, proj);
+			}
+		}
+		else
+		{
+			entry.settledIdleFrames = 0;
+		}
+	}
+
+	if (entry.idleRefined)
+	{
+		memcpy(s_HoloFrame.boneMat, boneMat[anchorBone], sizeof(s_HoloFrame.boneMat));
+		s_HoloFrame.hasBone = true;
+	}
 }
 
 // =========================================================================
@@ -991,7 +1149,6 @@ static void DrawShadowText(ImDrawList* dl, ImFont* font, float size, ImVec2 pos,
 
 static void DrawBulletIcon(ImDrawList* dl, float x, float y, float h, ImU32 col)
 {
-	// Sharp thin vertical bullet silhouette matching CS2/esports screenshot
 	float w = h * 0.30f;
 	float tipH = h * 0.34f;
 	float cx = x + w * 0.5f;
@@ -999,11 +1156,9 @@ static void DrawBulletIcon(ImDrawList* dl, float x, float y, float h, ImU32 col)
 	float bot = y + h;
 	ImU32 sh = IM_COL32(0, 0, 0, 145);
 
-	// Shadow
 	dl->AddTriangleFilled(ImVec2(cx + 1.5f, y + 1.5f), ImVec2(x + 1.5f, bodyTop + 1.5f), ImVec2(x + w + 1.5f, bodyTop + 1.5f), sh);
 	dl->AddRectFilled(ImVec2(x + 1.5f, bodyTop + 1.5f), ImVec2(x + w + 1.5f, bot + 1.5f), sh);
 
-	// Bullet tip + casing body + rim notch
 	dl->AddTriangleFilled(ImVec2(cx, y), ImVec2(x, bodyTop), ImVec2(x + w, bodyTop), col);
 	dl->AddRectFilled(ImVec2(x, bodyTop), ImVec2(x + w, bot - 4.0f), col);
 	dl->AddRectFilled(ImVec2(x - 1.0f, bot - 2.5f), ImVec2(x + w + 1.0f, bot), col);
@@ -1025,13 +1180,6 @@ static void DrawShieldIcon(ImDrawList* dl, float cx, float cy, float w, float h,
 	float top = cy - h * 0.5f;
 	float mid = cy + h * 0.08f;
 	float bot = cy + h * 0.5f;
-	ImVec2 pts[5] = {
-		ImVec2(cx, top),
-		ImVec2(cx + hw, top + h * 0.16f),
-		ImVec2(cx + hw * 0.82f, mid),
-		ImVec2(cx, bot),
-		ImVec2(cx - hw * 0.82f, mid)
-	};
 	ImVec2 ptsL[6] = {
 		ImVec2(cx, top),
 		ImVec2(cx + hw, top + h * 0.16f),
@@ -1042,7 +1190,6 @@ static void DrawShieldIcon(ImDrawList* dl, float cx, float cy, float w, float h,
 	};
 	ImVec2 shPts[6];
 	for (int i = 0; i < 6; ++i) shPts[i] = ImVec2(ptsL[i].x + 1.5f, ptsL[i].y + 1.5f);
-	(void)pts;
 
 	if (filled)
 	{
@@ -1067,11 +1214,11 @@ static void RenderImDrawListPremultiplied(ImDrawList* dl, float w, float h)
 	glDisable(GL_LIGHTING);
 	glDisable(GL_FOG);
 	glDisable(GL_ALPHA_TEST);
+	glDisable(GL_DITHER);
 	glEnable(GL_SCISSOR_TEST);
 	glEnable(GL_TEXTURE_2D);
 	glEnable(GL_BLEND);
 
-	// Exact premultiplied alpha output for transparent offscreen FBO (zero dark fringes!)
 	if (pfnBlendFuncSeparate)
 		pfnBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
 	else
@@ -1130,11 +1277,8 @@ void ValorantHolo_UpdateTexture(float curTime)
 	ImGuiContext* ctx = ImGui::GetCurrentContext();
 	if (!ctx)
 		return;
-	ImFontAtlas* atlas = ImGui::GetIO().Fonts;
-	if (!atlas || atlas->TexID == (ImTextureID)0)
-		return;
 
-	if (!EnsureHoloFBO())
+	if (!EnsureHoloFontAtlas() || !EnsureHoloFBO())
 		return;
 
 	bool showAmmo  = (!vh_holo_show_ammo  || vh_holo_show_ammo->value  > 0.0f);
@@ -1156,7 +1300,6 @@ void ValorantHolo_UpdateTexture(float curTime)
 	int spd     = (int)(g_HUDState.speed2D + 0.5f);
 	int keys    = g_HUDState.moveKeys;
 	int wpnId   = g_HUDState.weaponId;
-	void* fontTex = (void*)(intptr_t)atlas->TexID;
 
 	if (s_bTexReady && s_LastKey.valid &&
 	    s_LastKey.clip == clip &&
@@ -1167,7 +1310,7 @@ void ValorantHolo_UpdateTexture(float curTime)
 	    s_LastKey.moveKeys == keys &&
 	    s_LastKey.weaponId == wpnId &&
 	    s_LastKey.maskFlags == maskFlags &&
-	    s_LastKey.fontTexId == fontTex)
+	    s_LastKey.fontTexId == s_uiHoloFontTex)
 	{
 		return;
 	}
@@ -1180,38 +1323,48 @@ void ValorantHolo_UpdateTexture(float curTime)
 	s_LastKey.moveKeys = keys;
 	s_LastKey.weaponId = wpnId;
 	s_LastKey.maskFlags = maskFlags;
-	s_LastKey.fontTexId = fontTex;
+	s_LastKey.fontTexId = s_uiHoloFontTex;
 	s_LastKey.valid = true;
 
-	ImFont* fClip  = g_pFontHoloClip    ? g_pFontHoloClip    : ImGui::GetFont();
-	ImFont* fRsv   = g_pFontHoloReserve ? g_pFontHoloReserve : fClip;
-	ImFont* fStat  = g_pFontHoloStat    ? g_pFontHoloStat    : fRsv;
-	ImFont* fLabel = g_pFontHoloLabel   ? g_pFontHoloLabel   : fStat;
+	ImFont* fClip  = s_pHoloFontClip;
+	ImFont* fRsv   = s_pHoloFontReserve;
+	ImFont* fStat  = s_pHoloFontStat;
+	ImFont* fLabel = s_pHoloFontLabel;
 
 	const float szClip  = fClip->FontSize;
 	const float szRsv   = fRsv->FontSize;
 	const float szStat  = fStat->FontSize;
 	const float szLabel = fLabel->FontSize;
 
-	ImDrawList dl(ImGui::GetDrawListSharedData());
+	ImDrawListSharedData* sharedData = ImGui::GetDrawListSharedData();
+	ImFont* prevShFont = sharedData->Font;
+	float prevShFontSize = sharedData->FontSize;
+	ImVec2 prevWhiteUv = sharedData->TexUvWhitePixel;
+	const ImVec4* prevLinesUv = sharedData->TexUvLines;
+
+	sharedData->Font = fLabel;
+	sharedData->FontSize = szLabel;
+	sharedData->TexUvWhitePixel = s_pHoloAtlas->TexUvWhitePixel;
+	sharedData->TexUvLines = s_pHoloAtlas->TexUvLines;
+
+	ImDrawList dl(sharedData);
 	dl._ResetForNewFrame();
-	dl.PushTextureID(atlas->TexID);
+	dl.PushTextureID((ImTextureID)(intptr_t)s_uiHoloFontTex);
 	dl.PushClipRect(ImVec2(0.0f, 0.0f), ImVec2((float)HOLO_TEX_W, (float)HOLO_TEX_H), false);
 
-	// Pure strict esports colors — crisp white, steel-gray, subtle coral low-alert, amber WASD active (NO neon!)
 	const ImU32 colWhite  = IM_COL32(252, 253, 255, 255);
 	const ImU32 colSoft   = IM_COL32(215, 220, 228, 215);
 	const ImU32 colDim    = IM_COL32(205, 210, 218, 138);
 	const ImU32 colTrack  = IM_COL32(255, 255, 255, 48);
-	const ImU32 colKeyOn  = IM_COL32(248, 204, 62, 255);   // Sharp esports yellow (exact screenshot feel)
-	const ImU32 colAlert  = IM_COL32(255, 86, 76, 255);    // Clean tactical coral-red for low HP / low clip
+	const ImU32 colKeyOn  = IM_COL32(248, 204, 62, 255);
+	const ImU32 colAlert  = IM_COL32(255, 86, 76, 255);
 	const ImU32 colCross  = (lowAlert && hp <= 30) ? colAlert : IM_COL32(236, 114, 108, 255);
 
 	const float leftColX  = 46.0f;
 	const float rightColX = 286.0f;
 	const float colBarW   = 196.0f;
 
-	// 1) AMMO ROW (top-left huge clip + thin '/ reserve' + sharp bullet icon)
+	// 1) AMMO ROW
 	if (showAmmo && clip >= 0)
 	{
 		int maxClip = GetWeaponMaxClip(wpnId);
@@ -1240,7 +1393,7 @@ void ValorantHolo_UpdateTexture(float curTime)
 		}
 	}
 
-	// 2) HP ROW (+ 100 + thin crisp accent bar underneath)
+	// 2) HP ROW
 	const float statY = 148.0f;
 	if (showHP)
 	{
@@ -1262,7 +1415,7 @@ void ValorantHolo_UpdateTexture(float curTime)
 			dl.AddRectFilled(ImVec2(leftColX + 12.0f, barY), ImVec2(leftColX + 12.0f + colBarW * frac, barY + 3.0f), isLowHP ? colAlert : colWhite);
 	}
 
-	// 3) ARMOR ROW (shield icon + 100 + thin crisp underline bar)
+	// 3) ARMOR ROW
 	if (showArmor)
 	{
 		char armBuf[16];
@@ -1282,7 +1435,7 @@ void ValorantHolo_UpdateTexture(float curTime)
 			dl.AddRectFilled(ImVec2(rightColX + 4.0f, barY), ImVec2(rightColX + 4.0f + armBarW * frac, barY + 3.0f), colWhite);
 	}
 
-	// 4) WASD KEYSTROKE INDICATOR (bottom-left, centered under HP bar)
+	// 4) WASD KEYSTROKE INDICATOR
 	if (showWASD)
 	{
 		const float cx = leftColX + 12.0f + colBarW * 0.50f;
@@ -1310,30 +1463,41 @@ void ValorantHolo_UpdateTexture(float curTime)
 		drawKey("D", cx + stepX, rowASDY, dOn);
 	}
 
-	// 5) SPEED ROW (bottom-right: SPD 141)
+	// 5) SPEED ROW
 	if (showSPD)
 	{
 		char spdNum[16];
 		snprintf(spdNum, sizeof(spdNum), "%d", spd);
 		const float spdY = 214.0f;
 		DrawShadowText(&dl, fLabel, szLabel, ImVec2(rightColX + 4.0f, spdY), colSoft, "SPD", 0.55f);
-		ImVec2 lblSz = fLabel->CalcTextSizeA(szLabel, 1000.0f, 0.0f, "SPD ");
-		DrawShadowText(&dl, fLabel, szLabel, ImVec2(rightColX + 4.0f + lblSz.x + 4.0f, spdY), colWhite, spdNum, 0.62f);
+		ImVec2 lblSz = fLabel->CalcTextSizeA(szLabel, 1000.0f, 0.0f, "SPD");
+		DrawShadowText(&dl, fLabel, szLabel, ImVec2(rightColX + 4.0f + lblSz.x + 12.0f, spdY), colWhite, spdNum, 0.62f);
 	}
 
 	dl.PopClipRect();
 	dl.PopTextureID();
 
-	// Save full GL state before rendering into our standalone 640x320 FBO
+	sharedData->Font = prevShFont;
+	sharedData->FontSize = prevShFontSize;
+	sharedData->TexUvWhitePixel = prevWhiteUv;
+	sharedData->TexUvLines = prevLinesUv;
+
+	// Save full GL state including VBO/EBO bindings!
 	GLint prevDrawFBO = 0, prevReadFBO = 0, prevProg = 0, prevActiveTex = GL_TEXTURE0, prevTex = 0;
+	GLint prevArrayBuf = 0, prevElemBuf = 0;
 	GLint prevViewport[4] = { 0 };
 	glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prevDrawFBO);
 	glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &prevReadFBO);
 	glGetIntegerv(GL_CURRENT_PROGRAM, &prevProg);
 	glGetIntegerv(GL_ACTIVE_TEXTURE, &prevActiveTex);
 	glGetIntegerv(GL_VIEWPORT, prevViewport);
+	if (pfnBindBuffer)
+	{
+		glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &prevArrayBuf);
+		glGetIntegerv(GL_ELEMENT_ARRAY_BUFFER_BINDING, &prevElemBuf);
+	}
 
-	glPushAttrib(GL_ENABLE_BIT | GL_COLOR_BUFFER_BIT | GL_SCISSOR_BIT | GL_TEXTURE_BIT | GL_POLYGON_BIT | GL_CURRENT_BIT);
+	glPushAttrib(GL_ENABLE_BIT | GL_COLOR_BUFFER_BIT | GL_SCISSOR_BIT | GL_TEXTURE_BIT | GL_POLYGON_BIT | GL_CURRENT_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
 	glMatrixMode(GL_PROJECTION);
 	glPushMatrix();
 	glMatrixMode(GL_MODELVIEW);
@@ -1343,15 +1507,29 @@ void ValorantHolo_UpdateTexture(float curTime)
 		pfnUseProgram(0);
 	if (pfnActiveTexture)
 		pfnActiveTexture(GL_TEXTURE0);
+	if (pfnBindBuffer)
+	{
+		pfnBindBuffer(GL_ARRAY_BUFFER, 0);
+		pfnBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+	}
 	glGetIntegerv(GL_TEXTURE_BINDING_2D, &prevTex);
 
 	pfnBindFramebuffer(GL_FRAMEBUFFER, s_uiHoloFBO);
 	glViewport(0, 0, HOLO_TEX_W, HOLO_TEX_H);
+
+	// Guaranteed full RGBA clear — immune to prior scissor/colormask/stencil/dither/blend state!
+	glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
 	glDisable(GL_SCISSOR_TEST);
+	glDisable(GL_STENCIL_TEST);
+	glDisable(GL_DEPTH_TEST);
+	glDisable(GL_ALPHA_TEST);
+	glDisable(GL_DITHER);
+	glDisable(GL_BLEND);
 	glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
 	glClear(GL_COLOR_BUFFER_BIT);
 
 	RenderImDrawListPremultiplied(&dl, (float)HOLO_TEX_W, (float)HOLO_TEX_H);
+	glFlush();
 
 	// Restore GL state cleanly
 	glBindTexture(GL_TEXTURE_2D, (GLuint)prevTex);
@@ -1370,6 +1548,11 @@ void ValorantHolo_UpdateTexture(float curTime)
 	glPopMatrix();
 	glPopAttrib();
 
+	if (pfnBindBuffer)
+	{
+		if (prevArrayBuf != 0) pfnBindBuffer(GL_ARRAY_BUFFER, (GLuint)prevArrayBuf);
+		if (prevElemBuf != 0)  pfnBindBuffer(GL_ELEMENT_ARRAY_BUFFER, (GLuint)prevElemBuf);
+	}
 	if (pfnActiveTexture && prevActiveTex != GL_TEXTURE0)
 		pfnActiveTexture((GLenum)prevActiveTex);
 	if (pfnUseProgram && prevProg != 0)
@@ -1391,7 +1574,7 @@ extern "C" __declspec(dllexport) void ValorantHolo_Render3D(void)
 		return;
 
 	float curTime = gEngfuncs.GetClientTime();
-	if (curTime - s_HoloFrame.captureTime > 0.20f)
+	if (curTime - s_HoloFrame.captureTime > 0.25f)
 		return;
 
 	const HoloModelCacheEntry& entry = s_ModelCache[s_HoloFrame.cacheIdx];
@@ -1400,57 +1583,92 @@ extern "C" __declspec(dllexport) void ValorantHolo_Render3D(void)
 
 	EnsureHoloGLProcs();
 
-	float mv3x4[3][4], bvLive[3][4];
-	GLMat4_To_3x4(s_HoloFrame.mvMat, mv3x4);
-	Mat3x4_Mul(mv3x4, s_HoloFrame.boneMat, bvLive);
+	bool useBoneFrame = s_HoloFrame.hasBone && entry.idleRefined &&
+	                    !(s_HoloFrame.isKnife && GetKnifeMode() == 3);
 
-	Vec3 center = Mat3x4_MulPoint(bvLive, entry.localCenter);
-	Vec3 right  = VNorm(Mat3x4_MulVec(bvLive, entry.localRight));
-	Vec3 up     = VNorm(Mat3x4_MulVec(bvLive, entry.localUp));
-	Vec3 fwd    = VNorm(Mat3x4_MulVec(bvLive, entry.localFwd));
+	Vec3 center, right, up, fwd;
+	float baseHW, baseHH, scaleUnit;
 
-	if (VLen(right) < 0.1f || VLen(up) < 0.1f)
-		return;
-
-	// Re-orthonormalize safely (preserve handedness so text never mirrors on cl_righthand 0!)
-	fwd = VNorm(VCross(right, up));
-	up  = VNorm(VCross(fwd, right));
-	if (VLen(fwd) < 0.1f || VLen(up) < 0.1f)
-		return;
-
-	// Optional follow_mode == 1: gently damp extreme roll during reload flips; default 0 = pure 1:1 rigid!
-	int followMode = vh_holo_follow_mode ? (int)vh_holo_follow_mode->value : 0;
-	if (followMode == 1)
+	if (useBoneFrame)
 	{
-		float dt = curTime - s_flLastRenderTime;
-		if (dt < 0.0f || dt > 0.2f) dt = 0.016f;
-		s_flLastRenderTime = curTime;
-		Vec3 targetUp = VAdd(VScale(up, 0.35f), VScale(V3(0.0f, 1.0f, 0.0f), 0.65f));
-		if (!s_bSmoothedUpInit)
+		float mv3x4[3][4], bvLive[3][4];
+		GLMat4_To_3x4(s_HoloFrame.mvMat, mv3x4);
+		Mat3x4_Mul(mv3x4, s_HoloFrame.boneMat, bvLive);
+
+		center = Mat3x4_MulPoint(bvLive, entry.localCenter);
+		right  = VNorm(Mat3x4_MulVec(bvLive, entry.localRight));
+		up     = VNorm(Mat3x4_MulVec(bvLive, entry.localUp));
+		fwd    = VNorm(Mat3x4_MulVec(bvLive, entry.localFwd));
+
+		if (VLen(right) < 0.1f || VLen(up) < 0.1f)
+			useBoneFrame = false;
+		else
 		{
-			s_SmoothedUp = VNorm(targetUp);
-			s_bSmoothedUpInit = true;
+			fwd = VNorm(VCross(right, up));
+			up  = VNorm(VCross(fwd, right));
+			if (VLen(fwd) < 0.1f || VLen(up) < 0.1f)
+				useBoneFrame = false;
+		}
+		baseHW = entry.baseHW;
+		baseHH = entry.baseHH;
+		scaleUnit = entry.scaleUnit;
+	}
+
+	if (useBoneFrame)
+	{
+		// Optional follow_mode == 1: gently damp extreme roll during reload flips; default 0 = rigid 1:1
+		int followMode = vh_holo_follow_mode ? (int)vh_holo_follow_mode->value : 0;
+		if (followMode == 1)
+		{
+			float dt = curTime - s_flLastRenderTime;
+			if (dt < 0.0f || dt > 0.2f) dt = 0.016f;
+			s_flLastRenderTime = curTime;
+			Vec3 targetUp = VAdd(VScale(up, 0.35f), VScale(V3(0.0f, 1.0f, 0.0f), 0.65f));
+			if (!s_bSmoothedUpInit)
+			{
+				s_SmoothedUp = VNorm(targetUp);
+				s_bSmoothedUpInit = true;
+			}
+			else
+			{
+				float k = 1.0f - expf(-12.0f * dt);
+				s_SmoothedUp = VNorm(VAdd(VScale(s_SmoothedUp, 1.0f - k), VScale(VNorm(targetUp), k)));
+			}
+			Vec3 rNew = VNorm(VCross(s_SmoothedUp, fwd));
+			if (VLen(rNew) > 0.1f)
+			{
+				right = rNew;
+				up = VNorm(VCross(fwd, right));
+			}
 		}
 		else
 		{
-			float k = 1.0f - expf(-12.0f * dt);
-			s_SmoothedUp = VNorm(VAdd(VScale(s_SmoothedUp, 1.0f - k), VScale(VNorm(targetUp), k)));
-		}
-		// Keep forward axis locked to gun, soften roll around forward axis
-		Vec3 rNew = VNorm(VCross(s_SmoothedUp, fwd));
-		if (VLen(rNew) > 0.1f)
-		{
-			right = rNew;
-			up = VNorm(VCross(fwd, right));
+			s_bSmoothedUpInit = false;
+			s_flLastRenderTime = curTime;
 		}
 	}
 	else
 	{
+		// Static HUD-locked view-space fallback (for knife mode 3 OR first-draw frames before calm idle!)
+		float px = s_HoloFrame.projMat[0];
+		float py = s_HoloFrame.projMat[5];
+		if (px < 0.05f || py < 0.05f)
+			return;
+		float dTarget = 22.0f;
+		float ndcX = 0.34f, ndcY = -0.39f, halfFracW = 0.150f;
+		GetWeaponBasePlacement(s_HoloFrame.weaponId, s_HoloFrame.isKnife, s_HoloFrame.isRightHand, ndcX, ndcY, halfFracW);
+
+		center = V3(ndcX * dTarget / px, ndcY * dTarget / py, -dTarget);
+		right  = V3(1.0f, 0.0f, 0.0f);
+		up     = V3(0.0f, 1.0f, 0.0f);
+		fwd    = V3(0.0f, 0.0f, 1.0f);
+		baseHW = halfFracW * dTarget / px;
+		baseHH = baseHW * ((float)HOLO_TEX_H / (float)HOLO_TEX_W);
+		scaleUnit = baseHW * 0.14f;
 		s_bSmoothedUpInit = false;
 		s_flLastRenderTime = curTime;
 	}
 
-	// Apply live Master Menu position & tilt sliders
 	float userScale = vh_holo_scale ? vh_holo_scale->value : 1.0f;
 	if (userScale < 0.4f) userScale = 0.4f;
 	if (userScale > 2.5f) userScale = 2.5f;
@@ -1466,9 +1684,9 @@ extern "C" __declspec(dllexport) void ValorantHolo_Render3D(void)
 	float tiltYawDeg   = (vh_holo_tilt_yaw   ? vh_holo_tilt_yaw->value   : 18.0f) * sign;
 	float tiltPitchDeg = (vh_holo_tilt_pitch ? vh_holo_tilt_pitch->value : -4.0f);
 
-	center = VAdd(center, VScale(right, offX * entry.scaleUnit));
-	center = VAdd(center, VScale(up,    offZ * entry.scaleUnit));
-	center = VAdd(center, VScale(fwd,   offY * entry.scaleUnit));
+	center = VAdd(center, VScale(right, offX * scaleUnit));
+	center = VAdd(center, VScale(up,    offZ * scaleUnit));
+	center = VAdd(center, VScale(fwd,   offY * scaleUnit));
 
 	float yawRad = tiltYawDeg * (float)(M_PI / 180.0);
 	float pitchRad = tiltPitchDeg * (float)(M_PI / 180.0);
@@ -1477,16 +1695,16 @@ extern "C" __declspec(dllexport) void ValorantHolo_Render3D(void)
 	up    = RotateAroundAxis(up,    right, pitchRad);
 	fwd   = RotateAroundAxis(fwd,   right, pitchRad);
 
-	Vec3 uExt = VScale(right, entry.baseHW * userScale);
-	Vec3 vExt = VScale(up,    entry.baseHH * userScale);
+	Vec3 uExt = VScale(right, baseHW * userScale);
+	Vec3 vExt = VScale(up,    baseHH * userScale);
 
 	Vec3 tl = VAdd(VSub(center, uExt), vExt);
 	Vec3 tr = VAdd(VAdd(center, uExt), vExt);
 	Vec3 br = VSub(VAdd(center, uExt), vExt);
 	Vec3 bl = VSub(VSub(center, uExt), vExt);
 
-	// Save GL state completely (preserves world_mod's stencil 0x08 mask & active shaders!)
 	GLint prevProg = 0, prevActiveTex = GL_TEXTURE0, prevTex = 0, prevMatrixMode = GL_MODELVIEW;
+	GLint prevArrayBuf = 0, prevElemBuf = 0;
 	GLint prevViewport[4] = { 0 };
 	GLdouble prevDepthRange[2] = { 0.0, 1.0 };
 
@@ -1495,6 +1713,11 @@ extern "C" __declspec(dllexport) void ValorantHolo_Render3D(void)
 	glGetIntegerv(GL_MATRIX_MODE, &prevMatrixMode);
 	glGetIntegerv(GL_VIEWPORT, prevViewport);
 	glGetDoublev(GL_DEPTH_RANGE, prevDepthRange);
+	if (pfnBindBuffer)
+	{
+		glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &prevArrayBuf);
+		glGetIntegerv(GL_ELEMENT_ARRAY_BUFFER_BINDING, &prevElemBuf);
+	}
 
 	glPushAttrib(GL_ENABLE_BIT | GL_DEPTH_BUFFER_BIT | GL_COLOR_BUFFER_BIT | GL_TEXTURE_BIT | GL_POLYGON_BIT | GL_CURRENT_BIT);
 
@@ -1502,6 +1725,11 @@ extern "C" __declspec(dllexport) void ValorantHolo_Render3D(void)
 		pfnUseProgram(0);
 	if (pfnActiveTexture)
 		pfnActiveTexture(GL_TEXTURE0);
+	if (pfnBindBuffer)
+	{
+		pfnBindBuffer(GL_ARRAY_BUFFER, 0);
+		pfnBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+	}
 	glGetIntegerv(GL_TEXTURE_BINDING_2D, &prevTex);
 
 	glViewport(s_HoloFrame.viewport[0], s_HoloFrame.viewport[1], s_HoloFrame.viewport[2], s_HoloFrame.viewport[3]);
@@ -1523,11 +1751,11 @@ extern "C" __declspec(dllexport) void ValorantHolo_Render3D(void)
 	glEnable(GL_TEXTURE_2D);
 	glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
 
-	// Premultiplied alpha compositing — razor-sharp thin strokes, zero dark halos!
 	glEnable(GL_BLEND);
 	glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
 
-	bool depthTest = (!vh_holo_depth_test || vh_holo_depth_test->value > 0.0f);
+	// Only depth-test when attached to a bone; static view-space knife HUD stays cleanly on top
+	bool depthTest = useBoneFrame && (!vh_holo_depth_test || vh_holo_depth_test->value > 0.0f);
 	if (depthTest)
 	{
 		glEnable(GL_DEPTH_TEST);
@@ -1542,7 +1770,6 @@ extern "C" __declspec(dllexport) void ValorantHolo_Render3D(void)
 	glBindTexture(GL_TEXTURE_2D, s_uiHoloTex);
 	glColor4f(userAlpha, userAlpha, userAlpha, userAlpha);
 
-	// OpenGL FBO y=0 is bottom while ImGui y=0 is top -> top of UI is v=1.0, bottom is v=0.0
 	glBegin(GL_QUADS);
 		glTexCoord2f(0.0f, 1.0f); glVertex3f(tl.x, tl.y, tl.z);
 		glTexCoord2f(1.0f, 1.0f); glVertex3f(tr.x, tr.y, tr.z);
@@ -1550,7 +1777,6 @@ extern "C" __declspec(dllexport) void ValorantHolo_Render3D(void)
 		glTexCoord2f(0.0f, 0.0f); glVertex3f(bl.x, bl.y, bl.z);
 	glEnd();
 
-	// Restore everything cleanly
 	glBindTexture(GL_TEXTURE_2D, (GLuint)prevTex);
 	glMatrixMode(GL_MODELVIEW);
 	glPopMatrix();
@@ -1561,6 +1787,11 @@ extern "C" __declspec(dllexport) void ValorantHolo_Render3D(void)
 	glDepthRange(prevDepthRange[0], prevDepthRange[1]);
 	glViewport(prevViewport[0], prevViewport[1], prevViewport[2], prevViewport[3]);
 	glMatrixMode(prevMatrixMode);
+	if (pfnBindBuffer)
+	{
+		if (prevArrayBuf != 0) pfnBindBuffer(GL_ARRAY_BUFFER, (GLuint)prevArrayBuf);
+		if (prevElemBuf != 0)  pfnBindBuffer(GL_ELEMENT_ARRAY_BUFFER, (GLuint)prevElemBuf);
+	}
 	if (pfnActiveTexture && prevActiveTex != GL_TEXTURE0)
 		pfnActiveTexture((GLenum)prevActiveTex);
 	if (pfnUseProgram && prevProg != 0)
