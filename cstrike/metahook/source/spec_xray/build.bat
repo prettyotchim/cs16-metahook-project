@@ -36,7 +36,7 @@ if exist "%LOCAL_OUT%" del /f /q "%LOCAL_OUT%"
   -D "WIN32" -D "NDEBUG" -D "_WINDOWS" -D "_USRDLL" ^
   -D "IMGUI_IMPL_WIN32_DISABLE_GAMEPAD" ^
   -finput-charset=UTF-8 -fexec-charset=UTF-8 ^
-  "plugins.cpp" "spec_xray.cpp" "spec_xray_gui.cpp" ^
+  "plugins.cpp" "spec_xray.cpp" "spec_xray_gui.cpp" "zeus_fx.cpp" ^
   "imgui\imgui.cpp" "imgui\imgui_draw.cpp" "imgui\imgui_tables.cpp" "imgui\imgui_widgets.cpp" ^
   "imgui\imgui_impl_win32.cpp" "imgui\imgui_impl_opengl2.cpp" ^
   "%SDK%\include\HLSDK\common\interface.cpp"

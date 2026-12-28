@@ -13,6 +13,7 @@
 #include "imgui/imgui.h"
 #include "spec_xray.h"
 #include "plugins.h"
+#include "zeus_fx.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -270,6 +271,22 @@ void SpecXRay_DirectorMessage(int iSize, void *pbuf)
 	const unsigned char *data = (const unsigned char *)pbuf;
 	if (data[0] != 6) // DRC_CMD_MESSAGE
 		return;
+
+	// Intercept Zeus x27 Tag packets (ZEUS:S / ZEUS:N / ZEUS:F) cleanly
+	for (int zi = 1; zi <= iSize - 5; zi++)
+	{
+		if (memcmp(data + zi, "ZEUS:", 5) == 0)
+		{
+			char zbuf[192];
+			int rem = iSize - zi;
+			int copyLen = (rem < (int)sizeof(zbuf) - 1) ? rem : (int)sizeof(zbuf) - 1;
+			if (copyLen > 0)
+				memcpy(zbuf, data + zi, copyLen);
+			zbuf[copyLen] = '\0';
+			ZeusFX_DirectorMessage(zbuf);
+			return;
+		}
+	}
 
 	for (int i = 1; i <= iSize - 5; i++)
 	{
@@ -1559,6 +1576,7 @@ void SpecXRay_TxferPredictionData(struct clientdata_s *pcd)
 void SpecXRay_Reset(void)
 {
 	SpecXRay_ClearTransientModeState();
+	ZeusFX_Reset();
 	for (int i = 1; i < MAX_PLAYERS; i++)
 	{
 		g_Players[i].health = 100;
@@ -5766,6 +5784,9 @@ void SpecXRay_RenderInGameHUD(ImDrawList* drawList, int screenW, int screenH, fl
 
 	if (SpecXRay_IsEndScreenActive())
 		return;
+
+	// Render Zeus x27 Tag HUD (role pill, 6.0s stun bar, 3.0s reload/range bar, mini world stun bar)
+	ZeusFX_RenderHUD(drawList, screenW, screenH, scale, pFontSmall, pFontBoldSmall);
 
 	bool bLocalDead     = SpecXRay_IsLocalPlayerDead();
 	bool bNormalXRay    = !bLocalDead && (spec_xray && spec_xray->value > 0.0f);

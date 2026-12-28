@@ -198,6 +198,20 @@ public plugin_cfg()
 	set_task(1.2, "Task_PostMapSync", TASK_POST_MAP_SYNC);
 }
 
+stock bool:IsNoAutoBotMap()
+{
+	static bool:s_bChecked = false;
+	static bool:s_bResult = false;
+	if (!s_bChecked)
+	{
+		new szMap[32];
+		get_mapname(szMap, charsmax(szMap));
+		s_bResult = (containi(szMap, "bhop_winter_odyssey") != -1);
+		s_bChecked = true;
+	}
+	return s_bResult;
+}
+
 public Task_PostMapSync()
 {
 	g_bInitialized = true;
@@ -660,7 +674,13 @@ stock ApplyModeSettings(newMode, bool:bIsSwitch)
 			server_cmd("yb_camping_allowed 1");
 			server_cmd("yb_walking_allowed 1");
 			server_cmd("yb_preferred_personality ^"none^"");
-			if (cvar_exists("amx_bots_paused") && get_cvar_num("amx_bots_paused") > 0)
+			if (IsNoAutoBotMap() && !bIsSwitch)
+			{
+				server_cmd("yb_quota_mode normal");
+				server_cmd("yb_quota 0");
+				server_cmd("yb kickall");
+			}
+			else if (cvar_exists("amx_bots_paused") && get_cvar_num("amx_bots_paused") > 0)
 			{
 				server_cmd("yb_quota_mode normal");
 				server_cmd("yb_quota 0");

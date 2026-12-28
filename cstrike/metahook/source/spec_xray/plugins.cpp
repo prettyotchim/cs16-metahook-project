@@ -4,6 +4,7 @@
 #include "plugins.h"
 #include "spec_xray.h"
 #include "spec_xray_gui.h"
+#include "zeus_fx.h"
 #include <GL/gl.h>
 
 cl_exportfuncs_t gExportfuncs = { 0 };
@@ -356,6 +357,7 @@ void HUD_DrawTransparentTriangles(void)
 {
 	// Capture clean 3D OpenGL ModelView*Projection matrix once per frame for zero-overhead WorldToScreen
 	SpecXRay_CaptureViewProjMatrix();
+	ZeusFX_Draw3D();
 
 	if (gExportfuncs.HUD_DrawTransparentTriangles)
 		gExportfuncs.HUD_DrawTransparentTriangles();

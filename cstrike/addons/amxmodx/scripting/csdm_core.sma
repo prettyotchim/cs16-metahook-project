@@ -577,6 +577,24 @@ public CleanMapBarriers() {
     server_print("[CSDM] CleanMapBarriers: Removed %d barrier/wall entities on %s!", countRemoved, szMap);
 }
 
+stock bool:IsNoAutoBotMap()
+{
+    static bool:s_bChecked = false;
+    static bool:s_bResult = false;
+    if (!s_bChecked) {
+        new szMap[32];
+        get_mapname(szMap, charsmax(szMap));
+        s_bResult = (containi(szMap, "bhop_winter_odyssey") != -1);
+        s_bChecked = true;
+    }
+    return s_bResult;
+}
+
+stock bool:IsBhopOdysseyZeusActive()
+{
+    return (IsNoAutoBotMap() && GetGameMode() == 0);
+}
+
 public Task_CleanMap() {
     new gamemode = GetGameMode();
     new ent = -1;
@@ -608,7 +626,12 @@ public Task_CleanMap() {
     set_gamerules_int("CHalfLifeMultiplay", "m_iRoundTime", 99999);
     set_gamerules_int("CHalfLifeMultiplay", "m_iRoundTimeSecs", 99999);
     server_cmd("mp_freezetime 0");
-    if (g_pCvarBotsPaused && get_pcvar_num(g_pCvarBotsPaused) > 0) {
+    if (IsNoAutoBotMap()) {
+        server_cmd("yb_quota_mode normal");
+        if (cvar_exists("yb_quota")) set_cvar_num("yb_quota", 0);
+        server_cmd("yb_quota 0");
+        server_cmd("yb kickall");
+    } else if (g_pCvarBotsPaused && get_pcvar_num(g_pCvarBotsPaused) > 0) {
         server_cmd("yb_quota_mode normal");
         server_cmd("yb_quota 0");
     } else {
@@ -1207,6 +1230,20 @@ public OnPlayerSpawn_Post(id) {
         g_bProtected[id] = false;
         return;
     }
+
+    // На bhop_winter_odyssey в свободном режиме экипировкой и защитой управляет bhop_zeus_tag.amxx
+    if (IsBhopOdysseyZeusActive()) {
+        g_bProtected[id] = false;
+        DoCustomSpawn(id);
+        strip_user_weapons(id);
+        give_item(id, "weapon_knife");
+        if (is_user_bot(id)) {
+            cs_set_user_model(id, (cs_get_user_team(id) == CS_TEAM_CT) ? "gsg9" : "leet");
+        } else {
+            ApplyHumanCustomModel(id, cs_get_user_team(id));
+        }
+        return;
+    }
     
     // Синхронизация HUD-таймера раунда с временем карты при спавне
     if (!is_user_bot(id) && get_cvar_num("mp_timelimit") > 0) {
@@ -1271,6 +1308,7 @@ public OnPlayerSpawn_Post(id) {
 }
 
 public OnResetMaxSpeed_Post(id) {
+    if (IsBhopOdysseyZeusActive()) return;
     if (is_user_alive(id)) {
         if (pev(id, pev_maxspeed) <= 1.0) {
             set_pev(id, pev_maxspeed, 250.0);
@@ -1283,7 +1321,7 @@ public OnResetMaxSpeed_Post(id) {
 
 // Событие обновления оружия у игрока (стрельба, смена оружия)
 public Event_CurWeapon(id) {
-    if (!is_user_alive(id) || GetGameMode() != 0) return;
+    if (!is_user_alive(id) || GetGameMode() != 0 || IsBhopOdysseyZeusActive()) return;
     if (!g_pCvarInfiniteAmmo)
         g_pCvarInfiniteAmmo = get_cvar_pointer("mp_infinite_ammo");
     if (g_pCvarInfiniteAmmo && get_pcvar_num(g_pCvarInfiniteAmmo) >= 2)
@@ -2021,6 +2059,16 @@ public Cmd_BotAdd_Ext(id) {
     set_pcvar_num(g_pCvarBotsPaused, 0);
     if (GetGameMode() != 0) {
         return PLUGIN_CONTINUE;
+    }
+    if (IsNoAutoBotMap()) {
+        new botCount = 0, maxp = get_maxplayers();
+        for (new i = 1; i <= maxp; i++) {
+            if (is_user_connected(i) && is_user_bot(i)) botCount++;
+        }
+        new nextQ = botCount + 1;
+        if (cvar_exists("yb_quota")) set_cvar_num("yb_quota", nextQ);
+        server_cmd("yb_quota_mode normal^n");
+        server_cmd("yb_quota %d^n", nextQ);
     }
     server_cmd("yb add^n");
     server_cmd("bot_add^n");

@@ -212,6 +212,7 @@ new g_szLandmarkNames[MAX_LANDMARKS][32];
 new g_iLandmarkCount = 0;
 new bool:g_bIsDust2Full = false;
 new bool:g_bIsDust2_2x2 = false;
+new bool:g_bIsBhopOdyssey = false;
 
 // Mode runtime state
 new bool:g_bModeActive = false;
@@ -311,6 +312,21 @@ new const Float:g_vDust2_2x2Pts[][3] = {
 	{  1580.0,  580.0,   40.0 }  // Длина (под гирляндами)
 };
 new const g_szDust2_2x2Names[][] = { "A-ПЛЕНТ", "МИД", "ДЛИНА" };
+
+// Pre-curated bhop_winter_odyssey v3 closed-loop 8-section landmarks
+new const Float:g_vOdysseyPts[][3] = {
+	{ -2400.0, -2624.0,  40.0 }, // Зимняя деревня (старт)
+	{  1376.0, -2624.0, 156.0 }, // Храм джунглей (мост)
+	{  1248.0,  -896.0,  52.0 }, // Венецианская лагуна
+	{ -1152.0,  -896.0,  64.0 }, // Пустынный базар
+	{  -544.0,   896.0, 192.0 }, // Индустр. крыши
+	{  3136.0,   896.0, 200.0 }, // Ледяная цитадель
+	{  1312.0,  2624.0, 204.0 }, // Ледяной акведук
+	{ -1280.0,  2624.0,  96.0 }  // Северный лес
+};
+new const g_szOdysseyNames[][] = {
+	"ЗИМА (СТАРТ)", "ДЖУНГЛИ", "ЛАГУНА", "БАЗАР", "КРЫШИ", "ЦИТАДЕЛЬ", "АКВЕДУК", "СЕВЕРНЫЙ ЛЕС"
+};
 
 public plugin_precache()
 {
@@ -1076,10 +1092,16 @@ stock LoadSpawnsAndLandmarks()
 	g_iLandmarkCount = 0;
 	g_bIsDust2Full = false;
 	g_bIsDust2_2x2 = false;
+	g_bIsBhopOdyssey = false;
 
 	new szMap[32];
 	get_mapname(szMap, charsmax(szMap));
-	if (containi(szMap, "dust2") != -1)
+	if (containi(szMap, "bhop_winter_odyssey") != -1)
+	{
+		g_bIsBhopOdyssey = true;
+		g_iManualBotOverride = 0;
+	}
+	else if (containi(szMap, "dust2") != -1)
 	{
 		if (containi(szMap, "2x2") != -1)
 			g_bIsDust2_2x2 = true;
@@ -1149,6 +1171,17 @@ stock LoadSpawnsAndLandmarks()
 			TraceToFloor(g_vDust2_2x2Pts[i], vOut);
 			g_vLandmarks[g_iLandmarkCount] = vOut;
 			copy(g_szLandmarkNames[g_iLandmarkCount], 31, g_szDust2_2x2Names[i]);
+			g_iLandmarkCount++;
+		}
+	}
+	else if (g_bIsBhopOdyssey)
+	{
+		for (new i = 0; i < sizeof(g_vOdysseyPts) && g_iLandmarkCount < MAX_LANDMARKS; i++)
+		{
+			new Float:vOut[3];
+			TraceToFloor(g_vOdysseyPts[i], vOut);
+			g_vLandmarks[g_iLandmarkCount] = vOut;
+			copy(g_szLandmarkNames[g_iLandmarkCount], 31, g_szOdysseyNames[i]);
 			g_iLandmarkCount++;
 		}
 	}

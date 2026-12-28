@@ -860,6 +860,20 @@ stock bool:PickBestEscapeDir(id, const Float:org[3], flags, Float:outDir[2])
 	return found;
 }
 
+stock bool:IsBhopOdysseyZeusActive()
+{
+	static bool:s_bChecked = false;
+	static bool:s_bIsMap = false;
+	if (!s_bChecked)
+	{
+		new szMap[32];
+		get_mapname(szMap, charsmax(szMap));
+		s_bIsMap = (containi(szMap, "bhop_winter_odyssey") != -1);
+		s_bChecked = true;
+	}
+	return (s_bIsMap && GetGameMode() == MODE_DM);
+}
+
 public Task_BotSupervisor()
 {
 	new mode = GetGameMode();
@@ -871,7 +885,7 @@ public Task_BotSupervisor()
 		set_task(0.20, "Task_ModeReapply", TASK_MODE_REAPPLY);
 	}
 
-	if (mode == MODE_SCOUTSMAN || IsEndScreenActive() || IsBotsFrozen())
+	if (mode == MODE_SCOUTSMAN || IsEndScreenActive() || IsBotsFrozen() || IsBhopOdysseyZeusActive())
 		return;
 
 	new bool:antiCamp = (get_pcvar_num(g_pCvarAntiCamp) > 0 && mode != MODE_RETAKE);
@@ -987,7 +1001,7 @@ stock FindBotCrosshairHuman(bot)
 public Fwd_CmdStart_Pre(id, uc_handle, seed)
 {
 	new mode = GetGameMode();
-	if (mode == MODE_SCOUTSMAN || IsEndScreenActive() || IsBotsFrozen())
+	if (mode == MODE_SCOUTSMAN || IsEndScreenActive() || IsBotsFrozen() || IsBhopOdysseyZeusActive())
 		return FMRES_IGNORED;
 	if (!is_user_alive(id) || !is_user_bot(id))
 		return FMRES_IGNORED;
