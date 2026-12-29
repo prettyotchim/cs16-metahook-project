@@ -53,17 +53,6 @@ static const float kRoofCellStep = 24.0f;
 static const float kRoofWorldSize = 96.0f * 24.0f;
 static const float kRoofInvWorldSize = 1.0f / (96.0f * 24.0f);
 
-// Tapered 3D cylinder/capsule shell mesh (32 azimuth x 6 elevation rings = 384 triangles)
-static const int kCylSegs = 32;
-static const int kCylRings = 6;
-static const int kCylVertCount = 32 * 6 * 6;
-
-struct ShellVert
-{
-    float dirX, dirY, yNorm; // unit circle XY + vertical normalized [-1..+1]
-    float uCyl, vCyl;        // continuous cylindrical UV [0..1] x [-1..+1]
-};
-
 // World-space 3D raindrop streak VBO (3 wrapping tiers, 3000 drops = 18000 verts)
 static const int kRainTier0Count = 700;
 static const int kRainTier1Count = 1100;
@@ -79,11 +68,9 @@ struct RainVert
 
 static bool s_bWeatherGLInit = false;
 static GLuint s_uiRoofTex = 0;
-static GLuint s_uiShellVBO = 0;
 static GLuint s_uiRainDropVBO = 0;
 
 static GLuint s_uiRainDropProg = 0;
-static GLuint s_uiSnowShellProg = 0;
 static GLuint s_uiLensProg = 0;
 
 // Uniform locations: World-Space 3D Rain Drops
@@ -93,14 +80,6 @@ static GLint u_rd_roofOrigin = -1, u_rd_roofInvSize = -1, u_rd_roofClip = -1;
 static GLint u_rd_density = -1, u_rd_alpha = -1, u_rd_lightning = -1, u_rd_dropScale = -1;
 static GLint u_rd_windVel = -1, u_rd_tierBoxW = -1, u_rd_tierBoxH = -1;
 static GLint u_rd_tierWidth = -1, u_rd_tierLength = -1, u_rd_tierFallSpeed = -1, u_rd_tierAlpha = -1;
-
-// Uniform locations: Snow Shell
-static GLint u_ss_viewProj = -1, u_ss_camPos = -1, u_ss_radius = -1, u_ss_halfH = -1;
-static GLint u_ss_windTilt = -1, u_ss_time = -1, u_ss_targetSize = -1;
-static GLint u_ss_depthTex = -1, u_ss_skyMaskTex = -1, u_ss_roofTex = -1;
-static GLint u_ss_roofOrigin = -1, u_ss_roofInvSize = -1, u_ss_roofClip = -1;
-static GLint u_ss_layerIdx = -1, u_ss_cols = -1, u_ss_speed = -1, u_ss_density = -1;
-static GLint u_ss_alpha = -1, u_ss_flakeScale = -1, u_ss_blizzard = -1, u_ss_windStr = -1;
 
 // Uniform locations: Post-Sky Edge Lens Drops
 static GLint u_ld_colorTex = -1, u_ld_hasColorTex = -1, u_ld_screenSize = -1;
@@ -325,7 +304,7 @@ static float ClampFloat(float v, float lo, float hi)
 }
 
 // =============================================================================
-// GLSL Shaders v3 — World-Space 3D Rain Streaks, 4-Shell 3D Snow, Post-Sky Lens
+// GLSL Shaders v3 — World-Space 3D Rain Streaks & Post-Sky Lens Droplets
 // =============================================================================
 
 static const char* g_szRainDropVS =
@@ -461,139 +440,6 @@ static const char* g_szRainDropFS =
     "    vec3 rainCol = mix(vec3(0.60, 0.70, 0.82), vec3(0.88, 0.93, 1.00), clamp(streak * 0.85, 0.0, 1.0));\n"
     "    rainCol += vec3(0.55, 0.68, 0.95) * (u_lightning * 0.95);\n"
     "    gl_FragColor = vec4(rainCol, clamp(totalA, 0.0, 0.78));\n"
-    "}\n";
-
-static const char* g_szSnowShellVS =
-    "#version 120\n"
-    "uniform mat4 u_viewProj;\n"
-    "uniform vec3 u_camPos;\n"
-    "uniform float u_radius;\n"
-    "uniform float u_halfH;\n"
-    "uniform vec2 u_windTilt;\n"
-    "\n"
-    "varying vec3 v_worldPos;\n"
-    "varying vec2 v_cylUV;\n"
-    "varying float v_yNorm;\n"
-    "\n"
-    "void main() {\n"
-    "    vec3 local = gl_Vertex.xyz;\n"
-    "    vec2 uv = gl_MultiTexCoord0.xy;\n"
-    "    float h = local.z * u_halfH;\n"
-    "    vec3 worldPos;\n"
-    "    worldPos.x = u_camPos.x + local.x * u_radius - u_windTilt.x * h;\n"
-    "    worldPos.y = u_camPos.y + local.y * u_radius - u_windTilt.y * h;\n"
-    "    worldPos.z = u_camPos.z + h;\n"
-    "    v_worldPos = worldPos;\n"
-    "    v_cylUV = vec2(uv.x, worldPos.z / max(u_radius * 2.1, 64.0));\n"
-    "    v_yNorm = local.z;\n"
-    "    gl_Position = u_viewProj * vec4(worldPos, 1.0);\n"
-    "}\n";
-
-static const char* g_szSnowShellFS =
-    "#version 120\n"
-    "uniform vec2 u_targetSize;\n"
-    "uniform float u_time;\n"
-    "uniform sampler2D u_depthTex;\n"
-    "uniform sampler2D u_skyMaskTex;\n"
-    "uniform sampler2D u_roofMapTex;\n"
-    "uniform vec2 u_roofOriginXY;\n"
-    "uniform float u_roofInvSize;\n"
-    "uniform int u_roofClip;\n"
-    "uniform float u_layerIdx;\n"
-    "uniform float u_cols;\n"
-    "uniform float u_speed;\n"
-    "uniform float u_density;\n"
-    "uniform float u_alpha;\n"
-    "uniform float u_flakeScale;\n"
-    "uniform float u_blizzard;\n"
-    "uniform float u_windStr;\n"
-    "\n"
-    "varying vec3 v_worldPos;\n"
-    "varying vec2 v_cylUV;\n"
-    "varying float v_yNorm;\n"
-    "\n"
-    "vec2 hash22(vec2 p) {\n"
-    "    vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));\n"
-    "    p3 += dot(p3, p3.yzx + 33.33);\n"
-    "    return fract((p3.xx + p3.yz) * p3.zy);\n"
-    "}\n"
-    "\n"
-    "float EvalSnowLayer(vec2 cylUV, float cols, float speed, float flakeR, float seedOff, float density, float bokeh) {\n"
-    "    // Domain-warped swirling wind gusts so snowflakes drift & dance organically in 3D\n"
-    "    float swirl = sin(cylUV.y * 4.5 + u_time * (0.9 + u_blizzard * 0.8) + seedOff) * (0.014 + 0.022 * u_windStr)\n"
-    "                + cos(cylUV.x * 12.566 + u_time * 0.65 - cylUV.y * 2.5) * (0.008 + 0.014 * u_windStr);\n"
-    "    float windSlide = u_time * (0.025 + 0.085 * u_windStr * (0.5 + u_blizzard)) * (0.8 + 0.35 * fract(seedOff * 0.37));\n"
-    "    vec2 uvp = vec2(fract(cylUV.x + swirl + windSlide), cylUV.y);\n"
-    "\n"
-    "    // Square cells in aspect-matched cylindrical space so flakes are round, never stretched\n"
-    "    float rows = cols * 0.34;\n"
-    "    vec2 st = vec2(uvp.x * cols, uvp.y * rows + u_time * speed);\n"
-    "    vec2 cell = floor(st);\n"
-    "    vec2 gv = fract(st) - 0.5;\n"
-    "    vec2 rnd = hash22(vec2(mod(cell.x, cols), cell.y) + vec2(seedOff * 9.7, seedOff * 3.1));\n"
-    "\n"
-    "    // Organic gust density pockets\n"
-    "    float gust = 0.60 + 0.40 * sin(cylUV.x * 12.566 + u_time * 0.7 + seedOff) * cos(cylUV.y * 2.2 - u_time * 0.5);\n"
-    "    if (rnd.x > clamp(density * gust, 0.12, 0.92)) return 0.0;\n"
-    "\n"
-    "    // Individual flake flutter inside its cell\n"
-    "    float ph = rnd.y * 6.2831853;\n"
-    "    vec2 pos = vec2(\n"
-    "        (rnd.x - 0.5) * 0.42 + sin(u_time * (1.4 + rnd.y) + ph) * 0.14,\n"
-    "        (rnd.y - 0.5) * 0.42 + cos(u_time * (1.1 + rnd.x) + ph) * 0.10\n"
-    "    );\n"
-    "    vec2 d = gv - pos;\n"
-    "    // Slight wind streak elongation in heavy blizzard\n"
-    "    d.x /= (1.0 + u_blizzard * 0.45);\n"
-    "    float dist = length(d);\n"
-    "    float rad = flakeR * (0.55 + 0.85 * fract(rnd.x * 17.3));\n"
-    "    if (dist > rad) return 0.0;\n"
-    "\n"
-    "    float normR = dist / max(rad, 0.001);\n"
-    "    // Soft volumetric snow puff + gentle bokeh blur for near foreground flakes\n"
-    "    float softDisc = exp(-normR * normR * mix(3.2, 1.8, bokeh));\n"
-    "    float crisp = smoothstep(1.0, 0.25, normR);\n"
-    "    float shape = mix(crisp * 0.55 + softDisc * 0.45, softDisc * 0.78, bokeh);\n"
-    "    return shape * (0.50 + 0.50 * fract(rnd.y * 23.7));\n"
-    "}\n"
-    "\n"
-    "void main() {\n"
-    "    vec2 screenUV = gl_FragCoord.xy / max(u_targetSize, vec2(1.0));\n"
-    "    if (texture2D(u_skyMaskTex, screenUV).b > 0.5) discard;\n"
-    "\n"
-    "    float sceneDepth = texture2D(u_depthTex, screenUV).r;\n"
-    "    if (gl_FragCoord.z > sceneDepth + 0.000015) discard;\n"
-    "\n"
-    "    if (u_roofClip != 0) {\n"
-    "        vec2 ruv = (v_worldPos.xy - u_roofOriginXY) * u_roofInvSize;\n"
-    "        if (ruv.x >= 0.005 && ruv.x <= 0.995 && ruv.y >= 0.005 && ruv.y <= 0.995) {\n"
-    "            vec2 roof = texture2D(u_roofMapTex, ruv).rg;\n"
-    "            if (roof.g < 0.5 || v_worldPos.z < roof.r + 2.0) discard;\n"
-    "        }\n"
-    "    }\n"
-    "\n"
-    "    float poleFade = smoothstep(0.99, 0.70, abs(v_yNorm));\n"
-    "    if (poleFade <= 0.004) discard;\n"
-    "\n"
-    "    float bokeh = clamp(1.0 - u_layerIdx * 0.65, 0.0, 1.0);\n"
-    "    float baseR = mix(0.24, 0.17, u_layerIdx / 3.0) * clamp(u_flakeScale, 0.55, 1.6);\n"
-    "    float s1 = EvalSnowLayer(v_cylUV, u_cols, u_speed, baseR, u_layerIdx * 13.7 + 2.3, u_density, bokeh);\n"
-    "    float s2 = EvalSnowLayer(v_cylUV + vec2(0.11, 0.31), u_cols * 1.48, u_speed * 0.76, baseR * 0.78, u_layerIdx * 23.1 + 9.1, u_density * 0.85, bokeh * 0.5);\n"
-    "    float snow = clamp(s1 + s2 * 0.72, 0.0, 1.2);\n"
-    "\n"
-    "    // Sweeping windblown blizzard snow-drift veil on far shells\n"
-    "    float driftVeil = 0.0;\n"
-    "    if (u_layerIdx >= 1.5) {\n"
-    "        float g1 = 0.5 + 0.5 * sin(v_cylUV.x * 18.8495 + u_time * (1.2 + u_blizzard * 1.5) + v_cylUV.y * 2.5);\n"
-    "        float g2 = 0.5 + 0.5 * cos(v_cylUV.x * 37.6991 - u_time * 0.9 + v_cylUV.y * 4.0);\n"
-    "        driftVeil = (0.04 + 0.11 * g1 * g2) * (0.28 + 0.72 * u_blizzard) * smoothstep(1.0, 3.0, u_layerIdx);\n"
-    "    }\n"
-    "\n"
-    "    float totalA = (snow * u_alpha + driftVeil) * poleFade;\n"
-    "    if (totalA < 0.006) discard;\n"
-    "\n"
-    "    vec3 col = mix(vec3(0.84, 0.90, 0.97), vec3(0.97, 0.99, 1.00), clamp(snow, 0.0, 1.0));\n"
-    "    gl_FragColor = vec4(col, clamp(totalA, 0.0, 0.85));\n"
     "}\n";
 
 // Post-Sky Crisp Screen-Edge Lens Droplets (reads FINAL graded/sky-replaced image when u_hasColorTex != 0!)
@@ -733,64 +579,6 @@ static GLuint LinkWeatherProgram(const char* vsSrc, const char* fsSrc)
     return prog;
 }
 
-static GLuint BuildCylinderShellVBO(void)
-{
-    if (!pglGenBuffers_w || !pglBindBuffer_w || !pglBufferData_w)
-        return 0;
-
-    ShellVert* verts = (ShellVert*)malloc((size_t)kCylVertCount * sizeof(ShellVert));
-    if (!verts)
-        return 0;
-
-    // 6 elevation bands from -1.0 to +1.0, gently tapering inward at the extreme top/bottom
-    // so looking straight up at the sky has continuous seamless precipitation with no circular gap
-    static const float kRingY[7] = { -1.00f, -0.78f, -0.40f, 0.00f, 0.40f, 0.78f, 1.00f };
-    static const float kRingRad[7] = { 0.35f, 0.92f, 1.00f, 1.00f, 1.00f, 0.92f, 0.35f };
-
-    int idx = 0;
-    for (int r = 0; r < kCylRings; r++)
-    {
-        float y0 = kRingY[r];
-        float y1 = kRingY[r + 1];
-        float rScale0 = kRingRad[r];
-        float rScale1 = kRingRad[r + 1];
-
-        for (int s = 0; s < kCylSegs; s++)
-        {
-            float u0 = (float)s / (float)kCylSegs;
-            float u1 = (float)(s + 1) / (float)kCylSegs;
-            float a0 = u0 * 6.283185307f;
-            float a1 = u1 * 6.283185307f;
-            float c0 = cosf(a0), s0 = sinf(a0);
-            float c1 = cosf(a1), s1 = sinf(a1);
-
-            ShellVert v00 = { c0 * rScale0, s0 * rScale0, y0, u0, y0 };
-            ShellVert v10 = { c1 * rScale0, s1 * rScale0, y0, u1, y0 };
-            ShellVert v11 = { c1 * rScale1, s1 * rScale1, y1, u1, y1 };
-            ShellVert v01 = { c0 * rScale1, s0 * rScale1, y1, u0, y1 };
-
-            verts[idx++] = v00;
-            verts[idx++] = v10;
-            verts[idx++] = v11;
-            verts[idx++] = v00;
-            verts[idx++] = v11;
-            verts[idx++] = v01;
-        }
-    }
-
-    GLint prevVBO = 0;
-    glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &prevVBO);
-
-    GLuint vbo = 0;
-    pglGenBuffers_w(1, &vbo);
-    pglBindBuffer_w(GL_ARRAY_BUFFER, vbo);
-    pglBufferData_w(GL_ARRAY_BUFFER, (ptrdiff_t)((size_t)kCylVertCount * sizeof(ShellVert)), verts, GL_STATIC_DRAW);
-    pglBindBuffer_w(GL_ARRAY_BUFFER, (GLuint)prevVBO);
-
-    free(verts);
-    return vbo;
-}
-
 static GLuint BuildRainDropVBO(void)
 {
     if (!pglGenBuffers_w || !pglBindBuffer_w || !pglBufferData_w)
@@ -863,7 +651,7 @@ static GLuint BuildRainDropVBO(void)
 static bool EnsureWeatherGLInit(void)
 {
     if (s_bWeatherGLInit)
-        return (s_uiRainDropProg != 0 && s_uiSnowShellProg != 0 && s_uiRoofTex != 0);
+        return (s_uiRainDropProg != 0 && s_uiRoofTex != 0);
 
     if (!GL_InitExtensions())
         return false;
@@ -901,8 +689,7 @@ static bool EnsureWeatherGLInit(void)
     glBindTexture(GL_TEXTURE_2D, 0);
     glPopAttrib();
 
-    // 2. Build static 3D cylinder shell VBO & world-space 3D raindrop VBO in VRAM
-    s_uiShellVBO = BuildCylinderShellVBO();
+    // 2. Build static world-space 3D raindrop VBO in VRAM
     s_uiRainDropVBO = BuildRainDropVBO();
 
     // 3. Compile & link GPU weather programs
@@ -932,32 +719,6 @@ static bool EnsureWeatherGLInit(void)
         u_rd_tierAlpha = pglGetUniformLocation(s_uiRainDropProg, "u_tierAlpha");
     }
 
-    s_uiSnowShellProg = LinkWeatherProgram(g_szSnowShellVS, g_szSnowShellFS);
-    if (s_uiSnowShellProg)
-    {
-        u_ss_viewProj = pglGetUniformLocation(s_uiSnowShellProg, "u_viewProj");
-        u_ss_camPos = pglGetUniformLocation(s_uiSnowShellProg, "u_camPos");
-        u_ss_radius = pglGetUniformLocation(s_uiSnowShellProg, "u_radius");
-        u_ss_halfH = pglGetUniformLocation(s_uiSnowShellProg, "u_halfH");
-        u_ss_windTilt = pglGetUniformLocation(s_uiSnowShellProg, "u_windTilt");
-        u_ss_time = pglGetUniformLocation(s_uiSnowShellProg, "u_time");
-        u_ss_targetSize = pglGetUniformLocation(s_uiSnowShellProg, "u_targetSize");
-        u_ss_depthTex = pglGetUniformLocation(s_uiSnowShellProg, "u_depthTex");
-        u_ss_skyMaskTex = pglGetUniformLocation(s_uiSnowShellProg, "u_skyMaskTex");
-        u_ss_roofTex = pglGetUniformLocation(s_uiSnowShellProg, "u_roofMapTex");
-        u_ss_roofOrigin = pglGetUniformLocation(s_uiSnowShellProg, "u_roofOriginXY");
-        u_ss_roofInvSize = pglGetUniformLocation(s_uiSnowShellProg, "u_roofInvSize");
-        u_ss_roofClip = pglGetUniformLocation(s_uiSnowShellProg, "u_roofClip");
-        u_ss_layerIdx = pglGetUniformLocation(s_uiSnowShellProg, "u_layerIdx");
-        u_ss_cols = pglGetUniformLocation(s_uiSnowShellProg, "u_cols");
-        u_ss_speed = pglGetUniformLocation(s_uiSnowShellProg, "u_speed");
-        u_ss_density = pglGetUniformLocation(s_uiSnowShellProg, "u_density");
-        u_ss_alpha = pglGetUniformLocation(s_uiSnowShellProg, "u_alpha");
-        u_ss_flakeScale = pglGetUniformLocation(s_uiSnowShellProg, "u_flakeScale");
-        u_ss_blizzard = pglGetUniformLocation(s_uiSnowShellProg, "u_blizzard");
-        u_ss_windStr = pglGetUniformLocation(s_uiSnowShellProg, "u_windStr");
-    }
-
     s_uiLensProg = LinkWeatherProgram(g_szLensDropsVS, g_szLensDropsFS);
     if (s_uiLensProg)
     {
@@ -969,7 +730,7 @@ static bool EnsureWeatherGLInit(void)
         u_ld_lightning = pglGetUniformLocation(s_uiLensProg, "u_lightning");
     }
 
-    return (s_uiRainDropProg != 0 && s_uiSnowShellProg != 0 && s_uiRoofTex != 0);
+    return (s_uiRainDropProg != 0 && s_uiRoofTex != 0);
 }
 
 // =============================================================================
@@ -1461,13 +1222,11 @@ void WorldWeather_Shutdown(void)
     if (s_uiRoofTex) { glDeleteTextures(1, &s_uiRoofTex); s_uiRoofTex = 0; }
     if (pglDeleteBuffers_w)
     {
-        if (s_uiShellVBO) { pglDeleteBuffers_w(1, &s_uiShellVBO); s_uiShellVBO = 0; }
         if (s_uiRainDropVBO) { pglDeleteBuffers_w(1, &s_uiRainDropVBO); s_uiRainDropVBO = 0; }
     }
     if (pglDeleteProgram)
     {
         if (s_uiRainDropProg) { pglDeleteProgram(s_uiRainDropProg); s_uiRainDropProg = 0; }
-        if (s_uiSnowShellProg) { pglDeleteProgram(s_uiSnowShellProg); s_uiSnowShellProg = 0; }
         if (s_uiLensProg) { pglDeleteProgram(s_uiLensProg); s_uiLensProg = 0; }
     }
     s_bWeatherGLInit = false;
@@ -1828,57 +1587,6 @@ void WorldWeather_RenderOverlay(int targetW, int targetH, float curTime, GLuint 
             pglUniform3f(u_rd_tierAlpha, 0.56f, 0.44f, 0.30f);
 
             glDrawArrays(GL_TRIANGLES, 0, kRainVertCount);
-        }
-    }
-    else if (mode == WEATHER_SNOWFALL || mode == WEATHER_BLIZZARD)
-    {
-        if (s_uiSnowShellProg && s_uiShellVBO)
-        {
-            pglBindBuffer_w(GL_ARRAY_BUFFER, s_uiShellVBO);
-            glVertexPointer(3, GL_FLOAT, sizeof(ShellVert), (const void*)0);
-            glTexCoordPointer(2, GL_FLOAT, sizeof(ShellVert), (const void*)(3 * sizeof(float)));
-
-            bool isBlizz = (mode == WEATHER_BLIZZARD);
-            float blizzAmt = isBlizz ? 1.0f : 0.0f;
-            float tiltAmt = windStr * (isBlizz ? 0.55f : 0.20f);
-
-            pglUseProgram(s_uiSnowShellProg);
-            pglUniformMatrix4fv(u_ss_viewProj, 1, GL_FALSE, viewProj);
-            pglUniform3f(u_ss_camPos, s_flCamPos[0], s_flCamPos[1], s_flCamPos[2]);
-            pglUniform2f(u_ss_windTilt, windDirX * tiltAmt, windDirY * tiltAmt);
-            pglUniform1f(u_ss_time, curTime);
-            pglUniform2f(u_ss_targetSize, (float)targetW, (float)targetH);
-            pglUniform1i(u_ss_depthTex, 0);
-            pglUniform1i(u_ss_skyMaskTex, 1);
-            pglUniform1i(u_ss_roofTex, 2);
-            pglUniform2f(u_ss_roofOrigin, roofOrig[0], roofOrig[1]);
-            pglUniform1f(u_ss_roofInvSize, roofInv);
-            pglUniform1i(u_ss_roofClip, g_Settings.weather_roof_clip ? 1 : 0);
-            pglUniform1f(u_ss_flakeScale, sizeScale);
-            pglUniform1f(u_ss_blizzard, blizzAmt);
-            pglUniform1f(u_ss_windStr, windStr);
-
-            // Render back-to-front: 4 concentric swirling 3D snow shells (520u -> 250u -> 115u -> 44u)
-            static const float kRadii[4]   = { 520.0f, 245.0f, 112.0f, 44.0f };
-            static const float kHalfH[4]   = { 460.0f, 320.0f, 210.0f, 130.0f };
-            static const float kCols[4]    = { 112.0f,  96.0f,  68.0f, 42.0f };
-            static const float kSpeeds[4]  = {   1.3f,   1.6f,   1.9f,  2.2f };
-            static const float kBaseDen[4] = {  0.62f,  0.58f,  0.46f, 0.30f };
-            static const float kBaseAlp[4] = {  0.52f,  0.72f,  0.68f, 0.44f };
-
-            float blizzBoost = isBlizz ? 1.32f : 0.92f;
-            for (int i = 0; i < 4; i++)
-            {
-                float layerIdx = (float)(3 - i);
-                pglUniform1f(u_ss_radius, kRadii[i]);
-                pglUniform1f(u_ss_halfH, kHalfH[i]);
-                pglUniform1f(u_ss_layerIdx, layerIdx);
-                pglUniform1f(u_ss_cols, kCols[i]);
-                pglUniform1f(u_ss_speed, kSpeeds[i] * (isBlizz ? 1.55f : 0.95f));
-                pglUniform1f(u_ss_density, ClampFloat(kBaseDen[i] * intens * blizzBoost, 0.12f, 0.92f));
-                pglUniform1f(u_ss_alpha, kBaseAlp[i] * ClampFloat(0.72f + 0.28f * intens, 0.40f, 1.25f));
-                glDrawArrays(GL_TRIANGLES, 0, kCylVertCount);
-            }
         }
     }
 

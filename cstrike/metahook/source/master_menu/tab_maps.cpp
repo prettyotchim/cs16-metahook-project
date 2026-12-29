@@ -785,23 +785,6 @@ static void LaunchSnowballMode(const char* mapName, int* pMapLaunchMode)
     {
         if (!isAlreadyWinter)
             SetCVarBool("wm_winter_dust", true);
-        if (GetCVarInt("wm_weather_mode", 0) == 0)
-        {
-            SetCVarBool("wm_weather_dynamic", false);
-            SetCVarInt("wm_weather_mode", 3); // Snowfall
-            SetCVarFloat("wm_weather_intensity", isAlreadyWinter ? 0.75f : 1.05f);
-            SetCVarFloat("wm_weather_wind", 0.45f);
-            SetCVarFloat("wm_weather_size", 1.00f);
-            if (!isAlreadyWinter)
-            {
-                SetCVarBool("wm_weather_snow_cover", true);
-                SetCVarFloat("wm_weather_snow_amount", 0.72f);
-            }
-        }
-        else if (!isAlreadyWinter)
-        {
-            SetCVarBool("wm_weather_snow_cover", true);
-        }
     }
 
     SendSnowballConfigCmd();

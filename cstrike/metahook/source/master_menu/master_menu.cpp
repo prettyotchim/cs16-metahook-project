@@ -919,7 +919,7 @@ static const CVarConfigDef s_CVarConfigTable[] = {
     { "Particles", "glow", "wm_part_glow", "1.3" },
     { "Particles", "custom_path", "wm_part_custom_path", "" },
 
-    // [Weather - GPU Atmospheric Rain, Storm, Snowfall, Blizzard & Ambient Audio]
+    // [Weather - GPU Atmospheric Rain, Storm & Ambient Audio]
     { "Weather", "weather_mode", "wm_weather_mode", "0" },
     { "Weather", "weather_intensity", "wm_weather_intensity", "1.0" },
     { "Weather", "weather_wind", "wm_weather_wind", "0.65" },
@@ -930,8 +930,6 @@ static const CVarConfigDef s_CVarConfigTable[] = {
     { "Weather", "weather_lens_strength", "wm_weather_lens_strength", "0.75" },
     { "Weather", "weather_lightning", "wm_weather_lightning", "1" },
     { "Weather", "weather_lightning_freq", "wm_weather_lightning_freq", "1.0" },
-    { "Weather", "weather_snow_cover", "wm_weather_snow_cover", "1" },
-    { "Weather", "weather_snow_amount", "wm_weather_snow_amount", "0.75" },
     { "Weather", "weather_atmosphere", "wm_weather_atmosphere", "1.0" },
     { "Weather", "weather_sound", "wm_weather_sound", "1" },
     { "Weather", "weather_sound_vol", "wm_weather_sound_vol", "0.35" },
@@ -2826,8 +2824,6 @@ static void Cmd_WMReset(void)
         gEngfuncs.Cvar_SetValue("wm_weather_lens_strength", 0.75f);
         gEngfuncs.Cvar_SetValue("wm_weather_lightning", 1.0f);
         gEngfuncs.Cvar_SetValue("wm_weather_lightning_freq", 1.0f);
-        gEngfuncs.Cvar_SetValue("wm_weather_snow_cover", 1.0f);
-        gEngfuncs.Cvar_SetValue("wm_weather_snow_amount", 0.75f);
         gEngfuncs.Cvar_SetValue("wm_weather_atmosphere", 1.0f);
         gEngfuncs.Cvar_SetValue("wm_weather_sound", 1.0f);
         gEngfuncs.Cvar_SetValue("wm_weather_sound_vol", 0.35f);
@@ -4081,8 +4077,6 @@ static void SyncWorldModIni(void)
     fprintf(fp, "weather_lens_strength=%s\n", GetCVarValueSafe("wm_weather_lens_strength", "0.75"));
     fprintf(fp, "weather_lightning=%s\n", GetCVarValueSafe("wm_weather_lightning", "1"));
     fprintf(fp, "weather_lightning_freq=%s\n", GetCVarValueSafe("wm_weather_lightning_freq", "1.00"));
-    fprintf(fp, "weather_snow_cover=%s\n", GetCVarValueSafe("wm_weather_snow_cover", "1"));
-    fprintf(fp, "weather_snow_amount=%s\n", GetCVarValueSafe("wm_weather_snow_amount", "0.75"));
     fprintf(fp, "weather_atmosphere=%s\n", GetCVarValueSafe("wm_weather_atmosphere", "1.00"));
     fprintf(fp, "weather_sound=%s\n", GetCVarValueSafe("wm_weather_sound", "1"));
     fprintf(fp, "weather_sound_vol=%s\n", GetCVarValueSafe("wm_weather_sound_vol", "0.35"));

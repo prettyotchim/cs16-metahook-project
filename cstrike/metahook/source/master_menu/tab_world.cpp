@@ -661,8 +661,11 @@ static void DrawSubtab_WeatherAndFog(float scale)
 {
     const TacPalette& p = MasterTheme_GetPalette();
     int weatherMode = GetCVarInt("wm_weather_mode", 0);
-    if (weatherMode < 0) weatherMode = 0;
-    if (weatherMode > 4) weatherMode = 4;
+    if (weatherMode < 0 || weatherMode > 2)
+    {
+        weatherMode = 0;
+        SetCVarInt("wm_weather_mode", 0);
+    }
 
     bool bDyn = GetCVarBool("wm_weather_dynamic", false);
     float dynSpeed = GetCVarFloat("wm_weather_dyn_speed", 1.0f);
@@ -671,16 +674,14 @@ static void DrawSubtab_WeatherAndFog(float scale)
 
     if (Tac_BeginModuleCard("WeatherModeCard", Loc("Режим погоды и пресеты (в 1 клик)", "Weather Mode & 1-Click Presets"), 0.0f, 0.0f))
     {
-        const char* modeNames[5] = {
+        const char* modeNames[3] = {
             Loc("Выкл", "Off"),
             Loc("Лёгкий дождь", "Light Rain"),
-            Loc("Ливень + Гроза", "Heavy Storm"),
-            Loc("Снегопад", "Snowfall"),
-            Loc("Метель", "Blizzard")
+            Loc("Ливень + Гроза", "Heavy Storm")
         };
 
         int segMode = bDyn ? -1 : weatherMode;
-        if (Tac_Segmented("##WeatherModeSeg", &segMode, modeNames, 5, 28.0f))
+        if (Tac_Segmented("##WeatherModeSeg", &segMode, modeNames, 3, 28.0f))
         {
             weatherMode = segMode;
             SetCVarBool("wm_weather_dynamic", false);
@@ -704,22 +705,6 @@ static void DrawSubtab_WeatherAndFog(float scale)
                 SetCVarFloat("wm_weather_lens_strength", 0.95f);
                 SetCVarBool("wm_weather_lightning", true);
                 SetCVarFloat("wm_weather_lightning_freq", 1.25f);
-            }
-            else if (weatherMode == 3)
-            {
-                SetCVarFloat("wm_weather_intensity", 0.95f);
-                SetCVarFloat("wm_weather_wind", 0.45f);
-                SetCVarFloat("wm_weather_size", 1.05f);
-                SetCVarBool("wm_weather_snow_cover", true);
-                SetCVarFloat("wm_weather_snow_amount", 0.70f);
-            }
-            else if (weatherMode == 4)
-            {
-                SetCVarFloat("wm_weather_intensity", 1.65f);
-                SetCVarFloat("wm_weather_wind", 1.65f);
-                SetCVarFloat("wm_weather_size", 1.15f);
-                SetCVarBool("wm_weather_snow_cover", true);
-                SetCVarFloat("wm_weather_snow_amount", 0.92f);
             }
             MasterMenu_MarkDirty(true);
         }
@@ -749,11 +734,6 @@ static void DrawSubtab_WeatherAndFog(float scale)
                         SetCVarBool("wm_enable", true);
                     if (!GetCVarBool("wm_proc_sky", true))
                         SetCVarBool("wm_proc_sky", true);
-                    if (weatherMode >= 3)
-                    {
-                        weatherMode = 0;
-                        SetCVarInt("wm_weather_mode", 0);
-                    }
                 }
                 MasterMenu_MarkDirty(true);
             }
@@ -1262,7 +1242,7 @@ static void DrawSubtab_WeatherAndFog(float scale)
 
     ImGui::BeginGroup();
     {
-        if (Tac_BeginModuleCard("WeatherPrecipCard", Loc("Осадки, эффекты и снег", "Precipitation, Effects & Snow"), colW, 0.0f))
+        if (Tac_BeginModuleCard("WeatherPrecipCard", Loc("Осадки и эффекты", "Precipitation & Effects"), colW, 0.0f))
         {
             float wIntens = GetCVarFloat("wm_weather_intensity", 1.0f);
             if (Tac_SliderFloat(Loc("Интенсивность осадков", "Precipitation Intensity"), &wIntens, 0.1f, 2.0f, "%.2fx"))
@@ -1277,24 +1257,24 @@ static void DrawSubtab_WeatherAndFog(float scale)
                 SetCVarFloat("wm_weather_wind_dir", wWindDir);
 
             float wSize = GetCVarFloat("wm_weather_size", 1.0f);
-            if (Tac_SliderFloat(Loc("Размер капель / снежинок", "Drop / Flake Scale"), &wSize, 0.5f, 2.0f, "%.2fx"))
+            if (Tac_SliderFloat(Loc("Размер капель", "Drop Scale"), &wSize, 0.5f, 2.0f, "%.2fx"))
                 SetCVarFloat("wm_weather_size", wSize);
 
             float wAtm = GetCVarFloat("wm_weather_atmosphere", 1.0f);
-            if (Tac_SliderFloat(Loc("Атмосферность и затемнение", "Storm / Winter Atmosphere"), &wAtm, 0.0f, 1.5f, "%.2fx"))
+            if (Tac_SliderFloat(Loc("Атмосферность и затемнение", "Storm Atmosphere"), &wAtm, 0.0f, 1.5f, "%.2fx"))
                 SetCVarFloat("wm_weather_atmosphere", wAtm);
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("%s", Loc(
-                    "Грозовое затемнение, влажный блеск стен, зимний холод и погодная дымка.",
-                    "Controls overcast storm darkness, wet sheen, winter mood, and weather haze."));
+                    "Грозовое затемнение, влажный блеск стен и погодная дымка.",
+                    "Controls overcast storm darkness, wet sheen, and weather haze."));
 
             bool bRoofClip = GetCVarBool("wm_weather_roof_clip", true);
             if (Tac_Toggle(Loc("Проверка крыш (сухо в помещениях)", "Roof Height Map (Dry Indoors)"), &bRoofClip))
                 SetCVarBool("wm_weather_roof_clip", bRoofClip);
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("%s", Loc(
-                    "Отсекает дождь, снег и снежный покров под крышами и в тоннелях.",
-                    "Clips rain, snow, and snow accumulation under roofs and inside tunnels."));
+                    "Отсекает дождь под крышами и в тоннелях.",
+                    "Clips rain under roofs and inside tunnels."));
 
             DrawCardDivider(scale);
 
@@ -1313,16 +1293,6 @@ static void DrawSubtab_WeatherAndFog(float scale)
             float lFreq = GetCVarFloat("wm_weather_lightning_freq", 1.0f);
             if (Tac_SliderFloat(Loc("Частота молний", "Lightning Frequency"), &lFreq, 0.2f, 2.5f, "%.2fx"))
                 SetCVarFloat("wm_weather_lightning_freq", lFreq);
-
-            DrawCardDivider(scale);
-
-            bool bSnowCov = GetCVarBool("wm_weather_snow_cover", true);
-            if (Tac_Toggle(Loc("Снежный покров на любой карте", "Dynamic Snow Cover"), &bSnowCov))
-                SetCVarBool("wm_weather_snow_cover", bSnowCov);
-
-            float snowAmt = GetCVarFloat("wm_weather_snow_amount", 0.75f);
-            if (Tac_SliderFloat(Loc("Плотность снега на карте", "Snow Cover Density"), &snowAmt, 0.1f, 1.0f, "%.2f"))
-                SetCVarFloat("wm_weather_snow_amount", snowAmt);
         }
         Tac_EndModuleCard();
 
@@ -1356,8 +1326,6 @@ static void DrawSubtab_WeatherAndFog(float scale)
                 SetCVarFloat("wm_weather_lens_strength", 0.75f);
                 SetCVarBool("wm_weather_lightning", true);
                 SetCVarFloat("wm_weather_lightning_freq", 1.0f);
-                SetCVarBool("wm_weather_snow_cover", true);
-                SetCVarFloat("wm_weather_snow_amount", 0.75f);
                 SetCVarFloat("wm_weather_atmosphere", 1.0f);
                 SetCVarBool("wm_weather_sound", true);
                 SetCVarFloat("wm_weather_sound_vol", 0.35f);

@@ -424,14 +424,6 @@ static DWORD WINAPI WeatherAudioThreadProc(LPVOID lpParam)
                 targetRain = 1.05f * (0.65f + 0.35f * intens);
                 targetWind = 0.52f * (0.45f + 0.55f * wind);
                 break;
-            case WEATHER_SNOWFALL:
-                targetRain = 0.0f;
-                targetWind = 0.38f * (0.45f + 0.55f * wind);
-                break;
-            case WEATHER_BLIZZARD:
-                targetRain = 0.0f;
-                targetWind = 0.88f * (0.50f + 0.50f * wind);
-                break;
             default:
                 break;
             }

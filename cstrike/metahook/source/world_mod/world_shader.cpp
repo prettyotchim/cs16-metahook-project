@@ -655,8 +655,6 @@ static GLint u_loc_fast_weatherLightning = -1;
 static GLint u_loc_fast_weatherLightningDir = -1;
 static GLint u_loc_fast_weatherLensDrops = -1;
 static GLint u_loc_fast_weatherLensStrength = -1;
-static GLint u_loc_fast_weatherSnowCover = -1;
-static GLint u_loc_fast_weatherSnowAmount = -1;
 static GLint u_loc_fast_weatherAtmosphere = -1;
 static GLint u_loc_fast_roofOriginXY = -1;
 static GLint u_loc_fast_roofInvSize = -1;
@@ -762,8 +760,6 @@ static GLint u_loc_grid_weatherLightning = -1;
 static GLint u_loc_grid_weatherLightningDir = -1;
 static GLint u_loc_grid_weatherLensDrops = -1;
 static GLint u_loc_grid_weatherLensStrength = -1;
-static GLint u_loc_grid_weatherSnowCover = -1;
-static GLint u_loc_grid_weatherSnowAmount = -1;
 static GLint u_loc_grid_weatherAtmosphere = -1;
 static GLint u_loc_grid_roofOriginXY = -1;
 static GLint u_loc_grid_roofInvSize = -1;
@@ -1600,7 +1596,7 @@ static bool IsScenePipelineActive(bool* outPostProcess = NULL, bool* outParticle
     bool procSkyActive = g_Settings.master_enable && g_Settings.proc_sky;
     bool customSkyActive = g_Settings.master_enable && g_Settings.custom_sky_enable;
     bool particleActive = g_Settings.master_enable && g_Settings.particle_enable;
-    bool weatherActive = g_Settings.master_enable && (g_Settings.weather_mode > WEATHER_OFF || g_Settings.weather_dynamic);
+    bool weatherActive = g_Settings.master_enable && ((g_Settings.weather_mode > WEATHER_OFF && g_Settings.weather_mode < WEATHER_MODE_COUNT) || g_Settings.weather_dynamic);
     bool worldChromeActive = g_Settings.master_enable && g_Settings.props_chrome_enable &&
                              (g_Settings.chrome_apply_brushes || g_Settings.chrome_apply_world);
     bool skyActive = g_Settings.master_enable && (customSkyActive || procSkyActive || godraysActive || weatherActive ||
@@ -2169,8 +2165,6 @@ static const char* g_szFastPostProcessFS =
     "uniform vec3 u_weatherLightningDir;\n"
     "uniform int u_weatherLensDrops;\n"
     "uniform float u_weatherLensStrength;\n"
-    "uniform int u_weatherSnowCover;\n"
-    "uniform float u_weatherSnowAmount;\n"
     "uniform float u_weatherAtmosphere;\n"
     "uniform vec2 u_roofOriginXY;\n"
     "uniform float u_roofInvSize;\n"
@@ -2333,13 +2327,10 @@ static const char* g_szFastPostProcessFS =
     "\n"
     "    float atm = clamp(u_weatherAtmosphere, 0.0, 1.5);\n"
     "    float stormMix = 0.0;\n"
-    "    float snowSkyMix = 0.0;\n"
     "    if (u_weatherStormMix >= 0.0) {\n"
     "        stormMix = clamp(u_weatherStormMix * clamp(atm, 0.35, 1.4), 0.0, 0.98);\n"
     "    } else if (u_weatherMode == 1) stormMix = clamp((0.42 + 0.18 * u_weatherIntensity) * clamp(atm, 0.35, 1.4), 0.0, 0.80);\n"
     "    else if (u_weatherMode == 2) stormMix = clamp((0.82 + 0.16 * u_weatherIntensity) * clamp(atm, 0.45, 1.4), 0.0, 0.98);\n"
-    "    else if (u_weatherMode == 3) snowSkyMix = clamp((0.58 + 0.18 * u_weatherIntensity) * clamp(atm, 0.35, 1.4), 0.0, 0.88);\n"
-    "    else if (u_weatherMode == 4) snowSkyMix = clamp((0.85 + 0.12 * u_weatherIntensity) * clamp(atm, 0.45, 1.4), 0.0, 0.98);\n"
     "\n"
     "    float sunsetFactor = clamp(1.0 - smoothstep(0.08, 0.55, sunElev), 0.0, 1.0);\n"
     "    if (u_sunsetEnable != 0) {\n"
@@ -2354,10 +2345,6 @@ static const char* g_szFastPostProcessFS =
     "        zenithCol = mix(zenithCol, vec3(0.042, 0.058, 0.088), stormMix);\n"
     "        horizonCol = mix(horizonCol, vec3(0.135, 0.170, 0.225), stormMix);\n"
     "        sunCol = mix(sunCol, vec3(0.38, 0.45, 0.56), stormMix);\n"
-    "    } else if (snowSkyMix > 0.01) {\n"
-    "        zenithCol = mix(zenithCol, vec3(0.28, 0.35, 0.45), snowSkyMix);\n"
-    "        horizonCol = mix(horizonCol, vec3(0.60, 0.67, 0.76), snowSkyMix);\n"
-    "        sunCol = mix(sunCol, vec3(0.78, 0.84, 0.92), snowSkyMix);\n"
     "    }\n"
     "\n"
     "    if (u_nightEnable != 0) {\n"
@@ -2368,7 +2355,7 @@ static const char* g_szFastPostProcessFS =
     "    }\n"
     "\n"
     "    vec3 sky = mix(zenithCol, horizonCol, horizonFactor);\n"
-    "    float sunAtten = clamp(1.0 - stormMix * 0.96 - snowSkyMix * 0.80, 0.02, 1.0);\n"
+    "    float sunAtten = clamp(1.0 - stormMix * 0.96, 0.02, 1.0);\n"
     "    float mie = dynSky\n"
     "                ? (pow(sunDot, 8.0) * 0.26 + pow(sunDot, 48.0) * 0.38)\n"
     "                : (pow(sunDot, 8.0) * 0.42 + pow(sunDot, 48.0) * 0.55);\n"
@@ -2385,12 +2372,11 @@ static const char* g_szFastPostProcessFS =
     "    float effCloudCov = u_skyCloudCov;\n"
     "    if (u_weatherStormMix < 0.0) {\n"
     "        if (stormMix > 0.01) effCloudCov = max(effCloudCov, mix(0.76, 0.97, stormMix));\n"
-    "        if (snowSkyMix > 0.01) effCloudCov = max(effCloudCov, mix(0.68, 0.94, snowSkyMix));\n"
     "    }\n"
     "    if (d.z > 0.01 && effCloudCov > 0.01) {\n"
     "        float planeT = 220.0 / max(d.z, 0.035);\n"
     "        vec2 cloudUV = d.xy * planeT * 0.0024;\n"
-    "        float cloudSpeedMult = (stormMix > 0.01) ? (1.2 + stormMix * 1.9) : (1.0 + snowSkyMix * 0.9);\n"
+    "        float cloudSpeedMult = (stormMix > 0.01) ? (1.2 + stormMix * 1.9) : 1.0;\n"
     "        float cloudTimeArg = (u_weatherStormMix >= 0.0) ? u_weatherCloudTime : (u_time * u_skyCloudSpeed * cloudSpeedMult);\n"
     "        vec2 wind = vec2(0.025, 0.012) * cloudTimeArg;\n"
     "        float c1 = fbm4(cloudUV + wind);\n"
@@ -2405,8 +2391,6 @@ static const char* g_szFastPostProcessFS =
     "        if (stormMix > 0.01) {\n"
     "            vec3 darkStormCloud = mix(vec3(0.06, 0.08, 0.11), vec3(0.24, 0.28, 0.35), selfShadow);\n"
     "            cloudBase = mix(cloudBase, darkStormCloud, stormMix * 0.96);\n"
-    "        } else if (snowSkyMix > 0.01) {\n"
-    "            cloudBase = mix(cloudBase, vec3(0.68, 0.74, 0.82), snowSkyMix * 0.85);\n"
     "        }\n"
     "        if (u_nightEnable != 0) {\n"
     "            cloudBase = u_nightTint * 0.50;\n"
@@ -2488,51 +2472,22 @@ static const char* g_szFastPostProcessFS =
     "        }\n"
     "    }\n"
     "\n"
-    "    // Shared edge-safe world normal for BSP Brush/World Chrome, Wet Floor Puddles & Dynamic Snow Cover (at most 1x per pixel)\n"
+    "    // Shared edge-safe world normal for BSP Brush/World Chrome & Wet Floor Puddles (at most 1x per pixel)\n"
     "    bool wantWorldChrome = (!isSky && !isWater && !isViewModel && hasWorldPos && depth > 0.15 &&\n"
     "                            u_chromeEnable != 0 &&\n"
     "                            ((isBrush && u_chromeBrushesEnable != 0) || (!isBrush && u_chromeWorldEnable != 0)));\n"
     "    bool dynWeather = (u_weatherStormMix >= 0.0);\n"
     "    bool wantPuddles = (!isSky && !isWater && !isViewModel && u_puddlesEnable != 0 && hasWorldPos && depth > 0.15 &&\n"
     "                        (!dynWeather || u_weatherWetness > 0.01));\n"
-    "    bool wantSnowCover = (!isSky && !isWater && !isViewModel && hasWorldPos && depth > 0.15 &&\n"
-    "                          u_weatherMode >= 3 && u_weatherSnowCover != 0 && u_weatherSnowAmount > 0.01);\n"
     "    bool wantWetSheen = (!isSky && !isWater && !isViewModel && hasWorldPos && depth > 0.15 && u_weatherAtmosphere > 0.05 &&\n"
     "                         (dynWeather ? (u_weatherWetness > 0.01) : (u_weatherMode == 1 || u_weatherMode == 2)));\n"
     "    bool wantWeatherMask = (!isSky && !isViewModel && hasWorldPos && depth > 0.15 &&\n"
     "                            (dynWeather ? (u_weatherAtmosphere > 0.01 || u_weatherStormMix > 0.01 || u_weatherWetness > 0.01) : (u_weatherMode > 0)));\n"
     "    vec3 worldNormal = vec3(0.0, 0.0, 1.0);\n"
-    "    if (wantWorldChrome || wantPuddles || wantSnowCover || wantWetSheen || wantWeatherMask) {\n"
+    "    if (wantWorldChrome || wantPuddles || wantWetSheen || wantWeatherMask) {\n"
     "        worldNormal = ReconstructEdgeSafeNormal(v_uv, worldPos, depth);\n"
     "    }\n"
     "    float cachedOutdoorMask = wantWeatherMask ? WeatherOutdoorMask(worldPos, worldNormal) : 1.0;\n"
-    "\n"
-    "    // Clean Organic Powdery Snow Cover on outdoor surfaces (ZERO square artifacts, suppresses puddle glare)\n"
-    "    float appliedSnowMask = 0.0;\n"
-    "    if (wantSnowCover) {\n"
-    "        float upSlope = smoothstep(0.56, 0.86, worldNormal.z);\n"
-    "        if (upSlope > 0.005) {\n"
-    "            float outdoor = cachedOutdoorMask;\n"
-    "            if (outdoor > 0.005) {\n"
-    "                float n1 = fbm4(worldPos.xy * 0.009);\n"
-    "                float n2 = fbm4(worldPos.xy * 0.036 + vec2(7.3, 2.9));\n"
-    "                float grain = fbm4(worldPos.xy * 0.18 + vec2(13.1, 5.4));\n"
-    "                float snowThreshold = 1.0 - clamp(u_weatherSnowAmount, 0.05, 1.0) * 0.90;\n"
-    "                float coverVal = upSlope * 0.72 + n1 * 0.34 + n2 * 0.12;\n"
-    "                float snowMask = smoothstep(snowThreshold - 0.12, snowThreshold + 0.18, coverVal) * upSlope * outdoor;\n"
-    "                snowMask = clamp(snowMask, 0.0, 0.90);\n"
-    "                if (snowMask > 0.002) {\n"
-    "                    appliedSnowMask = snowMask;\n"
-    "                    float surfLum = clamp(dot(origTexColor, vec3(0.299, 0.587, 0.114)) * 1.25, 0.18, 0.96);\n"
-    "                    vec3 shadowSnow = vec3(0.52, 0.62, 0.75);\n"
-    "                    vec3 litSnow = vec3(0.84, 0.88, 0.93);\n"
-    "                    vec3 snowCol = mix(shadowSnow, litSnow, smoothstep(0.18, 0.86, surfLum));\n"
-    "                    snowCol *= (0.50 + 0.55 * surfLum) * (0.93 + 0.11 * grain);\n"
-    "                    baseColor.rgb = mix(baseColor.rgb, clamp(snowCol, 0.0, 0.88), snowMask);\n"
-    "                }\n"
-    "            }\n"
-    "        }\n"
-    "    }\n"
     "\n"
     "    // Rain-Soaked Outdoor Wet Darkening & Damp Sky Fresnel Sheen (even when puddles are off!)\n"
     "    if (wantWetSheen) {\n"
@@ -2602,8 +2557,8 @@ static const char* g_szFastPostProcessFS =
     "            float covThresh = 1.0 - clamp(effPudCov, 0.02, 0.95);\n"
     "            float puddleFade = dynWeather ? smoothstep(0.06, 0.45, dynWet) : 1.0;\n"
     "            float dampFade = dynWeather ? smoothstep(0.01, 0.35, dynWet) : 1.0;\n"
-    "            float puddleMask = smoothstep(covThresh - 0.05, covThresh + 0.05, pNoise) * upGuard * (1.0 - appliedSnowMask * 0.92) * puddleFade;\n"
-    "            float wetMask = smoothstep(covThresh - 0.16, covThresh + 0.02, pNoise) * upGuard * (1.0 - appliedSnowMask * 0.85) * dampFade;\n"
+    "            float puddleMask = smoothstep(covThresh - 0.05, covThresh + 0.05, pNoise) * upGuard * puddleFade;\n"
+    "            float wetMask = smoothstep(covThresh - 0.16, covThresh + 0.02, pNoise) * upGuard * dampFade;\n"
     "            baseColor.rgb *= mix(1.0, 0.62, wetMask);\n"
     "\n"
     "            if (puddleMask > 0.001) {\n"
@@ -2767,7 +2722,7 @@ static const char* g_szFastPostProcessFS =
     "    if (u_godraysEnable != 0) {\n"
     "        float wRayAtten = (u_weatherStormMix >= 0.0)\n"
     "                          ? 1.0\n"
-    "                          : ((u_weatherMode == 2 || u_weatherMode == 4) ? 0.10 : ((u_weatherMode == 1 || u_weatherMode == 3) ? 0.38 : 1.0));\n"
+    "                          : ((u_weatherMode == 2) ? 0.10 : ((u_weatherMode == 1) ? 0.38 : 1.0));\n"
     "        baseColor.rgb += texture2D(u_godRaysTex, v_uv).rgb * (u_godraysIntensity * wRayAtten);\n"
     "    }\n"
     "\n"
@@ -2775,7 +2730,7 @@ static const char* g_szFastPostProcessFS =
     "    vec3 overBright = max(baseColor.rgb - vec3(0.95), vec3(0.0));\n"
     "    baseColor.rgb = min(baseColor.rgb, vec3(0.95)) + overBright / (vec3(1.0) + overBright * 1.25);\n"
     "\n"
-    "    // Atmospheric Distance Fog calculation (harmonizes with active weather sky & storm/winter haze)\n"
+    "    // Atmospheric Distance Fog calculation (harmonizes with active weather sky & storm haze)\n"
     "    float fogFactor = 0.0;\n"
     "    vec3 effFogColor = u_fogColor;\n"
     "    if (u_weatherAtmosphere > 0.02) {\n"
@@ -2787,9 +2742,7 @@ static const char* g_szFastPostProcessFS =
     "            vec3 wFogCol = mix(dynDayMist, dynStormMist, smoothstep(0.10, 0.78, sm));\n"
     "            effFogColor = mix(u_fogColor, wFogCol, clamp(0.92 * u_weatherAtmosphere, 0.0, 0.96));\n"
     "        } else if (!dynWeather && u_weatherMode > 0) {\n"
-    "            vec3 wFogCol = (u_weatherMode == 2) ? vec3(0.12, 0.16, 0.22) :\n"
-    "                           ((u_weatherMode == 1) ? vec3(0.24, 0.29, 0.36) :\n"
-    "                           ((u_weatherMode == 4) ? vec3(0.64, 0.70, 0.78) : vec3(0.56, 0.63, 0.72)));\n"
+    "            vec3 wFogCol = (u_weatherMode == 2) ? vec3(0.12, 0.16, 0.22) : vec3(0.24, 0.29, 0.36);\n"
     "            effFogColor = mix(u_fogColor, wFogCol, clamp(0.82 * u_weatherAtmosphere, 0.0, 0.95));\n"
     "        }\n"
     "    }\n"
@@ -2931,14 +2884,6 @@ static const char* g_szFastPostProcessFS =
     "                vec3 cooled = mix(baseColor.rgb, vec3(curL), desatA) * vec3(0.74, 0.83, 0.96);\n"
     "                float darkA = mix(0.74, 0.56, outM);\n"
     "                baseColor.rgb = mix(baseColor.rgb, cooled * darkA, clamp(atm * 0.95, 0.0, 1.15));\n"
-    "            } else if (u_weatherMode == 3) {\n"
-    "                float desatA = clamp(0.30 * atm, 0.0, 0.50);\n"
-    "                vec3 cold = mix(baseColor.rgb, vec3(curL), desatA) * vec3(0.86, 0.92, 1.02);\n"
-    "                baseColor.rgb = mix(baseColor.rgb, cold * 0.88, clamp(atm, 0.0, 1.0));\n"
-    "            } else if (u_weatherMode == 4) {\n"
-    "                float desatA = clamp(0.44 * atm, 0.0, 0.65);\n"
-    "                vec3 cold = mix(baseColor.rgb, vec3(curL), desatA) * vec3(0.84, 0.91, 1.02);\n"
-    "                baseColor.rgb = mix(baseColor.rgb, cold * 0.82, clamp(atm, 0.0, 1.0));\n"
     "            }\n"
     "        }\n"
     "\n"
@@ -2970,15 +2915,14 @@ static const char* g_szFastPostProcessFS =
     "                vec3 hazeCol = mix(dayMistCol, stormMistCol, smoothstep(0.10, 0.78, s)) + vec3(0.28, 0.34, 0.48) * u_weatherLightning;\n"
     "                baseColor.rgb = mix(baseColor.rgb, hazeCol, hazeF);\n"
     "            } else {\n"
-    "                float hazeStart = (u_weatherMode == 2) ? 160.0 : ((u_weatherMode == 4) ? 110.0 : 280.0);\n"
-    "                float hazeEnd   = (u_weatherMode == 2) ? 2100.0 : ((u_weatherMode == 4) ? 1450.0 : 2600.0);\n"
-    "                float hazeMax   = (u_weatherMode == 2) ? 0.62 : ((u_weatherMode == 4) ? 0.80 : ((u_weatherMode == 3) ? 0.42 : 0.32));\n"
+    "                float hazeStart = (u_weatherMode == 2) ? 160.0 : 280.0;\n"
+    "                float hazeEnd   = (u_weatherMode == 2) ? 2100.0 : 2600.0;\n"
+    "                float hazeMax   = (u_weatherMode == 2) ? 0.62 : 0.32;\n"
     "                float hd = clamp((camDist - hazeStart) / max(hazeEnd - hazeStart, 64.0), 0.0, 1.0);\n"
     "                float hazeF = (1.0 - exp(-hd * hd * 2.6)) * clamp(hazeMax * atm, 0.0, 0.88);\n"
     "                hazeF *= mix(0.55, 1.0, outM);\n"
     "                vec3 hazeCol = (u_weatherMode == 2) ? (vec3(0.13, 0.17, 0.23) + vec3(0.28, 0.34, 0.48) * u_weatherLightning) :\n"
-    "                               ((u_weatherMode == 1) ? (vec3(0.24, 0.29, 0.36) + vec3(0.18, 0.22, 0.30) * u_weatherLightning) :\n"
-    "                               ((u_weatherMode == 4) ? vec3(0.66, 0.72, 0.80) : vec3(0.56, 0.63, 0.72)));\n"
+    "                               (vec3(0.24, 0.29, 0.36) + vec3(0.18, 0.22, 0.30) * u_weatherLightning);\n"
     "                baseColor.rgb = mix(baseColor.rgb, hazeCol, hazeF);\n"
     "            }\n"
     "        }\n"
@@ -3060,8 +3004,6 @@ static const char* g_szGridPostProcessFS =
     "uniform vec3 u_weatherLightningDir;\n"
     "uniform int u_weatherLensDrops;\n"
     "uniform float u_weatherLensStrength;\n"
-    "uniform int u_weatherSnowCover;\n"
-    "uniform float u_weatherSnowAmount;\n"
     "uniform float u_weatherAtmosphere;\n"
     "uniform vec2 u_roofOriginXY;\n"
     "uniform float u_roofInvSize;\n"
@@ -3223,13 +3165,10 @@ static const char* g_szGridPostProcessFS =
     "\n"
     "    float atm = clamp(u_weatherAtmosphere, 0.0, 1.5);\n"
     "    float stormMix = 0.0;\n"
-    "    float snowSkyMix = 0.0;\n"
     "    if (u_weatherStormMix >= 0.0) {\n"
     "        stormMix = clamp(u_weatherStormMix * clamp(atm, 0.35, 1.4), 0.0, 0.98);\n"
     "    } else if (u_weatherMode == 1) stormMix = clamp((0.42 + 0.18 * u_weatherIntensity) * clamp(atm, 0.35, 1.4), 0.0, 0.80);\n"
     "    else if (u_weatherMode == 2) stormMix = clamp((0.82 + 0.16 * u_weatherIntensity) * clamp(atm, 0.45, 1.4), 0.0, 0.98);\n"
-    "    else if (u_weatherMode == 3) snowSkyMix = clamp((0.58 + 0.18 * u_weatherIntensity) * clamp(atm, 0.35, 1.4), 0.0, 0.88);\n"
-    "    else if (u_weatherMode == 4) snowSkyMix = clamp((0.85 + 0.12 * u_weatherIntensity) * clamp(atm, 0.45, 1.4), 0.0, 0.98);\n"
     "\n"
     "    float sunsetFactor = clamp(1.0 - smoothstep(0.08, 0.55, sunElev), 0.0, 1.0);\n"
     "    if (u_sunsetEnable != 0) {\n"
@@ -3244,10 +3183,6 @@ static const char* g_szGridPostProcessFS =
     "        zenithCol = mix(zenithCol, vec3(0.042, 0.058, 0.088), stormMix);\n"
     "        horizonCol = mix(horizonCol, vec3(0.135, 0.170, 0.225), stormMix);\n"
     "        sunCol = mix(sunCol, vec3(0.38, 0.45, 0.56), stormMix);\n"
-    "    } else if (snowSkyMix > 0.01) {\n"
-    "        zenithCol = mix(zenithCol, vec3(0.28, 0.35, 0.45), snowSkyMix);\n"
-    "        horizonCol = mix(horizonCol, vec3(0.60, 0.67, 0.76), snowSkyMix);\n"
-    "        sunCol = mix(sunCol, vec3(0.78, 0.84, 0.92), snowSkyMix);\n"
     "    }\n"
     "\n"
     "    if (u_nightEnable != 0) {\n"
@@ -3258,7 +3193,7 @@ static const char* g_szGridPostProcessFS =
     "    }\n"
     "\n"
     "    vec3 sky = mix(zenithCol, horizonCol, horizonFactor);\n"
-    "    float sunAtten = clamp(1.0 - stormMix * 0.96 - snowSkyMix * 0.80, 0.02, 1.0);\n"
+    "    float sunAtten = clamp(1.0 - stormMix * 0.96, 0.02, 1.0);\n"
     "    float mie = dynSky\n"
     "                ? (pow(sunDot, 8.0) * 0.26 + pow(sunDot, 48.0) * 0.38)\n"
     "                : (pow(sunDot, 8.0) * 0.42 + pow(sunDot, 48.0) * 0.55);\n"
@@ -3275,12 +3210,11 @@ static const char* g_szGridPostProcessFS =
     "    float effCloudCov = u_skyCloudCov;\n"
     "    if (u_weatherStormMix < 0.0) {\n"
     "        if (stormMix > 0.01) effCloudCov = max(effCloudCov, mix(0.76, 0.97, stormMix));\n"
-    "        if (snowSkyMix > 0.01) effCloudCov = max(effCloudCov, mix(0.68, 0.94, snowSkyMix));\n"
     "    }\n"
     "    if (d.z > 0.01 && effCloudCov > 0.01) {\n"
     "        float planeT = 220.0 / max(d.z, 0.035);\n"
     "        vec2 cloudUV = d.xy * planeT * 0.0024;\n"
-    "        float cloudSpeedMult = (stormMix > 0.01) ? (1.2 + stormMix * 1.9) : (1.0 + snowSkyMix * 0.9);\n"
+    "        float cloudSpeedMult = (stormMix > 0.01) ? (1.2 + stormMix * 1.9) : 1.0;\n"
     "        float cloudTimeArg = (u_weatherStormMix >= 0.0) ? u_weatherCloudTime : (u_time * u_skyCloudSpeed * cloudSpeedMult);\n"
     "        vec2 wind = vec2(0.025, 0.012) * cloudTimeArg;\n"
     "        float c1 = fbm4(cloudUV + wind);\n"
@@ -3295,8 +3229,6 @@ static const char* g_szGridPostProcessFS =
     "        if (stormMix > 0.01) {\n"
     "            vec3 darkStormCloud = mix(vec3(0.06, 0.08, 0.11), vec3(0.24, 0.28, 0.35), selfShadow);\n"
     "            cloudBase = mix(cloudBase, darkStormCloud, stormMix * 0.96);\n"
-    "        } else if (snowSkyMix > 0.01) {\n"
-    "            cloudBase = mix(cloudBase, vec3(0.68, 0.74, 0.82), snowSkyMix * 0.85);\n"
     "        }\n"
     "        if (u_nightEnable != 0) {\n"
     "            cloudBase = u_nightTint * 0.50;\n"
@@ -3379,51 +3311,22 @@ static const char* g_szGridPostProcessFS =
     "        }\n"
     "    }\n"
     "\n"
-    "    // Shared edge-safe world normal for BSP Brush/World Chrome, Wet Floor Puddles & Dynamic Snow Cover (at most 1x per pixel)\n"
+    "    // Shared edge-safe world normal for BSP Brush/World Chrome & Wet Floor Puddles (at most 1x per pixel)\n"
     "    bool wantWorldChrome = (!isSky && !isWater && !isViewModel && hasWorldPos && depth > 0.15 &&\n"
     "                            u_chromeEnable != 0 &&\n"
     "                            ((isBrush && u_chromeBrushesEnable != 0) || (!isBrush && u_chromeWorldEnable != 0)));\n"
     "    bool dynWeather = (u_weatherStormMix >= 0.0);\n"
     "    bool wantPuddles = (!isSky && !isWater && !isViewModel && u_puddlesEnable != 0 && hasWorldPos && depth > 0.15 &&\n"
     "                        (!dynWeather || u_weatherWetness > 0.01));\n"
-    "    bool wantSnowCover = (!isSky && !isWater && !isViewModel && hasWorldPos && depth > 0.15 &&\n"
-    "                          u_weatherMode >= 3 && u_weatherSnowCover != 0 && u_weatherSnowAmount > 0.01);\n"
     "    bool wantWetSheen = (!isSky && !isWater && !isViewModel && hasWorldPos && depth > 0.15 && u_weatherAtmosphere > 0.05 &&\n"
     "                         (dynWeather ? (u_weatherWetness > 0.01) : (u_weatherMode == 1 || u_weatherMode == 2)));\n"
     "    bool wantWeatherMask = (!isSky && !isViewModel && hasWorldPos && depth > 0.15 &&\n"
     "                            (dynWeather ? (u_weatherAtmosphere > 0.01 || u_weatherStormMix > 0.01 || u_weatherWetness > 0.01) : (u_weatherMode > 0)));\n"
     "    vec3 worldNormal = vec3(0.0, 0.0, 1.0);\n"
-    "    if (wantWorldChrome || wantPuddles || wantSnowCover || wantWetSheen || wantWeatherMask) {\n"
+    "    if (wantWorldChrome || wantPuddles || wantWetSheen || wantWeatherMask) {\n"
     "        worldNormal = ReconstructEdgeSafeNormal(v_uv, worldPos, depth);\n"
     "    }\n"
     "    float cachedOutdoorMask = wantWeatherMask ? WeatherOutdoorMask(worldPos, worldNormal) : 1.0;\n"
-    "\n"
-    "    // Clean Organic Powdery Snow Cover on outdoor surfaces (ZERO square artifacts, suppresses puddle glare)\n"
-    "    float appliedSnowMask = 0.0;\n"
-    "    if (wantSnowCover) {\n"
-    "        float upSlope = smoothstep(0.56, 0.86, worldNormal.z);\n"
-    "        if (upSlope > 0.005) {\n"
-    "            float outdoor = cachedOutdoorMask;\n"
-    "            if (outdoor > 0.005) {\n"
-    "                float n1 = fbm4(worldPos.xy * 0.009);\n"
-    "                float n2 = fbm4(worldPos.xy * 0.036 + vec2(7.3, 2.9));\n"
-    "                float grain = fbm4(worldPos.xy * 0.18 + vec2(13.1, 5.4));\n"
-    "                float snowThreshold = 1.0 - clamp(u_weatherSnowAmount, 0.05, 1.0) * 0.90;\n"
-    "                float coverVal = upSlope * 0.72 + n1 * 0.34 + n2 * 0.12;\n"
-    "                float snowMask = smoothstep(snowThreshold - 0.12, snowThreshold + 0.18, coverVal) * upSlope * outdoor;\n"
-    "                snowMask = clamp(snowMask, 0.0, 0.90);\n"
-    "                if (snowMask > 0.002) {\n"
-    "                    appliedSnowMask = snowMask;\n"
-    "                    float surfLum = clamp(dot(origTexColor, vec3(0.299, 0.587, 0.114)) * 1.25, 0.18, 0.96);\n"
-    "                    vec3 shadowSnow = vec3(0.52, 0.62, 0.75);\n"
-    "                    vec3 litSnow = vec3(0.84, 0.88, 0.93);\n"
-    "                    vec3 snowCol = mix(shadowSnow, litSnow, smoothstep(0.18, 0.86, surfLum));\n"
-    "                    snowCol *= (0.50 + 0.55 * surfLum) * (0.93 + 0.11 * grain);\n"
-    "                    baseColor.rgb = mix(baseColor.rgb, clamp(snowCol, 0.0, 0.88), snowMask);\n"
-    "                }\n"
-    "            }\n"
-    "        }\n"
-    "    }\n"
     "\n"
     "    // Rain-Soaked Outdoor Wet Darkening & Damp Sky Fresnel Sheen (even when puddles are off!)\n"
     "    if (wantWetSheen) {\n"
@@ -3493,8 +3396,8 @@ static const char* g_szGridPostProcessFS =
     "            float covThresh = 1.0 - clamp(effPudCov, 0.02, 0.95);\n"
     "            float puddleFade = dynWeather ? smoothstep(0.06, 0.45, dynWet) : 1.0;\n"
     "            float dampFade = dynWeather ? smoothstep(0.01, 0.35, dynWet) : 1.0;\n"
-    "            float puddleMask = smoothstep(covThresh - 0.05, covThresh + 0.05, pNoise) * upGuard * (1.0 - appliedSnowMask * 0.92) * puddleFade;\n"
-    "            float wetMask = smoothstep(covThresh - 0.16, covThresh + 0.02, pNoise) * upGuard * (1.0 - appliedSnowMask * 0.85) * dampFade;\n"
+    "            float puddleMask = smoothstep(covThresh - 0.05, covThresh + 0.05, pNoise) * upGuard * puddleFade;\n"
+    "            float wetMask = smoothstep(covThresh - 0.16, covThresh + 0.02, pNoise) * upGuard * dampFade;\n"
     "            baseColor.rgb *= mix(1.0, 0.62, wetMask);\n"
     "\n"
     "            if (puddleMask > 0.001) {\n"
@@ -3700,7 +3603,7 @@ static const char* g_szGridPostProcessFS =
     "    if (u_godraysEnable != 0) {\n"
     "        float wRayAtten = (u_weatherStormMix >= 0.0)\n"
     "                          ? 1.0\n"
-    "                          : ((u_weatherMode == 2 || u_weatherMode == 4) ? 0.10 : ((u_weatherMode == 1 || u_weatherMode == 3) ? 0.38 : 1.0));\n"
+    "                          : ((u_weatherMode == 2) ? 0.10 : ((u_weatherMode == 1) ? 0.38 : 1.0));\n"
     "        baseColor.rgb += texture2D(u_godRaysTex, v_uv).rgb * (u_godraysIntensity * wRayAtten);\n"
     "    }\n"
     "\n"
@@ -3708,7 +3611,7 @@ static const char* g_szGridPostProcessFS =
     "    vec3 overBright = max(baseColor.rgb - vec3(0.95), vec3(0.0));\n"
     "    baseColor.rgb = min(baseColor.rgb, vec3(0.95)) + overBright / (vec3(1.0) + overBright * 1.25);\n"
     "\n"
-    "    // Atmospheric Distance Fog calculation (harmonizes with active weather sky & storm/winter haze)\n"
+    "    // Atmospheric Distance Fog calculation (harmonizes with active weather sky & storm haze)\n"
     "    float fogFactor = 0.0;\n"
     "    vec3 effFogColor = u_fogColor;\n"
     "    if (u_weatherAtmosphere > 0.02) {\n"
@@ -3720,9 +3623,7 @@ static const char* g_szGridPostProcessFS =
     "            vec3 wFogCol = mix(dynDayMist, dynStormMist, smoothstep(0.10, 0.78, sm));\n"
     "            effFogColor = mix(u_fogColor, wFogCol, clamp(0.92 * u_weatherAtmosphere, 0.0, 0.96));\n"
     "        } else if (!dynWeather && u_weatherMode > 0) {\n"
-    "            vec3 wFogCol = (u_weatherMode == 2) ? vec3(0.12, 0.16, 0.22) :\n"
-    "                           ((u_weatherMode == 1) ? vec3(0.24, 0.29, 0.36) :\n"
-    "                           ((u_weatherMode == 4) ? vec3(0.64, 0.70, 0.78) : vec3(0.56, 0.63, 0.72)));\n"
+    "            vec3 wFogCol = (u_weatherMode == 2) ? vec3(0.12, 0.16, 0.22) : vec3(0.24, 0.29, 0.36);\n"
     "            effFogColor = mix(u_fogColor, wFogCol, clamp(0.82 * u_weatherAtmosphere, 0.0, 0.95));\n"
     "        }\n"
     "    }\n"
@@ -3846,14 +3747,6 @@ static const char* g_szGridPostProcessFS =
     "                vec3 cooled = mix(baseColor.rgb, vec3(curL), desatA) * vec3(0.74, 0.83, 0.96);\n"
     "                float darkA = mix(0.74, 0.56, outM);\n"
     "                baseColor.rgb = mix(baseColor.rgb, cooled * darkA, clamp(atm * 0.95, 0.0, 1.15));\n"
-    "            } else if (u_weatherMode == 3) {\n"
-    "                float desatA = clamp(0.30 * atm, 0.0, 0.50);\n"
-    "                vec3 cold = mix(baseColor.rgb, vec3(curL), desatA) * vec3(0.86, 0.92, 1.02);\n"
-    "                baseColor.rgb = mix(baseColor.rgb, cold * 0.88, clamp(atm, 0.0, 1.0));\n"
-    "            } else if (u_weatherMode == 4) {\n"
-    "                float desatA = clamp(0.44 * atm, 0.0, 0.65);\n"
-    "                vec3 cold = mix(baseColor.rgb, vec3(curL), desatA) * vec3(0.84, 0.91, 1.02);\n"
-    "                baseColor.rgb = mix(baseColor.rgb, cold * 0.82, clamp(atm, 0.0, 1.0));\n"
     "            }\n"
     "        }\n"
     "\n"
@@ -3885,15 +3778,14 @@ static const char* g_szGridPostProcessFS =
     "                vec3 hazeCol = mix(dayMistCol, stormMistCol, smoothstep(0.10, 0.78, s)) + vec3(0.28, 0.34, 0.48) * u_weatherLightning;\n"
     "                baseColor.rgb = mix(baseColor.rgb, hazeCol, hazeF);\n"
     "            } else {\n"
-    "                float hazeStart = (u_weatherMode == 2) ? 160.0 : ((u_weatherMode == 4) ? 110.0 : 280.0);\n"
-    "                float hazeEnd   = (u_weatherMode == 2) ? 2100.0 : ((u_weatherMode == 4) ? 1450.0 : 2600.0);\n"
-    "                float hazeMax   = (u_weatherMode == 2) ? 0.62 : ((u_weatherMode == 4) ? 0.80 : ((u_weatherMode == 3) ? 0.42 : 0.32));\n"
+    "                float hazeStart = (u_weatherMode == 2) ? 160.0 : 280.0;\n"
+    "                float hazeEnd   = (u_weatherMode == 2) ? 2100.0 : 2600.0;\n"
+    "                float hazeMax   = (u_weatherMode == 2) ? 0.62 : 0.32;\n"
     "                float hd = clamp((camDist - hazeStart) / max(hazeEnd - hazeStart, 64.0), 0.0, 1.0);\n"
     "                float hazeF = (1.0 - exp(-hd * hd * 2.6)) * clamp(hazeMax * atm, 0.0, 0.88);\n"
     "                hazeF *= mix(0.55, 1.0, outM);\n"
     "                vec3 hazeCol = (u_weatherMode == 2) ? (vec3(0.13, 0.17, 0.23) + vec3(0.28, 0.34, 0.48) * u_weatherLightning) :\n"
-    "                               ((u_weatherMode == 1) ? (vec3(0.24, 0.29, 0.36) + vec3(0.18, 0.22, 0.30) * u_weatherLightning) :\n"
-    "                               ((u_weatherMode == 4) ? vec3(0.66, 0.72, 0.80) : vec3(0.56, 0.63, 0.72)));\n"
+    "                               (vec3(0.24, 0.29, 0.36) + vec3(0.18, 0.22, 0.30) * u_weatherLightning);\n"
     "                baseColor.rgb = mix(baseColor.rgb, hazeCol, hazeF);\n"
     "            }\n"
     "        }\n"
@@ -4380,8 +4272,6 @@ bool WorldShader_Init(void)
     u_loc_fast_weatherLightningDir = pglGetUniformLocation(g_uiFastPostProcessProgram, "u_weatherLightningDir");
     u_loc_fast_weatherLensDrops = pglGetUniformLocation(g_uiFastPostProcessProgram, "u_weatherLensDrops");
     u_loc_fast_weatherLensStrength = pglGetUniformLocation(g_uiFastPostProcessProgram, "u_weatherLensStrength");
-    u_loc_fast_weatherSnowCover = pglGetUniformLocation(g_uiFastPostProcessProgram, "u_weatherSnowCover");
-    u_loc_fast_weatherSnowAmount = pglGetUniformLocation(g_uiFastPostProcessProgram, "u_weatherSnowAmount");
     u_loc_fast_weatherAtmosphere = pglGetUniformLocation(g_uiFastPostProcessProgram, "u_weatherAtmosphere");
     u_loc_fast_roofOriginXY = pglGetUniformLocation(g_uiFastPostProcessProgram, "u_roofOriginXY");
     u_loc_fast_roofInvSize = pglGetUniformLocation(g_uiFastPostProcessProgram, "u_roofInvSize");
@@ -4491,8 +4381,6 @@ bool WorldShader_Init(void)
             u_loc_grid_weatherLightningDir = pglGetUniformLocation(g_uiGridPostProcessProgram, "u_weatherLightningDir");
             u_loc_grid_weatherLensDrops = pglGetUniformLocation(g_uiGridPostProcessProgram, "u_weatherLensDrops");
             u_loc_grid_weatherLensStrength = pglGetUniformLocation(g_uiGridPostProcessProgram, "u_weatherLensStrength");
-            u_loc_grid_weatherSnowCover = pglGetUniformLocation(g_uiGridPostProcessProgram, "u_weatherSnowCover");
-            u_loc_grid_weatherSnowAmount = pglGetUniformLocation(g_uiGridPostProcessProgram, "u_weatherSnowAmount");
             u_loc_grid_weatherAtmosphere = pglGetUniformLocation(g_uiGridPostProcessProgram, "u_weatherAtmosphere");
             u_loc_grid_roofOriginXY = pglGetUniformLocation(g_uiGridPostProcessProgram, "u_roofOriginXY");
             u_loc_grid_roofInvSize = pglGetUniformLocation(g_uiGridPostProcessProgram, "u_roofInvSize");
@@ -4790,8 +4678,6 @@ bool WorldShader_Init(void)
         REG_WM_CVAR("wm_weather_lens_strength", "0.75");
         REG_WM_CVAR("wm_weather_lightning", "1");
         REG_WM_CVAR("wm_weather_lightning_freq", "1.0");
-        REG_WM_CVAR("wm_weather_snow_cover", "1");
-        REG_WM_CVAR("wm_weather_snow_amount", "0.75");
         REG_WM_CVAR("wm_weather_atmosphere", "1.0");
         REG_WM_CVAR("wm_weather_sound", "1");
         REG_WM_CVAR("wm_weather_sound_vol", "0.35");
@@ -6097,8 +5983,6 @@ struct CVarSyncCache
     float weather_lens_strength;
     bool weather_lightning;
     float weather_lightning_freq;
-    bool weather_snow_cover;
-    float weather_snow_amount;
     float weather_atmosphere;
     bool weather_sound;
     float weather_sound_vol;
@@ -6424,8 +6308,6 @@ void Cmd_WMReset_WorldMod(void)
         gEngfuncs.Cvar_SetValue("wm_weather_lens_strength", 0.75f);
         gEngfuncs.Cvar_SetValue("wm_weather_lightning", 1.0f);
         gEngfuncs.Cvar_SetValue("wm_weather_lightning_freq", 1.0f);
-        gEngfuncs.Cvar_SetValue("wm_weather_snow_cover", 1.0f);
-        gEngfuncs.Cvar_SetValue("wm_weather_snow_amount", 0.75f);
         gEngfuncs.Cvar_SetValue("wm_weather_atmosphere", 1.0f);
         gEngfuncs.Cvar_SetValue("wm_weather_sound", 1.0f);
         gEngfuncs.Cvar_SetValue("wm_weather_sound_vol", 0.35f);
@@ -6613,8 +6495,6 @@ static void WorldShader_SyncSettingsFromCVars(void)
         READ_INIT_CV_F("wm_weather_lens_strength", g_Settings.weather_lens_strength, s_SyncCache.weather_lens_strength);
         READ_INIT_CV_B("wm_weather_lightning", g_Settings.weather_lightning, s_SyncCache.weather_lightning);
         READ_INIT_CV_F("wm_weather_lightning_freq", g_Settings.weather_lightning_freq, s_SyncCache.weather_lightning_freq);
-        READ_INIT_CV_B("wm_weather_snow_cover", g_Settings.weather_snow_cover, s_SyncCache.weather_snow_cover);
-        READ_INIT_CV_F("wm_weather_snow_amount", g_Settings.weather_snow_amount, s_SyncCache.weather_snow_amount);
         READ_INIT_CV_F("wm_weather_atmosphere", g_Settings.weather_atmosphere, s_SyncCache.weather_atmosphere);
         READ_INIT_CV_B("wm_weather_sound", g_Settings.weather_sound, s_SyncCache.weather_sound);
         READ_INIT_CV_F("wm_weather_sound_vol", g_Settings.weather_sound_vol, s_SyncCache.weather_sound_vol);
@@ -6892,8 +6772,6 @@ static void WorldShader_SyncSettingsFromCVars(void)
     SyncCVarFloat("wm_weather_lens_strength", &g_Settings.weather_lens_strength, &s_SyncCache.weather_lens_strength);
     SyncCVarBool("wm_weather_lightning", &g_Settings.weather_lightning, &s_SyncCache.weather_lightning);
     SyncCVarFloat("wm_weather_lightning_freq", &g_Settings.weather_lightning_freq, &s_SyncCache.weather_lightning_freq);
-    SyncCVarBool("wm_weather_snow_cover", &g_Settings.weather_snow_cover, &s_SyncCache.weather_snow_cover);
-    SyncCVarFloat("wm_weather_snow_amount", &g_Settings.weather_snow_amount, &s_SyncCache.weather_snow_amount);
     SyncCVarFloat("wm_weather_atmosphere", &g_Settings.weather_atmosphere, &s_SyncCache.weather_atmosphere);
     SyncCVarBool("wm_weather_sound", &g_Settings.weather_sound, &s_SyncCache.weather_sound);
     SyncCVarFloat("wm_weather_sound_vol", &g_Settings.weather_sound_vol, &s_SyncCache.weather_sound_vol);
@@ -7062,7 +6940,7 @@ void WorldShader_BeginScene(int screenW, int screenH, struct ref_params_s* ppara
         bool godraysActive = g_Settings.master_enable && g_Settings.godrays;
         bool puddlesActive = g_Settings.master_enable && g_Settings.puddles;
         bool procSkyActive = g_Settings.master_enable && g_Settings.proc_sky;
-        bool weatherActive = g_Settings.master_enable && (g_Settings.weather_mode > WEATHER_OFF || g_Settings.weather_dynamic);
+        bool weatherActive = g_Settings.master_enable && ((g_Settings.weather_mode > WEATHER_OFF && g_Settings.weather_mode < WEATHER_MODE_COUNT) || g_Settings.weather_dynamic);
         bool worldChromeActive = g_Settings.master_enable && g_Settings.props_chrome_enable &&
                                  (g_Settings.chrome_apply_brushes || g_Settings.chrome_apply_world);
         if (gridActive || fogActive || g_Settings.custom_sky_enable ||
@@ -7131,6 +7009,8 @@ static void BindAndUploadPostProcessProgram(
     float effCloudCov = dynW.active ? dynW.cloudCov : g_Settings.sky_cloud_cov;
     float effGodraysInt = dynW.active ? (g_Settings.godrays_intensity * dynW.godraysMult) : g_Settings.godrays_intensity;
     float effPuddleRain = dynW.active ? (g_Settings.puddle_rain * dynW.rainAmount) : g_Settings.puddle_rain;
+    if (g_Settings.weather_mode < WEATHER_OFF || g_Settings.weather_mode >= WEATHER_MODE_COUNT)
+        g_Settings.weather_mode = WEATHER_OFF;
     int effWeatherMode = (g_Settings.master_enable && !dynW.active) ? g_Settings.weather_mode : 0;
     float effStormMix = dynW.active ? dynW.stormMix : -1.0f;
     float effWetness = dynW.active ? dynW.wetness : -1.0f;
@@ -7260,8 +7140,6 @@ static void BindAndUploadPostProcessProgram(
         if (u_loc_grid_weatherLightningDir >= 0) pglUniform3f(u_loc_grid_weatherLightningDir, wLightDir[0], wLightDir[1], wLightDir[2]);
         if (u_loc_grid_weatherLensDrops >= 0) pglUniform1i(u_loc_grid_weatherLensDrops, g_Settings.weather_lens_drops ? 1 : 0);
         if (u_loc_grid_weatherLensStrength >= 0) pglUniform1f(u_loc_grid_weatherLensStrength, g_Settings.weather_lens_strength);
-        if (u_loc_grid_weatherSnowCover >= 0) pglUniform1i(u_loc_grid_weatherSnowCover, g_Settings.weather_snow_cover ? 1 : 0);
-        if (u_loc_grid_weatherSnowAmount >= 0) pglUniform1f(u_loc_grid_weatherSnowAmount, g_Settings.weather_snow_amount);
         if (u_loc_grid_weatherAtmosphere >= 0) pglUniform1f(u_loc_grid_weatherAtmosphere, g_Settings.weather_atmosphere);
         if (u_loc_grid_roofOriginXY >= 0) pglUniform2f(u_loc_grid_roofOriginXY, wRoofOrig[0], wRoofOrig[1]);
         if (u_loc_grid_roofInvSize >= 0) pglUniform1f(u_loc_grid_roofInvSize, wRoofInv);
@@ -7379,8 +7257,6 @@ static void BindAndUploadPostProcessProgram(
         if (u_loc_fast_weatherLightningDir >= 0) pglUniform3f(u_loc_fast_weatherLightningDir, wLightDir[0], wLightDir[1], wLightDir[2]);
         if (u_loc_fast_weatherLensDrops >= 0) pglUniform1i(u_loc_fast_weatherLensDrops, g_Settings.weather_lens_drops ? 1 : 0);
         if (u_loc_fast_weatherLensStrength >= 0) pglUniform1f(u_loc_fast_weatherLensStrength, g_Settings.weather_lens_strength);
-        if (u_loc_fast_weatherSnowCover >= 0) pglUniform1i(u_loc_fast_weatherSnowCover, g_Settings.weather_snow_cover ? 1 : 0);
-        if (u_loc_fast_weatherSnowAmount >= 0) pglUniform1f(u_loc_fast_weatherSnowAmount, g_Settings.weather_snow_amount);
         if (u_loc_fast_weatherAtmosphere >= 0) pglUniform1f(u_loc_fast_weatherAtmosphere, g_Settings.weather_atmosphere);
         if (u_loc_fast_roofOriginXY >= 0) pglUniform2f(u_loc_fast_roofOriginXY, wRoofOrig[0], wRoofOrig[1]);
         if (u_loc_fast_roofInvSize >= 0) pglUniform1f(u_loc_fast_roofInvSize, wRoofInv);
@@ -7461,7 +7337,7 @@ void WorldShader_ExecutePostProcess(int screenW, int screenH, bool useSavedTarge
     bool godraysActive = g_Settings.master_enable && g_Settings.godrays;
     bool puddlesActive = g_Settings.master_enable && g_Settings.puddles;
     bool procSkyActive = g_Settings.master_enable && g_Settings.proc_sky;
-    bool weatherActive = g_Settings.master_enable && (g_Settings.weather_mode > WEATHER_OFF || g_Settings.weather_dynamic);
+    bool weatherActive = g_Settings.master_enable && ((g_Settings.weather_mode > WEATHER_OFF && g_Settings.weather_mode < WEATHER_MODE_COUNT) || g_Settings.weather_dynamic);
     bool skyActive = g_Settings.master_enable && (g_Settings.custom_sky_enable || procSkyActive || godraysActive || weatherActive || (g_Settings.sky_exclude_grading && (anyLightingActive || anyGradingActive || fogActive)));
     bool worldChromeActive = g_Settings.master_enable && g_Settings.props_chrome_enable &&
                              (g_Settings.chrome_apply_brushes || g_Settings.chrome_apply_world);
@@ -7594,7 +7470,7 @@ void WorldShader_ExecutePostProcess(int screenW, int screenH, bool useSavedTarge
             }
             glBindTexture(GL_TEXTURE_2D, 0);
             pglUseProgram(0);
-            // Render post-sky 4-layer volumetric 3D Rain/Snow directly into g_uiDownscaleFBO (visible over skybox, clipped by depth/roof/viewmodel!)
+            // Render post-sky volumetric 3D Rain directly into g_uiDownscaleFBO (visible over skybox, clipped by depth/roof/viewmodel!)
             if (WorldWeather_IsActive())
             {
                 WorldWeather_RenderOverlay(targetW, targetH, flTime, g_uiSceneDepthTex, g_uiSkyMaskTex);
@@ -7768,7 +7644,7 @@ void WorldShader_ExecutePostProcess(int screenW, int screenH, bool useSavedTarge
     if (pglUseProgram)
         pglUseProgram(0);
 
-    // Direct Native path: render post-sky 4-layer volumetric 3D Rain/Snow + subtle specular edge droplets
+    // Direct Native path: render post-sky volumetric 3D Rain + subtle specular edge droplets
     if (WorldWeather_IsActive())
     {
         WorldWeather_RenderOverlay(screenW, screenH, flTime, g_uiSceneDepthTex, g_uiSkyMaskTex);

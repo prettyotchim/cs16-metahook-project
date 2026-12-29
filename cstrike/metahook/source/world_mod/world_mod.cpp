@@ -188,8 +188,6 @@ void WorldMod_InitDefaults(void)
     g_Settings.weather_lens_strength = 0.75f;
     g_Settings.weather_lightning = true;
     g_Settings.weather_lightning_freq = 1.0f;
-    g_Settings.weather_snow_cover = true;
-    g_Settings.weather_snow_amount = 0.75f;
     g_Settings.weather_atmosphere = 1.0f;
     g_Settings.weather_sound = true;
     g_Settings.weather_sound_vol = 0.35f;
@@ -703,24 +701,6 @@ void WorldMod_ApplyWeatherPreset(int modeIndex)
         g_Settings.weather_lightning_freq = 1.25f;
         break;
 
-    case WEATHER_SNOWFALL:
-        g_Settings.weather_intensity = 0.95f;
-        g_Settings.weather_wind = 0.45f;
-        g_Settings.weather_size = 1.05f;
-        g_Settings.weather_snow_cover = true;
-        g_Settings.weather_snow_amount = 0.70f;
-        g_Settings.weather_lightning = false;
-        break;
-
-    case WEATHER_BLIZZARD:
-        g_Settings.weather_intensity = 1.65f;
-        g_Settings.weather_wind = 1.65f;
-        g_Settings.weather_size = 1.15f;
-        g_Settings.weather_snow_cover = true;
-        g_Settings.weather_snow_amount = 0.92f;
-        g_Settings.weather_lightning = false;
-        break;
-
     case WEATHER_OFF:
     default:
         break;
@@ -884,8 +864,6 @@ void WorldMod_SaveConfig(const char* szFilename)
     fprintf(fp, "weather_lens_strength=%.3f\n", g_Settings.weather_lens_strength);
     fprintf(fp, "weather_lightning=%d\n", g_Settings.weather_lightning ? 1 : 0);
     fprintf(fp, "weather_lightning_freq=%.3f\n", g_Settings.weather_lightning_freq);
-    fprintf(fp, "weather_snow_cover=%d\n", g_Settings.weather_snow_cover ? 1 : 0);
-    fprintf(fp, "weather_snow_amount=%.3f\n", g_Settings.weather_snow_amount);
     fprintf(fp, "weather_atmosphere=%.3f\n", g_Settings.weather_atmosphere);
     fprintf(fp, "weather_sound=%d\n", g_Settings.weather_sound ? 1 : 0);
     fprintf(fp, "weather_sound_vol=%.3f\n", g_Settings.weather_sound_vol);
@@ -1057,7 +1035,11 @@ void WorldMod_LoadConfig(const char* szFilename)
             else if (!strcmp(key, "skin_spec_intensity")) g_Settings.skin_spec_intensity = (float)atof(val);
 
             // GPU Atmospheric Weather
-            else if (!strcmp(key, "weather_mode")) g_Settings.weather_mode = atoi(val);
+            else if (!strcmp(key, "weather_mode"))
+            {
+                int wm = atoi(val);
+                g_Settings.weather_mode = (wm >= WEATHER_OFF && wm < WEATHER_MODE_COUNT) ? wm : WEATHER_OFF;
+            }
             else if (!strcmp(key, "weather_intensity")) g_Settings.weather_intensity = (float)atof(val);
             else if (!strcmp(key, "weather_wind")) g_Settings.weather_wind = (float)atof(val);
             else if (!strcmp(key, "weather_wind_dir")) g_Settings.weather_wind_dir = (float)atof(val);
@@ -1067,8 +1049,6 @@ void WorldMod_LoadConfig(const char* szFilename)
             else if (!strcmp(key, "weather_lens_strength")) g_Settings.weather_lens_strength = (float)atof(val);
             else if (!strcmp(key, "weather_lightning")) g_Settings.weather_lightning = (atoi(val) != 0);
             else if (!strcmp(key, "weather_lightning_freq")) g_Settings.weather_lightning_freq = (float)atof(val);
-            else if (!strcmp(key, "weather_snow_cover")) g_Settings.weather_snow_cover = (atoi(val) != 0);
-            else if (!strcmp(key, "weather_snow_amount")) g_Settings.weather_snow_amount = (float)atof(val);
             else if (!strcmp(key, "weather_atmosphere")) g_Settings.weather_atmosphere = (float)atof(val);
             else if (!strcmp(key, "weather_sound")) g_Settings.weather_sound = (atoi(val) != 0);
             else if (!strcmp(key, "weather_sound_vol")) g_Settings.weather_sound_vol = (float)atof(val);

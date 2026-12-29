@@ -110,8 +110,6 @@ enum WeatherMode
     WEATHER_OFF = 0,
     WEATHER_LIGHT_RAIN,
     WEATHER_HEAVY_STORM,
-    WEATHER_SNOWFALL,
-    WEATHER_BLIZZARD,
     WEATHER_MODE_COUNT
 };
 
@@ -264,20 +262,18 @@ struct WorldModSettings
     float skin_rim_intensity;        // Rim-light intensity (0.0 .. 2.0, default 0.65)
     float skin_spec_intensity;       // Specular highlight intensity (0.0 .. 2.0, default 0.70)
 
-    // 17. GPU Atmospheric Weather (Rain, Storm/Lightning, Snowfall, Blizzard + Ambient Audio)
-    int weather_mode;                // WeatherMode enum (0=Off, 1=LightRain, 2=Storm, 3=Snow, 4=Blizzard)
+    // 17. GPU Atmospheric Weather (Rain, Storm/Lightning + Ambient Audio)
+    int weather_mode;                // WeatherMode enum (0=Off, 1=LightRain, 2=Storm)
     float weather_intensity;         // Precipitation density/strength (0.1 .. 2.0, default 1.0)
     float weather_wind;              // Wind strength (0.0 .. 2.0, default 0.65)
     float weather_wind_dir;          // Wind azimuth in degrees (0.0 .. 360.0, default 35.0)
-    float weather_size;              // Drop / flake scale multiplier (0.5 .. 2.0, default 1.0)
+    float weather_size;              // Drop scale multiplier (0.5 .. 2.0, default 1.0)
     bool weather_roof_clip;          // Use Roof Height Map to keep interiors/tunnels dry (default true)
     bool weather_lens_drops;         // Screen-edge rain droplets with clear crosshair center (default true)
     float weather_lens_strength;     // Lens droplet intensity (0.1 .. 1.5, default 0.75)
     bool weather_lightning;          // Storm clouds & lightning flashes during rain/storm (default true)
     float weather_lightning_freq;    // Lightning frequency multiplier (0.2 .. 2.5, default 1.0)
-    bool weather_snow_cover;         // Dynamic shader snow accumulation on any map (default true)
-    float weather_snow_amount;       // Snow cover density/thickness (0.1 .. 1.0, default 0.75)
-    float weather_atmosphere;        // Storm darkness / winter mood / weather haze strength (0.0 .. 1.5, default 1.0)
+    float weather_atmosphere;        // Storm darkness / weather haze strength (0.0 .. 1.5, default 1.0)
     bool weather_sound;              // Enable WinMM ambient weather audio (default true)
     float weather_sound_vol;         // Ambient audio volume (0.0 .. 1.0, default 0.55)
     bool weather_sound_muffle;       // Low-pass muffle audio when indoors / under roof (default true)

@@ -11,7 +11,7 @@ void WorldWeather_VidInit(void);
 // Per-frame CPU update: amortized 96x96 top-down Roof Height Map, lightning state machine, audio update
 void WorldWeather_Update(float curTime, const float camPos[3], const float viewAngles[3], bool isInGame);
 
-// Post-sky 4-layer volumetric 3D Rain / Snow overlay (renders AFTER EvalProceduralSky & fog,
+// Post-sky volumetric 3D Rain overlay (renders AFTER EvalProceduralSky & fog,
 // depth-tested against g_uiSceneDepthTex so precipitation is visible over skybox and clipped by walls/roofs/viewmodel)
 void WorldWeather_RenderOverlay(int targetW, int targetH, float curTime, GLuint depthTex, GLuint skyMaskTex);
 
