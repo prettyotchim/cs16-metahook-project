@@ -27,7 +27,7 @@ struct MasterMenuSettings
     int  skin_rot_order;        // 0=Sequential, 1=Random (default 0)
     int  selected_skin_cat;
     int  selected_skin_idx;
-    int  selected_skin_collection; // 0 = Valorant, 1 = CS:GO
+    int  selected_skin_collection; // 0 = Valorant, 1 = CS 2, 2 = CS 1.6
     char inspect_key[32]; // Default "f"
     int  righthand;       // 1 = right hand (default), 0 = left hand
 

@@ -15,9 +15,15 @@
 enum SkinCollectionType
 {
     SKIN_COL_VALORANT = 0,
-    SKIN_COL_CSGO     = 1,
-    SKIN_COL_DEFAULT  = 2  // Shown at bottom of every collection tab
+    SKIN_COL_CS2      = 1,
+    SKIN_COL_CS16     = 2,
+    SKIN_COL_DEFAULT  = 3  // Shown at bottom of every collection tab
 };
+
+static bool IsValidSkinCollection(int col)
+{
+    return (col == SKIN_COL_VALORANT || col == SKIN_COL_CS2 || col == SKIN_COL_CS16);
+}
 
 struct CustomSkinItem
 {
@@ -50,7 +56,7 @@ struct WeaponSkinCategory
 static const WeaponSkinCategory s_WeaponCategories[] = {
     // Knives
     {
-        "Нож", "Knife", "knife", 46,
+        "Нож", "Knife", "knife", 47,
         {
             // Valorant
             { "Karambit Champions", "Karambit Champions", "champions", "models/custom_skins/knife/champions/v_knife.mdl", nullptr, 0u, SKIN_COL_VALORANT },
@@ -59,46 +65,48 @@ static const WeaponSkinCategory s_WeaponCategories[] = {
             { "Oni Katana", "Oni Katana", "onikatana", "models/custom_skins/knife/onikatana/v_knife.mdl", nullptr, 0u, SKIN_COL_VALORANT },
             { "Anarchia", "Anarchia", "anarchia", "models/custom_skins/knife/anarchia/v_knife.mdl", nullptr, 0u, SKIN_COL_VALORANT },
             { "Xenohunter", "Xenohunter", "xenohunter", "models/custom_skins/knife/xenohunter/v_knife.mdl", nullptr, 0u, SKIN_COL_VALORANT },
-            // CS:GO
-            { "Karambit | Gamma Doppler", "Karambit | Gamma Doppler", "csgo_kara_gamma", "models/custom_skins/knife/csgo_kara_gamma/v_knife.mdl", nullptr, 0u, SKIN_COL_CSGO },
-            { "Karambit | Doppler Black Purple", "Karambit | Doppler Black Purple", "csgo_kara_purple", "models/custom_skins/knife/csgo_kara_purple/v_knife.mdl", nullptr, 0u, SKIN_COL_CSGO },
-            { "Butterfly | Lore Next Gen", "Butterfly | Lore Next Gen", "csgo_bfly_lore", "models/custom_skins/knife/csgo_bfly_lore/v_knife.mdl", nullptr, 0u, SKIN_COL_CSGO },
-            { "M9 Bayonet | Ruby", "M9 Bayonet | Ruby", "csgo_m9_ruby", "models/custom_skins/knife/csgo_m9_ruby/v_knife.mdl", nullptr, 0u, SKIN_COL_CSGO },
-            { "M9 Bayonet | Doppler Sapphire", "M9 Bayonet | Doppler Sapphire", "csgo_m9_sapphire", "models/custom_skins/knife/csgo_m9_sapphire/v_knife.mdl", nullptr, 0u, SKIN_COL_CSGO },
-            { "M9 Bayonet | King Snake", "M9 Bayonet | King Snake", "csgo_m9_ksnake", "models/custom_skins/knife/csgo_m9_ksnake/v_knife.mdl", nullptr, 0u, SKIN_COL_CSGO },
-            { "M9 Bayonet | Classic (CT)", "M9 Bayonet | Classic (CT)", "csgo_m9_ct", "models/custom_skins/knife/csgo_m9_ct/v_knife.mdl", nullptr, 0u, SKIN_COL_CSGO },
-            { "M9 Bayonet | Classic (T)", "M9 Bayonet | Classic (T)", "csgo_m9_t", "models/custom_skins/knife/csgo_m9_t/v_knife.mdl", nullptr, 0u, SKIN_COL_CSGO },
-            { "M9 Bayonet | Trollface", "M9 Bayonet | Trollface", "csgo_m9_troll", "models/custom_skins/knife/csgo_m9_troll/v_knife.mdl", nullptr, 0u, SKIN_COL_CSGO },
-            { "Bayonet | Black Waves", "Bayonet | Black Waves", "csgo_bayonet_bwaves", "models/custom_skins/knife/csgo_bayonet_bwaves/v_knife.mdl", nullptr, 0u, SKIN_COL_CSGO },
-            { "Nomad | Fade", "Nomad | Fade", "csgo_nomad_fade", "models/custom_skins/knife/csgo_nomad_fade/v_knife.mdl", nullptr, 0u, SKIN_COL_CSGO },
-            { "Bayonet | Gamma Doppler Emerald", "Bayonet | Gamma Doppler Emerald", "csgo_bayonet/paints/doppler_emerald", "models/custom_skins/knife/csgo_bayonet/v_knife.mdl", "models/custom_skins/knife/csgo_bayonet/paints/doppler_emerald.bmp", 0x8u, SKIN_COL_CSGO },
-            { "Bayonet | Lore", "Bayonet | Lore", "csgo_bayonet/paints/lore", "models/custom_skins/knife/csgo_bayonet/v_knife.mdl", "models/custom_skins/knife/csgo_bayonet/paints/lore.bmp", 0x8u, SKIN_COL_CSGO },
-            { "Bayonet | Doppler Sapphire", "Bayonet | Doppler Sapphire", "csgo_bayonet/paints/doppler_sapphire", "models/custom_skins/knife/csgo_bayonet/v_knife.mdl", "models/custom_skins/knife/csgo_bayonet/paints/doppler_sapphire.bmp", 0x8u, SKIN_COL_CSGO },
-            { "Butterfly | Crimson Web", "Butterfly | Crimson Web", "csgo_butterfly/paints/crimson_web", "models/custom_skins/knife/csgo_butterfly/v_knife.mdl", "models/custom_skins/knife/csgo_butterfly/paints/crimson_web.bmp", 0x8u, SKIN_COL_CSGO },
-            { "Butterfly | Lore", "Butterfly | Lore", "csgo_butterfly/paints/lore", "models/custom_skins/knife/csgo_butterfly/v_knife.mdl", "models/custom_skins/knife/csgo_butterfly/paints/lore.bmp", 0x8u, SKIN_COL_CSGO },
-            { "Butterfly | Marble Fade", "Butterfly | Marble Fade", "csgo_butterfly/paints/marble_fade", "models/custom_skins/knife/csgo_butterfly/v_knife.mdl", "models/custom_skins/knife/csgo_butterfly/paints/marble_fade.bmp", 0x8u, SKIN_COL_CSGO },
-            { "Butterfly | Doppler Ruby", "Butterfly | Doppler Ruby", "csgo_butterfly/paints/doppler_ruby", "models/custom_skins/knife/csgo_butterfly/v_knife.mdl", "models/custom_skins/knife/csgo_butterfly/paints/doppler_ruby.bmp", 0x8u, SKIN_COL_CSGO },
-            { "Butterfly | Doppler Sapphire", "Butterfly | Doppler Sapphire", "csgo_butterfly/paints/doppler_sapphire", "models/custom_skins/knife/csgo_butterfly/v_knife.mdl", "models/custom_skins/knife/csgo_butterfly/paints/doppler_sapphire.bmp", 0x8u, SKIN_COL_CSGO },
-            { "Butterfly | Fade", "Butterfly | Fade", "csgo_butterfly/paints/fade", "models/custom_skins/knife/csgo_butterfly/v_knife.mdl", "models/custom_skins/knife/csgo_butterfly/paints/fade.bmp", 0x8u, SKIN_COL_CSGO },
-            { "Butterfly | Gamma Doppler", "Butterfly | Gamma Doppler", "csgo_butterfly/paints/gamma_doppler", "models/custom_skins/knife/csgo_butterfly/v_knife.mdl", "models/custom_skins/knife/csgo_butterfly/paints/gamma_doppler.bmp", 0x8u, SKIN_COL_CSGO },
-            { "Flip | Doppler Phase 4", "Flip | Doppler Phase 4", "csgo_flip/paints/doppler_p4", "models/custom_skins/knife/csgo_flip/v_knife.mdl", "models/custom_skins/knife/csgo_flip/paints/doppler_p4.bmp", 0x8u, SKIN_COL_CSGO },
-            { "Flip | Doppler Ruby", "Flip | Doppler Ruby", "csgo_flip/paints/ruby", "models/custom_skins/knife/csgo_flip/v_knife.mdl", "models/custom_skins/knife/csgo_flip/paints/ruby.bmp", 0x8u, SKIN_COL_CSGO },
-            { "Karambit | Autotronic", "Karambit | Autotronic", "csgo_karambit/paints/autotronic", "models/custom_skins/knife/csgo_karambit/v_knife.mdl", "models/custom_skins/knife/csgo_karambit/paints/autotronic.bmp", 0x8u, SKIN_COL_CSGO },
-            { "Karambit | Crimson Web", "Karambit | Crimson Web", "csgo_karambit/paints/crimson_web", "models/custom_skins/knife/csgo_karambit/v_knife.mdl", "models/custom_skins/knife/csgo_karambit/paints/crimson_web.bmp", 0x8u, SKIN_COL_CSGO },
-            { "Karambit | Gamma Doppler (v21)", "Karambit | Gamma Doppler (v21)", "csgo_karambit/paints/gamma_doppler", "models/custom_skins/knife/csgo_karambit/v_knife.mdl", "models/custom_skins/knife/csgo_karambit/paints/gamma_doppler.bmp", 0x8u, SKIN_COL_CSGO },
-            { "Karambit | Lore", "Karambit | Lore", "csgo_karambit/paints/lore", "models/custom_skins/knife/csgo_karambit/v_knife.mdl", "models/custom_skins/knife/csgo_karambit/paints/lore.bmp", 0x8u, SKIN_COL_CSGO },
-            { "Karambit | Marble Fade", "Karambit | Marble Fade", "csgo_karambit/paints/marble_fade", "models/custom_skins/knife/csgo_karambit/v_knife.mdl", "models/custom_skins/knife/csgo_karambit/paints/marble_fade.bmp", 0x8u, SKIN_COL_CSGO },
-            { "Karambit | Doppler Ruby", "Karambit | Doppler Ruby", "csgo_karambit/paints/ruby", "models/custom_skins/knife/csgo_karambit/v_knife.mdl", "models/custom_skins/knife/csgo_karambit/paints/ruby.bmp", 0x8u, SKIN_COL_CSGO },
-            { "Karambit | Doppler Sapphire", "Karambit | Doppler Sapphire", "csgo_karambit/paints/sapphire", "models/custom_skins/knife/csgo_karambit/v_knife.mdl", "models/custom_skins/knife/csgo_karambit/paints/sapphire.bmp", 0x8u, SKIN_COL_CSGO },
-            { "M9 Bayonet | Doppler Sapphire (v21)", "M9 Bayonet | Doppler Sapphire (v21)", "csgo_m9/paints/doppler_sapphire", "models/custom_skins/knife/csgo_m9/v_knife.mdl", "models/custom_skins/knife/csgo_m9/paints/doppler_sapphire.bmp", 0x8u, SKIN_COL_CSGO },
-            { "M9 Bayonet | Gamma Emerald", "M9 Bayonet | Gamma Emerald", "csgo_m9/paints/gamma_emerald", "models/custom_skins/knife/csgo_m9/v_knife.mdl", "models/custom_skins/knife/csgo_m9/paints/gamma_emerald.bmp", 0x8u, SKIN_COL_CSGO },
-            { "M9 Bayonet | Gamma Ruby (v21)", "M9 Bayonet | Gamma Ruby (v21)", "csgo_m9/paints/gamma_ruby", "models/custom_skins/knife/csgo_m9/v_knife.mdl", "models/custom_skins/knife/csgo_m9/paints/gamma_ruby.bmp", 0x8u, SKIN_COL_CSGO },
-            { "M9 Bayonet | Lore", "M9 Bayonet | Lore", "csgo_m9/paints/lore", "models/custom_skins/knife/csgo_m9/v_knife.mdl", "models/custom_skins/knife/csgo_m9/paints/lore.bmp", 0x8u, SKIN_COL_CSGO },
-            { "Skeleton | Crimson Web", "Skeleton | Crimson Web", "csgo_skeleton/paints/crimson_web", "models/custom_skins/knife/csgo_skeleton/v_knife.mdl", "models/custom_skins/knife/csgo_skeleton/paints/crimson_web.bmp", 0x4u, SKIN_COL_CSGO },
-            { "Skeleton | Fade", "Skeleton | Fade", "csgo_skeleton/paints/fade", "models/custom_skins/knife/csgo_skeleton/v_knife.mdl", "models/custom_skins/knife/csgo_skeleton/paints/fade.bmp", 0x4u, SKIN_COL_CSGO },
-            { "Stiletto | Doppler Ruby", "Stiletto | Doppler Ruby", "csgo_stiletto/paints/doppler_ruby", "models/custom_skins/knife/csgo_stiletto/v_knife.mdl", "models/custom_skins/knife/csgo_stiletto/paints/doppler_ruby.bmp", 0x8u, SKIN_COL_CSGO },
-            { "Stiletto | Doppler Sapphire", "Stiletto | Doppler Sapphire", "csgo_stiletto/paints/doppler_sapphire", "models/custom_skins/knife/csgo_stiletto/v_knife.mdl", "models/custom_skins/knife/csgo_stiletto/paints/doppler_sapphire.bmp", 0x8u, SKIN_COL_CSGO },
-            { "Stiletto | Ultraviolet", "Stiletto | Ultraviolet", "csgo_stiletto/paints/ultraviolet", "models/custom_skins/knife/csgo_stiletto/v_knife.mdl", "models/custom_skins/knife/csgo_stiletto/paints/ultraviolet.bmp", 0x8u, SKIN_COL_CSGO },
+            // CS 2
+            { "Karambit | Gamma Doppler", "Karambit | Gamma Doppler", "csgo_kara_gamma", "models/custom_skins/knife/csgo_kara_gamma/v_knife.mdl", nullptr, 0u, SKIN_COL_CS2 },
+            { "Karambit | Doppler Black Purple", "Karambit | Doppler Black Purple", "csgo_kara_purple", "models/custom_skins/knife/csgo_kara_purple/v_knife.mdl", nullptr, 0u, SKIN_COL_CS2 },
+            { "Butterfly | Lore Next Gen", "Butterfly | Lore Next Gen", "csgo_bfly_lore", "models/custom_skins/knife/csgo_bfly_lore/v_knife.mdl", nullptr, 0u, SKIN_COL_CS2 },
+            { "M9 Bayonet | Doppler Sapphire", "M9 Bayonet | Doppler Sapphire", "csgo_m9_sapphire", "models/custom_skins/knife/csgo_m9_sapphire/v_knife.mdl", nullptr, 0u, SKIN_COL_CS2 },
+            { "M9 Bayonet | King Snake", "M9 Bayonet | King Snake", "csgo_m9_ksnake", "models/custom_skins/knife/csgo_m9_ksnake/v_knife.mdl", nullptr, 0u, SKIN_COL_CS2 },
+            { "M9 Bayonet | Classic (CT)", "M9 Bayonet | Classic (CT)", "csgo_m9_ct", "models/custom_skins/knife/csgo_m9_ct/v_knife.mdl", nullptr, 0u, SKIN_COL_CS2 },
+            { "M9 Bayonet | Classic (T)", "M9 Bayonet | Classic (T)", "csgo_m9_t", "models/custom_skins/knife/csgo_m9_t/v_knife.mdl", nullptr, 0u, SKIN_COL_CS2 },
+            { "M9 Bayonet | Trollface", "M9 Bayonet | Trollface", "csgo_m9_troll", "models/custom_skins/knife/csgo_m9_troll/v_knife.mdl", nullptr, 0u, SKIN_COL_CS2 },
+            { "Bayonet | Black Waves", "Bayonet | Black Waves", "csgo_bayonet_bwaves", "models/custom_skins/knife/csgo_bayonet_bwaves/v_knife.mdl", nullptr, 0u, SKIN_COL_CS2 },
+            { "Nomad | Fade", "Nomad | Fade", "csgo_nomad_fade", "models/custom_skins/knife/csgo_nomad_fade/v_knife.mdl", nullptr, 0u, SKIN_COL_CS2 },
+            { "Bayonet | Gamma Doppler Emerald", "Bayonet | Gamma Doppler Emerald", "csgo_bayonet/paints/doppler_emerald", "models/custom_skins/knife/csgo_bayonet/v_knife.mdl", "models/custom_skins/knife/csgo_bayonet/paints/doppler_emerald.bmp", 0x8u, SKIN_COL_CS2 },
+            { "Bayonet | Lore", "Bayonet | Lore", "csgo_bayonet/paints/lore", "models/custom_skins/knife/csgo_bayonet/v_knife.mdl", "models/custom_skins/knife/csgo_bayonet/paints/lore.bmp", 0x8u, SKIN_COL_CS2 },
+            { "Bayonet | Doppler Sapphire", "Bayonet | Doppler Sapphire", "csgo_bayonet/paints/doppler_sapphire", "models/custom_skins/knife/csgo_bayonet/v_knife.mdl", "models/custom_skins/knife/csgo_bayonet/paints/doppler_sapphire.bmp", 0x8u, SKIN_COL_CS2 },
+            { "Butterfly | Crimson Web", "Butterfly | Crimson Web", "csgo_butterfly/paints/crimson_web", "models/custom_skins/knife/csgo_butterfly/v_knife.mdl", "models/custom_skins/knife/csgo_butterfly/paints/crimson_web.bmp", 0x8u, SKIN_COL_CS2 },
+            { "Butterfly | Lore", "Butterfly | Lore", "csgo_butterfly/paints/lore", "models/custom_skins/knife/csgo_butterfly/v_knife.mdl", "models/custom_skins/knife/csgo_butterfly/paints/lore.bmp", 0x8u, SKIN_COL_CS2 },
+            { "Butterfly | Marble Fade", "Butterfly | Marble Fade", "csgo_butterfly/paints/marble_fade", "models/custom_skins/knife/csgo_butterfly/v_knife.mdl", "models/custom_skins/knife/csgo_butterfly/paints/marble_fade.bmp", 0x8u, SKIN_COL_CS2 },
+            { "Butterfly | Doppler Ruby", "Butterfly | Doppler Ruby", "csgo_butterfly/paints/doppler_ruby", "models/custom_skins/knife/csgo_butterfly/v_knife.mdl", "models/custom_skins/knife/csgo_butterfly/paints/doppler_ruby.bmp", 0x8u, SKIN_COL_CS2 },
+            { "Butterfly | Doppler Sapphire", "Butterfly | Doppler Sapphire", "csgo_butterfly/paints/doppler_sapphire", "models/custom_skins/knife/csgo_butterfly/v_knife.mdl", "models/custom_skins/knife/csgo_butterfly/paints/doppler_sapphire.bmp", 0x8u, SKIN_COL_CS2 },
+            { "Butterfly | Fade", "Butterfly | Fade", "csgo_butterfly/paints/fade", "models/custom_skins/knife/csgo_butterfly/v_knife.mdl", "models/custom_skins/knife/csgo_butterfly/paints/fade.bmp", 0x8u, SKIN_COL_CS2 },
+            { "Butterfly | Gamma Doppler", "Butterfly | Gamma Doppler", "csgo_butterfly/paints/gamma_doppler", "models/custom_skins/knife/csgo_butterfly/v_knife.mdl", "models/custom_skins/knife/csgo_butterfly/paints/gamma_doppler.bmp", 0x8u, SKIN_COL_CS2 },
+            { "Flip | Doppler Phase 4", "Flip | Doppler Phase 4", "csgo_flip/paints/doppler_p4", "models/custom_skins/knife/csgo_flip/v_knife.mdl", "models/custom_skins/knife/csgo_flip/paints/doppler_p4.bmp", 0x8u, SKIN_COL_CS2 },
+            { "Flip | Doppler Ruby", "Flip | Doppler Ruby", "csgo_flip/paints/ruby", "models/custom_skins/knife/csgo_flip/v_knife.mdl", "models/custom_skins/knife/csgo_flip/paints/ruby.bmp", 0x8u, SKIN_COL_CS2 },
+            { "Karambit | Autotronic", "Karambit | Autotronic", "csgo_karambit/paints/autotronic", "models/custom_skins/knife/csgo_karambit/v_knife.mdl", "models/custom_skins/knife/csgo_karambit/paints/autotronic.bmp", 0x8u, SKIN_COL_CS2 },
+            { "Karambit | Crimson Web", "Karambit | Crimson Web", "csgo_karambit/paints/crimson_web", "models/custom_skins/knife/csgo_karambit/v_knife.mdl", "models/custom_skins/knife/csgo_karambit/paints/crimson_web.bmp", 0x8u, SKIN_COL_CS2 },
+            { "Karambit | Gamma Doppler (v21)", "Karambit | Gamma Doppler (v21)", "csgo_karambit/paints/gamma_doppler", "models/custom_skins/knife/csgo_karambit/v_knife.mdl", "models/custom_skins/knife/csgo_karambit/paints/gamma_doppler.bmp", 0x8u, SKIN_COL_CS2 },
+            { "Karambit | Lore", "Karambit | Lore", "csgo_karambit/paints/lore", "models/custom_skins/knife/csgo_karambit/v_knife.mdl", "models/custom_skins/knife/csgo_karambit/paints/lore.bmp", 0x8u, SKIN_COL_CS2 },
+            { "Karambit | Marble Fade", "Karambit | Marble Fade", "csgo_karambit/paints/marble_fade", "models/custom_skins/knife/csgo_karambit/v_knife.mdl", "models/custom_skins/knife/csgo_karambit/paints/marble_fade.bmp", 0x8u, SKIN_COL_CS2 },
+            { "Karambit | Doppler Ruby", "Karambit | Doppler Ruby", "csgo_karambit/paints/ruby", "models/custom_skins/knife/csgo_karambit/v_knife.mdl", "models/custom_skins/knife/csgo_karambit/paints/ruby.bmp", 0x8u, SKIN_COL_CS2 },
+            { "Karambit | Doppler Sapphire", "Karambit | Doppler Sapphire", "csgo_karambit/paints/sapphire", "models/custom_skins/knife/csgo_karambit/v_knife.mdl", "models/custom_skins/knife/csgo_karambit/paints/sapphire.bmp", 0x8u, SKIN_COL_CS2 },
+            { "M9 Bayonet | Doppler Sapphire (v21)", "M9 Bayonet | Doppler Sapphire (v21)", "csgo_m9/paints/doppler_sapphire", "models/custom_skins/knife/csgo_m9/v_knife.mdl", "models/custom_skins/knife/csgo_m9/paints/doppler_sapphire.bmp", 0x8u, SKIN_COL_CS2 },
+            { "M9 Bayonet | Gamma Emerald", "M9 Bayonet | Gamma Emerald", "csgo_m9/paints/gamma_emerald", "models/custom_skins/knife/csgo_m9/v_knife.mdl", "models/custom_skins/knife/csgo_m9/paints/gamma_emerald.bmp", 0x8u, SKIN_COL_CS2 },
+            { "M9 Bayonet | Gamma Ruby (v21)", "M9 Bayonet | Gamma Ruby (v21)", "csgo_m9/paints/gamma_ruby", "models/custom_skins/knife/csgo_m9/v_knife.mdl", "models/custom_skins/knife/csgo_m9/paints/gamma_ruby.bmp", 0x8u, SKIN_COL_CS2 },
+            { "M9 Bayonet | Lore", "M9 Bayonet | Lore", "csgo_m9/paints/lore", "models/custom_skins/knife/csgo_m9/v_knife.mdl", "models/custom_skins/knife/csgo_m9/paints/lore.bmp", 0x8u, SKIN_COL_CS2 },
+            { "Skeleton | Crimson Web", "Skeleton | Crimson Web", "csgo_skeleton/paints/crimson_web", "models/custom_skins/knife/csgo_skeleton/v_knife.mdl", "models/custom_skins/knife/csgo_skeleton/paints/crimson_web.bmp", 0x4u, SKIN_COL_CS2 },
+            { "Skeleton | Fade", "Skeleton | Fade", "csgo_skeleton/paints/fade", "models/custom_skins/knife/csgo_skeleton/v_knife.mdl", "models/custom_skins/knife/csgo_skeleton/paints/fade.bmp", 0x4u, SKIN_COL_CS2 },
+            { "Stiletto | Doppler Ruby", "Stiletto | Doppler Ruby", "csgo_stiletto/paints/doppler_ruby", "models/custom_skins/knife/csgo_stiletto/v_knife.mdl", "models/custom_skins/knife/csgo_stiletto/paints/doppler_ruby.bmp", 0x8u, SKIN_COL_CS2 },
+            { "Stiletto | Doppler Sapphire", "Stiletto | Doppler Sapphire", "csgo_stiletto/paints/doppler_sapphire", "models/custom_skins/knife/csgo_stiletto/v_knife.mdl", "models/custom_skins/knife/csgo_stiletto/paints/doppler_sapphire.bmp", 0x8u, SKIN_COL_CS2 },
+            { "Stiletto | Ultraviolet", "Stiletto | Ultraviolet", "csgo_stiletto/paints/ultraviolet", "models/custom_skins/knife/csgo_stiletto/v_knife.mdl", "models/custom_skins/knife/csgo_stiletto/paints/ultraviolet.bmp", 0x8u, SKIN_COL_CS2 },
+            // CS 1.6
+            { "M9 Bayonet | Ruby", "M9 Bayonet | Ruby", "csgo_m9_ruby", "models/custom_skins/knife/csgo_m9_ruby/v_knife.mdl", nullptr, 0u, SKIN_COL_CS16 },
+            { "M9 Bayonet | Deathwish", "M9 Bayonet | Deathwish", "cs16_deathwish", "models/custom_skins/knife/cs16_deathwish/v_knife.mdl", nullptr, 0u, SKIN_COL_CS16 },
             // Default
             { "Default Knife", "Default Knife", "default", "models/v_knife.mdl", nullptr, 0u, SKIN_COL_DEFAULT }
         },
@@ -106,7 +114,7 @@ static const WeaponSkinCategory s_WeaponCategories[] = {
     },
             // Rifles / Snipers / Shotguns
     {
-        "AK-47", "AK-47", "ak47", 27,
+        "AK-47", "AK-47", "ak47", 28,
         {
             // Valorant
             { "Gaia Vandal («Древо жизни»)", "Gaia Vandal (Tree of Life)", "gaia", "models/custom_skins/ak47/gaia/v_ak47.mdl", nullptr, 0u, SKIN_COL_VALORANT },
@@ -119,54 +127,58 @@ static const WeaponSkinCategory s_WeaponCategories[] = {
             { "Primordium Gold (Золотой)", "Primordium Gold", "primordium/variant/gold", "models/custom_skins/ak47/primordium/variant/gold/v_ak47.mdl", nullptr, 0u, SKIN_COL_VALORANT },
             { "Primordium Venom (Ядовитый)", "Primordium Venom", "primordium/variant/venom", "models/custom_skins/ak47/primordium/variant/venom/v_ak47.mdl", nullptr, 0u, SKIN_COL_VALORANT },
             { "Dragon", "Dragon", "dragon", "models/custom_skins/ak47/dragon/v_ak47.mdl", nullptr, 0u, SKIN_COL_VALORANT },
-            // CS:GO
-            { "AK-47 | Point Disarray", "AK-47 | Point Disarray", "csgo_point_disarray", "models/custom_skins/ak47/csgo_point_disarray/v_ak47.mdl", nullptr, 0u, SKIN_COL_CSGO },
-            { "AK-47 | Silver Dragon (CF)", "AK-47 | Silver Dragon (CF)", "csgo_silver_dragon", "models/custom_skins/ak47/csgo_silver_dragon/v_ak47.mdl", nullptr, 0u, SKIN_COL_CSGO },
-            { "AK-47 | Gold Arabesque", "AK-47 | Gold Arabesque", "csgo_v21/paints/gold_arabesque", "models/custom_skins/ak47/csgo_v21/v_ak47.mdl", "models/custom_skins/ak47/csgo_v21/paints/gold_arabesque.bmp", 0x4u, SKIN_COL_CSGO },
-            { "AK-47 | Asiimov", "AK-47 | Asiimov", "csgo_v21/paints/asiimov", "models/custom_skins/ak47/csgo_v21/v_ak47.mdl", "models/custom_skins/ak47/csgo_v21/paints/asiimov.bmp", 0x4u, SKIN_COL_CSGO },
-            { "AK-47 | Bloodsport", "AK-47 | Bloodsport", "csgo_v21/paints/bloodsport", "models/custom_skins/ak47/csgo_v21/v_ak47.mdl", "models/custom_skins/ak47/csgo_v21/paints/bloodsport.bmp", 0x4u, SKIN_COL_CSGO },
-            { "AK-47 | The Empress", "AK-47 | The Empress", "csgo_v21/paints/empress", "models/custom_skins/ak47/csgo_v21/v_ak47.mdl", "models/custom_skins/ak47/csgo_v21/paints/empress.bmp", 0x4u, SKIN_COL_CSGO },
-            { "AK-47 | Fire Serpent", "AK-47 | Fire Serpent", "csgo_v21/paints/fire_serpent", "models/custom_skins/ak47/csgo_v21/v_ak47.mdl", "models/custom_skins/ak47/csgo_v21/paints/fire_serpent.bmp", 0x4u, SKIN_COL_CSGO },
-            { "AK-47 | Frontside Misty", "AK-47 | Frontside Misty", "csgo_v21/paints/frontside_misty", "models/custom_skins/ak47/csgo_v21/v_ak47.mdl", "models/custom_skins/ak47/csgo_v21/paints/frontside_misty.bmp", 0x4u, SKIN_COL_CSGO },
-            { "AK-47 | Ice Coaled", "AK-47 | Ice Coaled", "csgo_v21/paints/ice_coaled", "models/custom_skins/ak47/csgo_v21/v_ak47.mdl", "models/custom_skins/ak47/csgo_v21/paints/ice_coaled.bmp", 0x4u, SKIN_COL_CSGO },
-            { "AK-47 | Legion of Anubis", "AK-47 | Legion of Anubis", "csgo_v21/paints/legion_anubis", "models/custom_skins/ak47/csgo_v21/v_ak47.mdl", "models/custom_skins/ak47/csgo_v21/paints/legion_anubis.bmp", 0x4u, SKIN_COL_CSGO },
-            { "AK-47 | Nightwish", "AK-47 | Nightwish", "csgo_v21/paints/nightwish", "models/custom_skins/ak47/csgo_v21/v_ak47.mdl", "models/custom_skins/ak47/csgo_v21/paints/nightwish.bmp", 0x4u, SKIN_COL_CSGO },
-            { "AK-47 | Redline", "AK-47 | Redline", "csgo_v21/paints/redline", "models/custom_skins/ak47/csgo_v21/v_ak47.mdl", "models/custom_skins/ak47/csgo_v21/paints/redline.bmp", 0x4u, SKIN_COL_CSGO },
-            { "AK-47 | Neon Rider", "AK-47 | Neon Rider", "csgo_v21/paints/neon_rider", "models/custom_skins/ak47/csgo_v21/v_ak47.mdl", "models/custom_skins/ak47/csgo_v21/paints/neon_rider.bmp", 0x4u, SKIN_COL_CSGO },
-            { "AK-47 | Vulcan", "AK-47 | Vulcan", "csgo_v21/paints/vulcan", "models/custom_skins/ak47/csgo_v21/v_ak47.mdl", "models/custom_skins/ak47/csgo_v21/paints/vulcan.bmp", 0x4u, SKIN_COL_CSGO },
-            { "AK-47 | Wild Lotus", "AK-47 | Wild Lotus", "csgo_v21/paints/wild_lotus", "models/custom_skins/ak47/csgo_v21/v_ak47.mdl", "models/custom_skins/ak47/csgo_v21/paints/wild_lotus.bmp", 0x4u, SKIN_COL_CSGO },
-            { "AK-47 | Inheritance", "AK-47 | Inheritance", "csgo_inheritance", "models/custom_skins/ak47/csgo_inheritance/v_ak47.mdl", nullptr, 0u, SKIN_COL_CSGO },
+            // CS 2
+            { "AK-47 | Gold Arabesque", "AK-47 | Gold Arabesque", "csgo_v21/paints/gold_arabesque", "models/custom_skins/ak47/csgo_v21/v_ak47.mdl", "models/custom_skins/ak47/csgo_v21/paints/gold_arabesque.bmp", 0x4u, SKIN_COL_CS2 },
+            { "AK-47 | Asiimov", "AK-47 | Asiimov", "csgo_v21/paints/asiimov", "models/custom_skins/ak47/csgo_v21/v_ak47.mdl", "models/custom_skins/ak47/csgo_v21/paints/asiimov.bmp", 0x4u, SKIN_COL_CS2 },
+            { "AK-47 | Bloodsport", "AK-47 | Bloodsport", "csgo_v21/paints/bloodsport", "models/custom_skins/ak47/csgo_v21/v_ak47.mdl", "models/custom_skins/ak47/csgo_v21/paints/bloodsport.bmp", 0x4u, SKIN_COL_CS2 },
+            { "AK-47 | The Empress", "AK-47 | The Empress", "csgo_v21/paints/empress", "models/custom_skins/ak47/csgo_v21/v_ak47.mdl", "models/custom_skins/ak47/csgo_v21/paints/empress.bmp", 0x4u, SKIN_COL_CS2 },
+            { "AK-47 | Fire Serpent", "AK-47 | Fire Serpent", "csgo_v21/paints/fire_serpent", "models/custom_skins/ak47/csgo_v21/v_ak47.mdl", "models/custom_skins/ak47/csgo_v21/paints/fire_serpent.bmp", 0x4u, SKIN_COL_CS2 },
+            { "AK-47 | Frontside Misty", "AK-47 | Frontside Misty", "csgo_v21/paints/frontside_misty", "models/custom_skins/ak47/csgo_v21/v_ak47.mdl", "models/custom_skins/ak47/csgo_v21/paints/frontside_misty.bmp", 0x4u, SKIN_COL_CS2 },
+            { "AK-47 | Ice Coaled", "AK-47 | Ice Coaled", "csgo_v21/paints/ice_coaled", "models/custom_skins/ak47/csgo_v21/v_ak47.mdl", "models/custom_skins/ak47/csgo_v21/paints/ice_coaled.bmp", 0x4u, SKIN_COL_CS2 },
+            { "AK-47 | Legion of Anubis", "AK-47 | Legion of Anubis", "csgo_v21/paints/legion_anubis", "models/custom_skins/ak47/csgo_v21/v_ak47.mdl", "models/custom_skins/ak47/csgo_v21/paints/legion_anubis.bmp", 0x4u, SKIN_COL_CS2 },
+            { "AK-47 | Nightwish", "AK-47 | Nightwish", "csgo_v21/paints/nightwish", "models/custom_skins/ak47/csgo_v21/v_ak47.mdl", "models/custom_skins/ak47/csgo_v21/paints/nightwish.bmp", 0x4u, SKIN_COL_CS2 },
+            { "AK-47 | Redline", "AK-47 | Redline", "csgo_v21/paints/redline", "models/custom_skins/ak47/csgo_v21/v_ak47.mdl", "models/custom_skins/ak47/csgo_v21/paints/redline.bmp", 0x4u, SKIN_COL_CS2 },
+            { "AK-47 | Neon Rider", "AK-47 | Neon Rider", "csgo_v21/paints/neon_rider", "models/custom_skins/ak47/csgo_v21/v_ak47.mdl", "models/custom_skins/ak47/csgo_v21/paints/neon_rider.bmp", 0x4u, SKIN_COL_CS2 },
+            { "AK-47 | Vulcan", "AK-47 | Vulcan", "csgo_v21/paints/vulcan", "models/custom_skins/ak47/csgo_v21/v_ak47.mdl", "models/custom_skins/ak47/csgo_v21/paints/vulcan.bmp", 0x4u, SKIN_COL_CS2 },
+            { "AK-47 | Wild Lotus", "AK-47 | Wild Lotus", "csgo_v21/paints/wild_lotus", "models/custom_skins/ak47/csgo_v21/v_ak47.mdl", "models/custom_skins/ak47/csgo_v21/paints/wild_lotus.bmp", 0x4u, SKIN_COL_CS2 },
+            { "AK-47 | Inheritance", "AK-47 | Inheritance", "csgo_inheritance", "models/custom_skins/ak47/csgo_inheritance/v_ak47.mdl", nullptr, 0u, SKIN_COL_CS2 },
+            // CS 1.6
+            { "AK-47 | Point Disarray", "AK-47 | Point Disarray", "csgo_point_disarray", "models/custom_skins/ak47/csgo_point_disarray/v_ak47.mdl", nullptr, 0u, SKIN_COL_CS16 },
+            { "AK-47 | Silver Dragon (CF)", "AK-47 | Silver Dragon (CF)", "csgo_silver_dragon", "models/custom_skins/ak47/csgo_silver_dragon/v_ak47.mdl", nullptr, 0u, SKIN_COL_CS16 },
+            { "AK-47 | Deathwish", "AK-47 | Deathwish", "cs16_deathwish", "models/custom_skins/ak47/cs16_deathwish/v_ak47.mdl", nullptr, 0u, SKIN_COL_CS16 },
             // Default
             { "Дефолтный AK-47", "Default AK-47", "default", "models/v_ak47.mdl", nullptr, 0u, SKIN_COL_DEFAULT }
         },
         WEAPON_GROUP_RIFLES
     },
             {
-        "M4A1", "M4A1", "m4a1", 22,
+        "M4A1", "M4A1", "m4a1", 23,
         {
             // Valorant
             { "Reaver Default (Жнец Стандарт)", "Reaver Default", "reaver/variant/default", "models/custom_skins/m4a1/reaver/variant/default/v_m4a1.mdl", nullptr, 0u, SKIN_COL_VALORANT },
             { "Reaver Black (Жнец Тёмный)", "Reaver Black", "reaver/variant/black", "models/custom_skins/m4a1/reaver/variant/black/v_m4a1.mdl", nullptr, 0u, SKIN_COL_VALORANT },
             { "Reaver Red (Жнец Красный)", "Reaver Red", "reaver/variant/red", "models/custom_skins/m4a1/reaver/variant/red/v_m4a1.mdl", nullptr, 0u, SKIN_COL_VALORANT },
             { "Reaver White (Жнец Белый)", "Reaver White", "reaver/variant/white", "models/custom_skins/m4a1/reaver/variant/white/v_m4a1.mdl", nullptr, 0u, SKIN_COL_VALORANT },
-            // CS:GO
-            { "M4A1-S | Blue Phosphor", "M4A1-S | Blue Phosphor", "csgo_blue_phosphor", "models/custom_skins/m4a1/csgo_blue_phosphor/v_m4a1.mdl", nullptr, 0u, SKIN_COL_CSGO },
-            { "M4A1-S | Hyper Beast", "M4A1-S | Hyper Beast", "csgo_hyper_beast", "models/custom_skins/m4a1/csgo_hyper_beast/v_m4a1.mdl", nullptr, 0u, SKIN_COL_CSGO },
-            { "M4A4 | Dragon King", "M4A4 | Dragon King", "csgo_dragon_king", "models/custom_skins/m4a1/csgo_dragon_king/v_m4a1.mdl", nullptr, 0u, SKIN_COL_CSGO },
-            { "M4A1-S | Blue Phosphor (v21)", "M4A1-S | Blue Phosphor (v21)", "csgo_m4a1s/paints/blue_phosphor", "models/custom_skins/m4a1/csgo_m4a1s/v_m4a1.mdl", "models/custom_skins/m4a1/csgo_m4a1s/paints/blue_phosphor.bmp", 0x1u, SKIN_COL_CSGO },
-            { "M4A1-S | Cyrex", "M4A1-S | Cyrex", "csgo_m4a1s/paints/cyrex", "models/custom_skins/m4a1/csgo_m4a1s/v_m4a1.mdl", "models/custom_skins/m4a1/csgo_m4a1s/paints/cyrex.bmp", 0x1u, SKIN_COL_CSGO },
-            { "M4A1-S | Decimator", "M4A1-S | Decimator", "csgo_m4a1s/paints/decimator", "models/custom_skins/m4a1/csgo_m4a1s/v_m4a1.mdl", "models/custom_skins/m4a1/csgo_m4a1s/paints/decimator.bmp", 0x1u, SKIN_COL_CSGO },
-            { "M4A1-S | Emphorosaur-S", "M4A1-S | Emphorosaur-S", "csgo_m4a1s/paints/emphorosaur_s", "models/custom_skins/m4a1/csgo_m4a1s/v_m4a1.mdl", "models/custom_skins/m4a1/csgo_m4a1s/paints/emphorosaur_s.bmp", 0x1u, SKIN_COL_CSGO },
-            { "M4A1-S | Hot Rod", "M4A1-S | Hot Rod", "csgo_m4a1s/paints/hot_rod", "models/custom_skins/m4a1/csgo_m4a1s/v_m4a1.mdl", "models/custom_skins/m4a1/csgo_m4a1s/paints/hot_rod.bmp", 0x1u, SKIN_COL_CSGO },
-            { "M4A1-S | Hyper Beast (v21)", "M4A1-S | Hyper Beast (v21)", "csgo_m4a1s/paints/hyper_beast", "models/custom_skins/m4a1/csgo_m4a1s/v_m4a1.mdl", "models/custom_skins/m4a1/csgo_m4a1s/paints/hyper_beast.bmp", 0x1u, SKIN_COL_CSGO },
-            { "M4A1-S | Night Terror", "M4A1-S | Night Terror", "csgo_m4a1s/paints/night_terror", "models/custom_skins/m4a1/csgo_m4a1s/v_m4a1.mdl", "models/custom_skins/m4a1/csgo_m4a1s/paints/night_terror.bmp", 0x1u, SKIN_COL_CSGO },
-            { "M4A1-S | Nightmare", "M4A1-S | Nightmare", "csgo_m4a1s/paints/nightmare", "models/custom_skins/m4a1/csgo_m4a1s/v_m4a1.mdl", "models/custom_skins/m4a1/csgo_m4a1s/paints/nightmare.bmp", 0x1u, SKIN_COL_CSGO },
-            { "M4A1-S | Printstream", "M4A1-S | Printstream", "csgo_m4a1s/paints/printstream", "models/custom_skins/m4a1/csgo_m4a1s/v_m4a1.mdl", "models/custom_skins/m4a1/csgo_m4a1s/paints/printstream.bmp", 0x1u, SKIN_COL_CSGO },
-            { "M4A1-S | Welcome to the Jungle", "M4A1-S | Welcome to the Jungle", "csgo_m4a1s/paints/welcome_jungle", "models/custom_skins/m4a1/csgo_m4a1s/v_m4a1.mdl", "models/custom_skins/m4a1/csgo_m4a1s/paints/welcome_jungle.bmp", 0x1u, SKIN_COL_CSGO },
-            { "M4A1-S | Fade", "M4A1-S | Fade", "csgo_m4a4/paints/fade", "models/custom_skins/m4a1/csgo_m4a4/v_m4a1.mdl", "models/custom_skins/m4a1/csgo_m4a4/paints/fade.bmp", 0x4u, SKIN_COL_CSGO },
-            { "M4A1-S | Lotus", "M4A1-S | Lotus", "csgo_m4a4/paints/lotus", "models/custom_skins/m4a1/csgo_m4a4/v_m4a1.mdl", "models/custom_skins/m4a1/csgo_m4a4/paints/lotus.bmp", 0x4u, SKIN_COL_CSGO },
-            { "M4A1-S | Vaporwave", "M4A1-S | Vaporwave", "csgo_m4a4/paints/vaporwave", "models/custom_skins/m4a1/csgo_m4a4/v_m4a1.mdl", "models/custom_skins/m4a1/csgo_m4a4/paints/vaporwave.bmp", 0x4u, SKIN_COL_CSGO },
-            { "M4A4 | Howl", "M4A4 | Howl", "csgo_howl", "models/custom_skins/m4a1/csgo_howl/v_m4a1.mdl", nullptr, 0u, SKIN_COL_CSGO },
+            // CS 2
+            { "M4A4 | Dragon King", "M4A4 | Dragon King", "csgo_dragon_king", "models/custom_skins/m4a1/csgo_dragon_king/v_m4a1.mdl", nullptr, 0u, SKIN_COL_CS2 },
+            { "M4A1-S | Blue Phosphor (v21)", "M4A1-S | Blue Phosphor (v21)", "csgo_m4a1s/paints/blue_phosphor", "models/custom_skins/m4a1/csgo_m4a1s/v_m4a1.mdl", "models/custom_skins/m4a1/csgo_m4a1s/paints/blue_phosphor.bmp", 0x1u, SKIN_COL_CS2 },
+            { "M4A1-S | Cyrex", "M4A1-S | Cyrex", "csgo_m4a1s/paints/cyrex", "models/custom_skins/m4a1/csgo_m4a1s/v_m4a1.mdl", "models/custom_skins/m4a1/csgo_m4a1s/paints/cyrex.bmp", 0x1u, SKIN_COL_CS2 },
+            { "M4A1-S | Decimator", "M4A1-S | Decimator", "csgo_m4a1s/paints/decimator", "models/custom_skins/m4a1/csgo_m4a1s/v_m4a1.mdl", "models/custom_skins/m4a1/csgo_m4a1s/paints/decimator.bmp", 0x1u, SKIN_COL_CS2 },
+            { "M4A1-S | Emphorosaur-S", "M4A1-S | Emphorosaur-S", "csgo_m4a1s/paints/emphorosaur_s", "models/custom_skins/m4a1/csgo_m4a1s/v_m4a1.mdl", "models/custom_skins/m4a1/csgo_m4a1s/paints/emphorosaur_s.bmp", 0x1u, SKIN_COL_CS2 },
+            { "M4A1-S | Hot Rod", "M4A1-S | Hot Rod", "csgo_m4a1s/paints/hot_rod", "models/custom_skins/m4a1/csgo_m4a1s/v_m4a1.mdl", "models/custom_skins/m4a1/csgo_m4a1s/paints/hot_rod.bmp", 0x1u, SKIN_COL_CS2 },
+            { "M4A1-S | Hyper Beast (v21)", "M4A1-S | Hyper Beast (v21)", "csgo_m4a1s/paints/hyper_beast", "models/custom_skins/m4a1/csgo_m4a1s/v_m4a1.mdl", "models/custom_skins/m4a1/csgo_m4a1s/paints/hyper_beast.bmp", 0x1u, SKIN_COL_CS2 },
+            { "M4A1-S | Night Terror", "M4A1-S | Night Terror", "csgo_m4a1s/paints/night_terror", "models/custom_skins/m4a1/csgo_m4a1s/v_m4a1.mdl", "models/custom_skins/m4a1/csgo_m4a1s/paints/night_terror.bmp", 0x1u, SKIN_COL_CS2 },
+            { "M4A1-S | Nightmare", "M4A1-S | Nightmare", "csgo_m4a1s/paints/nightmare", "models/custom_skins/m4a1/csgo_m4a1s/v_m4a1.mdl", "models/custom_skins/m4a1/csgo_m4a1s/paints/nightmare.bmp", 0x1u, SKIN_COL_CS2 },
+            { "M4A1-S | Printstream", "M4A1-S | Printstream", "csgo_m4a1s/paints/printstream", "models/custom_skins/m4a1/csgo_m4a1s/v_m4a1.mdl", "models/custom_skins/m4a1/csgo_m4a1s/paints/printstream.bmp", 0x1u, SKIN_COL_CS2 },
+            { "M4A1-S | Welcome to the Jungle", "M4A1-S | Welcome to the Jungle", "csgo_m4a1s/paints/welcome_jungle", "models/custom_skins/m4a1/csgo_m4a1s/v_m4a1.mdl", "models/custom_skins/m4a1/csgo_m4a1s/paints/welcome_jungle.bmp", 0x1u, SKIN_COL_CS2 },
+            { "M4A1-S | Fade", "M4A1-S | Fade", "csgo_m4a4/paints/fade", "models/custom_skins/m4a1/csgo_m4a4/v_m4a1.mdl", "models/custom_skins/m4a1/csgo_m4a4/paints/fade.bmp", 0x4u, SKIN_COL_CS2 },
+            { "M4A1-S | Lotus", "M4A1-S | Lotus", "csgo_m4a4/paints/lotus", "models/custom_skins/m4a1/csgo_m4a4/v_m4a1.mdl", "models/custom_skins/m4a1/csgo_m4a4/paints/lotus.bmp", 0x4u, SKIN_COL_CS2 },
+            { "M4A1-S | Vaporwave", "M4A1-S | Vaporwave", "csgo_m4a4/paints/vaporwave", "models/custom_skins/m4a1/csgo_m4a4/v_m4a1.mdl", "models/custom_skins/m4a1/csgo_m4a4/paints/vaporwave.bmp", 0x4u, SKIN_COL_CS2 },
+            { "M4A4 | Howl", "M4A4 | Howl", "csgo_howl", "models/custom_skins/m4a1/csgo_howl/v_m4a1.mdl", nullptr, 0u, SKIN_COL_CS2 },
+            // CS 1.6
+            { "M4A1-S | Blue Phosphor", "M4A1-S | Blue Phosphor", "csgo_blue_phosphor", "models/custom_skins/m4a1/csgo_blue_phosphor/v_m4a1.mdl", nullptr, 0u, SKIN_COL_CS16 },
+            { "M4A1-S | Hyper Beast", "M4A1-S | Hyper Beast", "csgo_hyper_beast", "models/custom_skins/m4a1/csgo_hyper_beast/v_m4a1.mdl", nullptr, 0u, SKIN_COL_CS16 },
+            { "M4A1 | Deathwish", "M4A1 | Deathwish", "cs16_deathwish", "models/custom_skins/m4a1/cs16_deathwish/v_m4a1.mdl", nullptr, 0u, SKIN_COL_CS16 },
             // Default
             { "Дефолтный M4A1", "Default M4A1", "default", "models/v_m4a1.mdl", nullptr, 0u, SKIN_COL_DEFAULT }
         },
@@ -189,21 +201,25 @@ static const WeaponSkinCategory s_WeaponCategories[] = {
         WEAPON_GROUP_RIFLES
     },
             {
-        "AWP", "AWP", "awp", 13,
+        "AWP", "AWP", "awp", 14,
         {
-            // CS:GO
-            { "AWP | Asiimov", "AWP | Asiimov", "csgo_v21/paints/asiimov", "models/custom_skins/awp/csgo_v21/v_awp.mdl", "models/custom_skins/awp/csgo_v21/paints/asiimov.bmp", 0x4u, SKIN_COL_CSGO },
-            { "AWP | Containment Breach", "AWP | Containment Breach", "csgo_v21/paints/containment_breach", "models/custom_skins/awp/csgo_v21/v_awp.mdl", "models/custom_skins/awp/csgo_v21/paints/containment_breach.bmp", 0x4u, SKIN_COL_CSGO },
-            { "AWP | Dragon Lore", "AWP | Dragon Lore", "csgo_v21/paints/dragon_lore", "models/custom_skins/awp/csgo_v21/v_awp.mdl", "models/custom_skins/awp/csgo_v21/paints/dragon_lore.bmp", 0x4u, SKIN_COL_CSGO },
-            { "AWP | Fade", "AWP | Fade", "csgo_v21/paints/fade", "models/custom_skins/awp/csgo_v21/v_awp.mdl", "models/custom_skins/awp/csgo_v21/paints/fade.bmp", 0x4u, SKIN_COL_CSGO },
-            { "AWP | Hyper Beast", "AWP | Hyper Beast", "csgo_v21/paints/hyper_beast", "models/custom_skins/awp/csgo_v21/v_awp.mdl", "models/custom_skins/awp/csgo_v21/paints/hyper_beast.bmp", 0x4u, SKIN_COL_CSGO },
-            { "AWP | The Prince", "AWP | The Prince", "csgo_v21/paints/the_prince", "models/custom_skins/awp/csgo_v21/v_awp.mdl", "models/custom_skins/awp/csgo_v21/paints/the_prince.bmp", 0x4u, SKIN_COL_CSGO },
-            { "AWP | Wildfire", "AWP | Wildfire", "csgo_v21/paints/wildfire", "models/custom_skins/awp/csgo_v21/v_awp.mdl", "models/custom_skins/awp/csgo_v21/paints/wildfire.bmp", 0x4u, SKIN_COL_CSGO },
-            { "AWP | Shore Girl", "AWP | Shore Girl", "csgo_shore_girl", "models/custom_skins/awp/csgo_shore_girl/v_awp.mdl", nullptr, 0u, SKIN_COL_CSGO },
-            { "AWP | Witchblades", "AWP | Witchblades", "csgo_witchblades", "models/custom_skins/awp/csgo_witchblades/v_awp.mdl", nullptr, 0u, SKIN_COL_CSGO },
-            { "AWP | Grave House", "AWP | Grave House", "csgo_grave_house", "models/custom_skins/awp/csgo_grave_house/v_awp.mdl", nullptr, 0u, SKIN_COL_CSGO },
-            { "AWP | Slaughter House", "AWP | Slaughter House", "csgo_slaughter_house", "models/custom_skins/awp/csgo_slaughter_house/v_awp.mdl", nullptr, 0u, SKIN_COL_CSGO },
+            // CS 2
+            { "AWP | Asiimov", "AWP | Asiimov", "csgo_v21/paints/asiimov", "models/custom_skins/awp/csgo_v21/v_awp.mdl", "models/custom_skins/awp/csgo_v21/paints/asiimov.bmp", 0x4u, SKIN_COL_CS2 },
+            { "AWP | Containment Breach", "AWP | Containment Breach", "csgo_v21/paints/containment_breach", "models/custom_skins/awp/csgo_v21/v_awp.mdl", "models/custom_skins/awp/csgo_v21/paints/containment_breach.bmp", 0x4u, SKIN_COL_CS2 },
+            { "AWP | Dragon Lore", "AWP | Dragon Lore", "csgo_v21/paints/dragon_lore", "models/custom_skins/awp/csgo_v21/v_awp.mdl", "models/custom_skins/awp/csgo_v21/paints/dragon_lore.bmp", 0x4u, SKIN_COL_CS2 },
+            { "AWP | Fade", "AWP | Fade", "csgo_v21/paints/fade", "models/custom_skins/awp/csgo_v21/v_awp.mdl", "models/custom_skins/awp/csgo_v21/paints/fade.bmp", 0x4u, SKIN_COL_CS2 },
+            { "AWP | Hyper Beast", "AWP | Hyper Beast", "csgo_v21/paints/hyper_beast", "models/custom_skins/awp/csgo_v21/v_awp.mdl", "models/custom_skins/awp/csgo_v21/paints/hyper_beast.bmp", 0x4u, SKIN_COL_CS2 },
+            { "AWP | The Prince", "AWP | The Prince", "csgo_v21/paints/the_prince", "models/custom_skins/awp/csgo_v21/v_awp.mdl", "models/custom_skins/awp/csgo_v21/paints/the_prince.bmp", 0x4u, SKIN_COL_CS2 },
+            { "AWP | Wildfire", "AWP | Wildfire", "csgo_v21/paints/wildfire", "models/custom_skins/awp/csgo_v21/v_awp.mdl", "models/custom_skins/awp/csgo_v21/paints/wildfire.bmp", 0x4u, SKIN_COL_CS2 },
+            // CS 1.6
+            { "AWP | Shore Girl", "AWP | Shore Girl", "csgo_shore_girl", "models/custom_skins/awp/csgo_shore_girl/v_awp.mdl", nullptr, 0u, SKIN_COL_CS16 },
+            { "AWP | Witchblades", "AWP | Witchblades", "csgo_witchblades", "models/custom_skins/awp/csgo_witchblades/v_awp.mdl", nullptr, 0u, SKIN_COL_CS16 },
+            { "AWP | Grave House", "AWP | Grave House", "csgo_grave_house", "models/custom_skins/awp/csgo_grave_house/v_awp.mdl", nullptr, 0u, SKIN_COL_CS16 },
+            { "AWP | Slaughter House", "AWP | Slaughter House", "csgo_slaughter_house", "models/custom_skins/awp/csgo_slaughter_house/v_awp.mdl", nullptr, 0u, SKIN_COL_CS16 },
+            { "AWP | Deathwish", "AWP | Deathwish", "cs16_deathwish", "models/custom_skins/awp/cs16_deathwish/v_awp.mdl", nullptr, 0u, SKIN_COL_CS16 },
+            // Valorant
             { "Custom AWP", "Custom AWP", "custom", "models/custom_skins/awp/custom/v_awp.mdl", nullptr, 0u, SKIN_COL_VALORANT },
+            // Default
             { "Дефолтный AWP", "Default AWP", "default", "models/v_awp.mdl", nullptr, 0u, SKIN_COL_DEFAULT }
         },
         WEAPON_GROUP_RIFLES
@@ -218,34 +234,42 @@ static const WeaponSkinCategory s_WeaponCategories[] = {
     },
             // Pistols
     {
-        "Desert Eagle", "Desert Eagle", "deagle", 9,
+        "Desert Eagle", "Desert Eagle", "deagle", 10,
         {
-            // CS:GO
-            { "Deagle | Blaze", "Deagle | Blaze", "csgo_v21/paints/blaze", "models/custom_skins/deagle/csgo_v21/v_deagle.mdl", "models/custom_skins/deagle/csgo_v21/paints/blaze.bmp", 0x8u, SKIN_COL_CSGO },
-            { "Deagle | Code Red", "Deagle | Code Red", "csgo_v21/paints/code_red", "models/custom_skins/deagle/csgo_v21/v_deagle.mdl", "models/custom_skins/deagle/csgo_v21/paints/code_red.bmp", 0x8u, SKIN_COL_CSGO },
-            { "Deagle | Conspiracy", "Deagle | Conspiracy", "csgo_v21/paints/conspiracy", "models/custom_skins/deagle/csgo_v21/v_deagle.mdl", "models/custom_skins/deagle/csgo_v21/paints/conspiracy.bmp", 0x8u, SKIN_COL_CSGO },
-            { "Deagle | Emerald Jormungandr", "Deagle | Emerald Jormungandr", "csgo_v21/paints/emerald", "models/custom_skins/deagle/csgo_v21/v_deagle.mdl", "models/custom_skins/deagle/csgo_v21/paints/emerald.bmp", 0x8u, SKIN_COL_CSGO },
-            { "Deagle | Fennec Fox", "Deagle | Fennec Fox", "csgo_v21/paints/fennec_fox", "models/custom_skins/deagle/csgo_v21/v_deagle.mdl", "models/custom_skins/deagle/csgo_v21/paints/fennec_fox.bmp", 0x8u, SKIN_COL_CSGO },
-            { "Deagle | Ocean Drive", "Deagle | Ocean Drive", "csgo_v21/paints/ocean_drive", "models/custom_skins/deagle/csgo_v21/v_deagle.mdl", "models/custom_skins/deagle/csgo_v21/paints/ocean_drive.bmp", 0x8u, SKIN_COL_CSGO },
-            { "Deagle | Printstream", "Deagle | Printstream", "csgo_v21/paints/printstream", "models/custom_skins/deagle/csgo_v21/v_deagle.mdl", "models/custom_skins/deagle/csgo_v21/paints/printstream.bmp", 0x8u, SKIN_COL_CSGO },
+            // CS 2
+            { "Deagle | Blaze", "Deagle | Blaze", "csgo_v21/paints/blaze", "models/custom_skins/deagle/csgo_v21/v_deagle.mdl", "models/custom_skins/deagle/csgo_v21/paints/blaze.bmp", 0x8u, SKIN_COL_CS2 },
+            { "Deagle | Code Red", "Deagle | Code Red", "csgo_v21/paints/code_red", "models/custom_skins/deagle/csgo_v21/v_deagle.mdl", "models/custom_skins/deagle/csgo_v21/paints/code_red.bmp", 0x8u, SKIN_COL_CS2 },
+            { "Deagle | Conspiracy", "Deagle | Conspiracy", "csgo_v21/paints/conspiracy", "models/custom_skins/deagle/csgo_v21/v_deagle.mdl", "models/custom_skins/deagle/csgo_v21/paints/conspiracy.bmp", 0x8u, SKIN_COL_CS2 },
+            { "Deagle | Emerald Jormungandr", "Deagle | Emerald Jormungandr", "csgo_v21/paints/emerald", "models/custom_skins/deagle/csgo_v21/v_deagle.mdl", "models/custom_skins/deagle/csgo_v21/paints/emerald.bmp", 0x8u, SKIN_COL_CS2 },
+            { "Deagle | Fennec Fox", "Deagle | Fennec Fox", "csgo_v21/paints/fennec_fox", "models/custom_skins/deagle/csgo_v21/v_deagle.mdl", "models/custom_skins/deagle/csgo_v21/paints/fennec_fox.bmp", 0x8u, SKIN_COL_CS2 },
+            { "Deagle | Ocean Drive", "Deagle | Ocean Drive", "csgo_v21/paints/ocean_drive", "models/custom_skins/deagle/csgo_v21/v_deagle.mdl", "models/custom_skins/deagle/csgo_v21/paints/ocean_drive.bmp", 0x8u, SKIN_COL_CS2 },
+            { "Deagle | Printstream", "Deagle | Printstream", "csgo_v21/paints/printstream", "models/custom_skins/deagle/csgo_v21/v_deagle.mdl", "models/custom_skins/deagle/csgo_v21/paints/printstream.bmp", 0x8u, SKIN_COL_CS2 },
+            // CS 1.6
+            { "Deagle | Deathwish", "Deagle | Deathwish", "cs16_deathwish", "models/custom_skins/deagle/cs16_deathwish/v_deagle.mdl", nullptr, 0u, SKIN_COL_CS16 },
+            // Valorant
             { "Custom Desert Eagle", "Custom Desert Eagle", "custom", "models/custom_skins/deagle/custom/v_deagle.mdl", nullptr, 0u, SKIN_COL_VALORANT },
+            // Default
             { "Дефолтный Desert Eagle", "Default Desert Eagle", "default", "models/v_deagle.mdl", nullptr, 0u, SKIN_COL_DEFAULT }
         },
         WEAPON_GROUP_PISTOLS
     },
             {
-        "USP", "USP", "usp", 10,
+        "USP", "USP", "usp", 11,
         {
-            // CS:GO
-            { "USP-S | Black Lotus", "USP-S | Black Lotus", "csgo_v21/paints/black_lotus", "models/custom_skins/usp/csgo_v21/v_usp.mdl", "models/custom_skins/usp/csgo_v21/paints/black_lotus.bmp", 0x8u, SKIN_COL_CSGO },
-            { "USP-S | Cortex", "USP-S | Cortex", "csgo_v21/paints/cortex", "models/custom_skins/usp/csgo_v21/v_usp.mdl", "models/custom_skins/usp/csgo_v21/paints/cortex.bmp", 0x8u, SKIN_COL_CSGO },
-            { "USP-S | Kill Confirmed", "USP-S | Kill Confirmed", "csgo_v21/paints/kill_confirmed", "models/custom_skins/usp/csgo_v21/v_usp.mdl", "models/custom_skins/usp/csgo_v21/paints/kill_confirmed.bmp", 0x8u, SKIN_COL_CSGO },
-            { "USP-S | Monster Mashup", "USP-S | Monster Mashup", "csgo_v21/paints/monster_mashup", "models/custom_skins/usp/csgo_v21/v_usp.mdl", "models/custom_skins/usp/csgo_v21/paints/monster_mashup.bmp", 0x8u, SKIN_COL_CSGO },
-            { "USP-S | Printstream", "USP-S | Printstream", "csgo_v21/paints/printstream", "models/custom_skins/usp/csgo_v21/v_usp.mdl", "models/custom_skins/usp/csgo_v21/paints/printstream.bmp", 0x8u, SKIN_COL_CSGO },
-            { "USP-S | The Traitor", "USP-S | The Traitor", "csgo_v21/paints/the_traitor", "models/custom_skins/usp/csgo_v21/v_usp.mdl", "models/custom_skins/usp/csgo_v21/paints/the_traitor.bmp", 0x8u, SKIN_COL_CSGO },
-            { "USP-S | Torque", "USP-S | Torque", "csgo_v21/paints/torque", "models/custom_skins/usp/csgo_v21/v_usp.mdl", "models/custom_skins/usp/csgo_v21/paints/torque.bmp", 0x8u, SKIN_COL_CSGO },
+            // CS 2
+            { "USP-S | Black Lotus", "USP-S | Black Lotus", "csgo_v21/paints/black_lotus", "models/custom_skins/usp/csgo_v21/v_usp.mdl", "models/custom_skins/usp/csgo_v21/paints/black_lotus.bmp", 0x8u, SKIN_COL_CS2 },
+            { "USP-S | Cortex", "USP-S | Cortex", "csgo_v21/paints/cortex", "models/custom_skins/usp/csgo_v21/v_usp.mdl", "models/custom_skins/usp/csgo_v21/paints/cortex.bmp", 0x8u, SKIN_COL_CS2 },
+            { "USP-S | Kill Confirmed", "USP-S | Kill Confirmed", "csgo_v21/paints/kill_confirmed", "models/custom_skins/usp/csgo_v21/v_usp.mdl", "models/custom_skins/usp/csgo_v21/paints/kill_confirmed.bmp", 0x8u, SKIN_COL_CS2 },
+            { "USP-S | Monster Mashup", "USP-S | Monster Mashup", "csgo_v21/paints/monster_mashup", "models/custom_skins/usp/csgo_v21/v_usp.mdl", "models/custom_skins/usp/csgo_v21/paints/monster_mashup.bmp", 0x8u, SKIN_COL_CS2 },
+            { "USP-S | Printstream", "USP-S | Printstream", "csgo_v21/paints/printstream", "models/custom_skins/usp/csgo_v21/v_usp.mdl", "models/custom_skins/usp/csgo_v21/paints/printstream.bmp", 0x8u, SKIN_COL_CS2 },
+            { "USP-S | The Traitor", "USP-S | The Traitor", "csgo_v21/paints/the_traitor", "models/custom_skins/usp/csgo_v21/v_usp.mdl", "models/custom_skins/usp/csgo_v21/paints/the_traitor.bmp", 0x8u, SKIN_COL_CS2 },
+            { "USP-S | Torque", "USP-S | Torque", "csgo_v21/paints/torque", "models/custom_skins/usp/csgo_v21/v_usp.mdl", "models/custom_skins/usp/csgo_v21/paints/torque.bmp", 0x8u, SKIN_COL_CS2 },
+            // CS 1.6
+            { "USP | Deathwish", "USP | Deathwish", "cs16_deathwish", "models/custom_skins/usp/cs16_deathwish/v_usp.mdl", nullptr, 0u, SKIN_COL_CS16 },
+            // Valorant
             { "Reaver Ghost (Жнец)", "Reaver Ghost", "reaver", "models/custom_skins/usp/reaver/v_usp.mdl", nullptr, 0u, SKIN_COL_VALORANT },
             { "Custom USP", "Custom USP", "custom", "models/custom_skins/usp/custom/v_usp.mdl", nullptr, 0u, SKIN_COL_VALORANT },
+            // Default
             { "Дефолтный USP", "Default USP", "default", "models/v_usp.mdl", nullptr, 0u, SKIN_COL_DEFAULT }
         },
         WEAPON_GROUP_PISTOLS
@@ -253,15 +277,17 @@ static const WeaponSkinCategory s_WeaponCategories[] = {
             {
         "Glock-18", "Glock-18", "glock18", 9,
         {
-            // CS:GO
-            { "Glock-18 | Fade", "Glock-18 | Fade", "csgo_v21/paints/fade", "models/custom_skins/glock18/csgo_v21/v_glock18.mdl", "models/custom_skins/glock18/csgo_v21/paints/fade.bmp", 0x8u, SKIN_COL_CSGO },
-            { "Glock-18 | Gamma Doppler", "Glock-18 | Gamma Doppler", "csgo_v21/paints/gamma_doppler", "models/custom_skins/glock18/csgo_v21/v_glock18.mdl", "models/custom_skins/glock18/csgo_v21/paints/gamma_doppler.bmp", 0x8u, SKIN_COL_CSGO },
-            { "Glock-18 | Neo-Noir", "Glock-18 | Neo-Noir", "csgo_v21/paints/neo_noir", "models/custom_skins/glock18/csgo_v21/v_glock18.mdl", "models/custom_skins/glock18/csgo_v21/paints/neo_noir.bmp", 0x8u, SKIN_COL_CSGO },
-            { "Glock-18 | Nuclear Garden", "Glock-18 | Nuclear Garden", "csgo_v21/paints/nuclear_garden", "models/custom_skins/glock18/csgo_v21/v_glock18.mdl", "models/custom_skins/glock18/csgo_v21/paints/nuclear_garden.bmp", 0x8u, SKIN_COL_CSGO },
-            { "Glock-18 | Synth Leaf", "Glock-18 | Synth Leaf", "csgo_v21/paints/synth_leaf", "models/custom_skins/glock18/csgo_v21/v_glock18.mdl", "models/custom_skins/glock18/csgo_v21/paints/synth_leaf.bmp", 0x8u, SKIN_COL_CSGO },
-            { "Glock-18 | Vogue", "Glock-18 | Vogue", "csgo_v21/paints/vogue", "models/custom_skins/glock18/csgo_v21/v_glock18.mdl", "models/custom_skins/glock18/csgo_v21/paints/vogue.bmp", 0x8u, SKIN_COL_CSGO },
-            { "Glock-18 | Wasteland Rebel", "Glock-18 | Wasteland Rebel", "csgo_v21/paints/wasteland_rebel", "models/custom_skins/glock18/csgo_v21/v_glock18.mdl", "models/custom_skins/glock18/csgo_v21/paints/wasteland_rebel.bmp", 0x8u, SKIN_COL_CSGO },
+            // CS 2
+            { "Glock-18 | Fade", "Glock-18 | Fade", "csgo_v21/paints/fade", "models/custom_skins/glock18/csgo_v21/v_glock18.mdl", "models/custom_skins/glock18/csgo_v21/paints/fade.bmp", 0x8u, SKIN_COL_CS2 },
+            { "Glock-18 | Gamma Doppler", "Glock-18 | Gamma Doppler", "csgo_v21/paints/gamma_doppler", "models/custom_skins/glock18/csgo_v21/v_glock18.mdl", "models/custom_skins/glock18/csgo_v21/paints/gamma_doppler.bmp", 0x8u, SKIN_COL_CS2 },
+            { "Glock-18 | Neo-Noir", "Glock-18 | Neo-Noir", "csgo_v21/paints/neo_noir", "models/custom_skins/glock18/csgo_v21/v_glock18.mdl", "models/custom_skins/glock18/csgo_v21/paints/neo_noir.bmp", 0x8u, SKIN_COL_CS2 },
+            { "Glock-18 | Nuclear Garden", "Glock-18 | Nuclear Garden", "csgo_v21/paints/nuclear_garden", "models/custom_skins/glock18/csgo_v21/v_glock18.mdl", "models/custom_skins/glock18/csgo_v21/paints/nuclear_garden.bmp", 0x8u, SKIN_COL_CS2 },
+            { "Glock-18 | Synth Leaf", "Glock-18 | Synth Leaf", "csgo_v21/paints/synth_leaf", "models/custom_skins/glock18/csgo_v21/v_glock18.mdl", "models/custom_skins/glock18/csgo_v21/paints/synth_leaf.bmp", 0x8u, SKIN_COL_CS2 },
+            { "Glock-18 | Vogue", "Glock-18 | Vogue", "csgo_v21/paints/vogue", "models/custom_skins/glock18/csgo_v21/v_glock18.mdl", "models/custom_skins/glock18/csgo_v21/paints/vogue.bmp", 0x8u, SKIN_COL_CS2 },
+            { "Glock-18 | Wasteland Rebel", "Glock-18 | Wasteland Rebel", "csgo_v21/paints/wasteland_rebel", "models/custom_skins/glock18/csgo_v21/v_glock18.mdl", "models/custom_skins/glock18/csgo_v21/paints/wasteland_rebel.bmp", 0x8u, SKIN_COL_CS2 },
+            // Valorant
             { "Custom Glock-18", "Custom Glock-18", "custom", "models/custom_skins/glock18/custom/v_glock18.mdl", nullptr, 0u, SKIN_COL_VALORANT },
+            // Default
             { "Дефолтный Glock-18", "Default Glock-18", "default", "models/v_glock18.mdl", nullptr, 0u, SKIN_COL_DEFAULT }
         },
         WEAPON_GROUP_PISTOLS
@@ -324,7 +350,7 @@ static KnifeTypeId GetKnifeTypeForSkin(const CustomSkinItem& item)
         return KNIFE_TYPE_KARAMBIT;
     if (strncmp(id, "csgo_bfly", 9) == 0 || strncmp(id, "csgo_butterfly", 14) == 0 || strncmp(id, "butterfly", 9) == 0)
         return KNIFE_TYPE_BUTTERFLY;
-    if (strncmp(id, "csgo_m9", 7) == 0)
+    if (strncmp(id, "csgo_m9", 7) == 0 || strcmp(id, "cs16_deathwish") == 0)
         return KNIFE_TYPE_M9_BAYONET;
     if (strncmp(id, "csgo_bayonet", 12) == 0)
         return KNIFE_TYPE_BAYONET;
@@ -468,7 +494,7 @@ static int FindEquippedCollection(const WeaponSkinCategory& cat, const char* equ
     {
         if (strcmp(cat.skins[i].skinId, equippedId) == 0)
         {
-            if (cat.skins[i].collection == SKIN_COL_VALORANT || cat.skins[i].collection == SKIN_COL_CSGO)
+            if (IsValidSkinCollection((int)cat.skins[i].collection))
                 return (int)cat.skins[i].collection;
             return -1;
         }
@@ -663,14 +689,19 @@ static void SelectWeaponCategory(int nextCat, int& catIdx, int& skinIdx, int& co
     if (cat.group == WEAPON_GROUP_KNIVES)
         s_SelectedKnifeType = KNIFE_TYPE_ALL;
 
-    // If current collection has no skins for this weapon, fall back to Valorant
+    // If current collection has no skins for this weapon, fall back to the first non-empty collection
     if (CountSkinsInCollection(cat, colIdx) == 0)
     {
-        int altCol = (colIdx == SKIN_COL_VALORANT) ? SKIN_COL_CSGO : SKIN_COL_VALORANT;
-        if (CountSkinsInCollection(cat, altCol) > 0)
-            colIdx = altCol;
-        else
-            colIdx = SKIN_COL_VALORANT;
+        int fallbackCol = SKIN_COL_VALORANT;
+        for (int c = 0; c < 3; ++c)
+        {
+            if (CountSkinsInCollection(cat, c) > 0)
+            {
+                fallbackCol = c;
+                break;
+            }
+        }
+        colIdx = fallbackCol;
     }
 
     skinIdx = FindFirstSkinInCollection(cat, colIdx);
@@ -691,7 +722,7 @@ void TabSkins_SetGroup(int groupIdx)
         return;
 
     int colIdx = g_MasterSettings.selected_skin_collection;
-    if (colIdx != SKIN_COL_VALORANT && colIdx != SKIN_COL_CSGO)
+    if (!IsValidSkinCollection(colIdx))
         colIdx = SKIN_COL_VALORANT;
 
     for (int w = 0; w < s_NumWeaponCategories; ++w)
@@ -735,7 +766,7 @@ void DrawTab_Skins(float scale, bool* pbWaitingInspectBind)
     g_MasterSettings.selected_skin_cat = catIdx;
 
     int colIdx = g_MasterSettings.selected_skin_collection;
-    if (colIdx != SKIN_COL_VALORANT && colIdx != SKIN_COL_CSGO)
+    if (!IsValidSkinCollection(colIdx))
         colIdx = SKIN_COL_VALORANT;
     g_MasterSettings.selected_skin_collection = colIdx;
 
@@ -907,16 +938,19 @@ void DrawTab_Skins(float scale, bool* pbWaitingInspectBind)
                 Tac_DrawTruncatedText(kdl, lblFont, lblSz, ImVec2(tx, ty), lblMaxW, ImGui::GetColorU32(lblCol), typeName, &truncated);
                 if (hovered && (truncated || def.id != KNIFE_TYPE_ALL))
                 {
-                    int cVal = CountKnifeSkinsByType(knifeCat, (int)def.id, SKIN_COL_VALORANT, false);
-                    int cCs  = CountKnifeSkinsByType(knifeCat, (int)def.id, SKIN_COL_CSGO, false);
+                    int cVal  = CountKnifeSkinsByType(knifeCat, (int)def.id, SKIN_COL_VALORANT, false);
+                    int cCs2  = CountKnifeSkinsByType(knifeCat, (int)def.id, SKIN_COL_CS2, false);
+                    int cCs16 = CountKnifeSkinsByType(knifeCat, (int)def.id, SKIN_COL_CS16, false);
+                    char tipBuf[128];
+                    int tipLen = 0;
+                    tipBuf[0] = '\0';
+                    if (cVal > 0)  tipLen += snprintf(tipBuf + tipLen, sizeof(tipBuf) - tipLen, "%sVALORANT: %d", tipLen ? "  |  " : "", cVal);
+                    if (cCs2 > 0)  tipLen += snprintf(tipBuf + tipLen, sizeof(tipBuf) - tipLen, "%sCS 2: %d", tipLen ? "  |  " : "", cCs2);
+                    if (cCs16 > 0) tipLen += snprintf(tipBuf + tipLen, sizeof(tipBuf) - tipLen, "%sCS 1.6: %d", tipLen ? "  |  " : "", cCs16);
                     ImGui::BeginTooltip();
                     ImGui::Text("%s", typeName);
-                    if (cVal > 0 && cCs > 0)
-                        ImGui::TextDisabled("VALORANT: %d  |  CS:GO: %d", cVal, cCs);
-                    else if (cCs > 0)
-                        ImGui::TextDisabled("CS:GO: %d", cCs);
-                    else if (cVal > 0)
-                        ImGui::TextDisabled("VALORANT: %d", cVal);
+                    if (tipLen > 0)
+                        ImGui::TextDisabled("%s", tipBuf);
                     ImGui::EndTooltip();
                 }
 
@@ -928,11 +962,14 @@ void DrawTab_Skins(float scale, bool* pbWaitingInspectBind)
 
                     if (def.id != KNIFE_TYPE_ALL && CountSkinsInCollection(knifeCat, colIdx, s_SelectedKnifeType) == 0)
                     {
-                        int altCol = (colIdx == SKIN_COL_VALORANT) ? SKIN_COL_CSGO : SKIN_COL_VALORANT;
-                        if (CountSkinsInCollection(knifeCat, altCol, s_SelectedKnifeType) > 0)
+                        for (int c = 0; c < 3; ++c)
                         {
-                            colIdx = altCol;
-                            g_MasterSettings.selected_skin_collection = altCol;
+                            if (CountSkinsInCollection(knifeCat, c, s_SelectedKnifeType) > 0)
+                            {
+                                colIdx = c;
+                                g_MasterSettings.selected_skin_collection = c;
+                                break;
+                            }
                         }
                     }
 
@@ -1034,11 +1071,17 @@ void DrawTab_Skins(float scale, bool* pbWaitingInspectBind)
         int activeKnifeFilter = (activeGroup == WEAPON_GROUP_KNIVES) ? s_SelectedKnifeType : KNIFE_TYPE_ALL;
         const char* equippedForCat = MasterMenu_GetEquippedSkin(activeCat.weaponId);
         int equippedCol = FindEquippedCollection(activeCat, equippedForCat);
-        int countVal = CountSkinsInCollection(activeCat, SKIN_COL_VALORANT, activeKnifeFilter);
-        int countCsgo = CountSkinsInCollection(activeCat, SKIN_COL_CSGO, activeKnifeFilter);
+        int colCounts[3] = {
+            CountSkinsInCollection(activeCat, SKIN_COL_VALORANT, activeKnifeFilter),
+            CountSkinsInCollection(activeCat, SKIN_COL_CS2, activeKnifeFilter),
+            CountSkinsInCollection(activeCat, SKIN_COL_CS16, activeKnifeFilter)
+        };
         bool bActiveCatRotating = IsGroupRotating((int)activeCat.group);
-        int poolCountVal = bActiveCatRotating ? CountPoolSkinsInCollection(activeCat, SKIN_COL_VALORANT, activeKnifeFilter) : 0;
-        int poolCountCsgo = bActiveCatRotating ? CountPoolSkinsInCollection(activeCat, SKIN_COL_CSGO, activeKnifeFilter) : 0;
+        int colPoolCounts[3] = {
+            bActiveCatRotating ? CountPoolSkinsInCollection(activeCat, SKIN_COL_VALORANT, activeKnifeFilter) : 0,
+            bActiveCatRotating ? CountPoolSkinsInCollection(activeCat, SKIN_COL_CS2, activeKnifeFilter) : 0,
+            bActiveCatRotating ? CountPoolSkinsInCollection(activeCat, SKIN_COL_CS16, activeKnifeFilter) : 0
+        };
         int poolTotalCat = bActiveCatRotating ? CountPoolSkinsForCategory(activeCat) : 0;
 
         // 3. Dynamic Pinned Footer Height Calculation (never clips!)
@@ -1086,14 +1129,13 @@ void DrawTab_Skins(float scale, bool* pbWaitingInspectBind)
             float wellW = ImGui::GetWindowWidth();
             float subTabH = 30.0f * scale;
 
-            // Collection sub-tab accents (Valorant = Accent red/green, CS:GO = Tactical Gold/Amber)
-            ImVec4 colAccent[2] = {
+            // Collection sub-tab accents (Valorant = Accent, CS 2 = Gold/Amber, CS 1.6 = Classic Steel Blue)
+            ImVec4 colAccent[3] = {
                 p.Accent,
-                MasterTheme_IsDark() ? ImVec4(1.00f, 0.69f, 0.13f, 1.0f) : ImVec4(0.78f, 0.45f, 0.00f, 1.0f)
+                MasterTheme_IsDark() ? ImVec4(1.00f, 0.69f, 0.13f, 1.0f) : ImVec4(0.78f, 0.45f, 0.00f, 1.0f),
+                MasterTheme_IsDark() ? ImVec4(0.32f, 0.72f, 0.96f, 1.0f) : ImVec4(0.08f, 0.42f, 0.72f, 1.0f)
             };
-            const char* colLabels[2] = { "VALORANT", "CS:GO" };
-            int colCounts[2] = { countVal, countCsgo };
-            int colPoolCounts[2] = { poolCountVal, poolCountCsgo };
+            const char* colLabels[3] = { "VALORANT", "CS 2", "CS 1.6" };
 
             // Header bar background
             ImVec4 stripBg = MasterTheme_IsDark()
@@ -1101,11 +1143,11 @@ void DrawTab_Skins(float scale, bool* pbWaitingInspectBind)
                 : ImVec4(p.Well.x * 0.90f, p.Well.y * 0.90f, p.Well.z * 0.90f, 1.0f);
             wdl->AddRectFilled(wellPos, ImVec2(wellPos.x + wellW, wellPos.y + subTabH), ImGui::GetColorU32(stripBg));
 
-            float tabW = floorf(wellW * 0.5f);
-            for (int t = 0; t < 2; ++t)
+            float tabW = floorf(wellW / 3.0f);
+            for (int t = 0; t < 3; ++t)
             {
-                float tx0 = wellPos.x + (t == 0 ? 0.0f : tabW);
-                float tw = (t == 0) ? tabW : (wellW - tabW);
+                float tx0 = wellPos.x + (float)t * tabW;
+                float tw = (t < 2) ? tabW : (wellW - tabW * 2.0f);
                 bool isActive = (colIdx == t);
                 bool hasEquippedHere = (equippedCol == t);
                 bool isEmpty = (colCounts[t] == 0);
@@ -1130,8 +1172,8 @@ void DrawTab_Skins(float scale, bool* pbWaitingInspectBind)
                                        ImGui::GetColorU32(ImVec4(p.PanelHi.x, p.PanelHi.y, p.PanelHi.z, 0.55f)));
                 }
 
-                // Vertical divider between the two tabs
-                if (t == 1)
+                // Vertical divider between collection tabs
+                if (t > 0)
                 {
                     wdl->AddLine(ImVec2(tx0, wellPos.y + 5.0f * scale),
                                  ImVec2(tx0, wellPos.y + subTabH - 5.0f * scale),
@@ -1144,23 +1186,30 @@ void DrawTab_Skins(float scale, bool* pbWaitingInspectBind)
                     snprintf(countTxt, sizeof(countTxt), "%d/%d", colPoolCounts[t], colCounts[t]);
                 else
                     snprintf(countTxt, sizeof(countTxt), "%d", colCounts[t]);
-                float lblSize = ImMin(monoBold->FontSize, 12.0f * scale);
-                float cntSize = ImMin(monoBold->FontSize, 10.5f * scale);
+                float lblSize = ImMin(monoBold->FontSize, 11.5f * scale);
+                float cntSize = ImMin(monoBold->FontSize, 10.0f * scale);
                 ImVec2 lblSz = monoBold->CalcTextSizeA(lblSize, FLT_MAX, 0.0f, colLabels[t]);
                 ImVec2 cntSz = monoBold->CalcTextSizeA(cntSize, FLT_MAX, 0.0f, countTxt);
 
-                float dotReserve = hasEquippedHere ? (10.0f * scale) : 0.0f;
-                float badgePadX = 5.0f * scale;
+                float dotReserve = hasEquippedHere ? (8.5f * scale) : 0.0f;
+                float badgePadX = 4.0f * scale;
                 float badgeW = cntSz.x + badgePadX * 2.0f;
-                float badgeH = 16.0f * scale;
-                float innerGap = 6.0f * scale;
+                float badgeH = 15.0f * scale;
+                float innerGap = 5.0f * scale;
                 float totalW = dotReserve + lblSz.x + innerGap + badgeW;
-                float startX = tx0 + (tw - totalW) * 0.5f;
+                if (totalW > tw - 6.0f * scale)
+                {
+                    innerGap = 3.5f * scale;
+                    lblSize = ImMax(8.5f * scale, lblSize * 0.88f);
+                    lblSz = monoBold->CalcTextSizeA(lblSize, FLT_MAX, 0.0f, colLabels[t]);
+                    totalW = dotReserve + lblSz.x + innerGap + badgeW;
+                }
+                float startX = tx0 + ImMax(3.0f * scale, (tw - totalW) * 0.5f);
 
                 if (hasEquippedHere)
                 {
-                    ImVec2 dC(startX + 3.0f * scale, wellPos.y + subTabH * 0.5f);
-                    wdl->AddCircleFilled(dC, 3.0f * scale, ImGui::GetColorU32(p.Success));
+                    ImVec2 dC(startX + 2.8f * scale, wellPos.y + subTabH * 0.5f);
+                    wdl->AddCircleFilled(dC, 2.8f * scale, ImGui::GetColorU32(p.Success));
                     startX += dotReserve;
                 }
 
@@ -1173,7 +1222,7 @@ void DrawTab_Skins(float scale, bool* pbWaitingInspectBind)
                 float by = wellPos.y + (subTabH - badgeH) * 0.5f - (isActive ? 1.0f * scale : 0.0f);
                 ImVec4 badgeBg = isActive ? colAccent[t] : p.LineSoft;
                 ImVec4 badgeFg = isActive
-                    ? ((t == 1 && MasterTheme_IsDark()) ? ImVec4(0.08f, 0.06f, 0.02f, 1.0f) : ImVec4(1.0f, 1.0f, 1.0f, 1.0f))
+                    ? (((t == 1 || t == 2) && MasterTheme_IsDark()) ? ImVec4(0.05f, 0.06f, 0.08f, 1.0f) : ImVec4(1.0f, 1.0f, 1.0f, 1.0f))
                     : (isEmpty ? p.Muted : p.InkSoft);
                 wdl->AddRectFilled(ImVec2(bx, by), ImVec2(bx + badgeW, by + badgeH), ImGui::GetColorU32(badgeBg), 2.0f * scale);
                 wdl->AddText(monoBold, cntSize,
@@ -1230,9 +1279,11 @@ void DrawTab_Skins(float scale, bool* pbWaitingInspectBind)
 
                 const char* selAllLbl = (activeKnifeFilter != KNIFE_TYPE_ALL)
                     ? Loc("Выбрать видимые", "Select visible")
-                    : ((colIdx == SKIN_COL_CSGO)
-                        ? Loc("Выбрать все (CS:GO)", "Select all (CS:GO)")
-                        : Loc("Выбрать все (Valorant)", "Select all (Valorant)"));
+                    : ((colIdx == SKIN_COL_CS2)
+                        ? Loc("Выбрать все (CS 2)", "Select all (CS 2)")
+                        : ((colIdx == SKIN_COL_CS16)
+                            ? Loc("Выбрать все (CS 1.6)", "Select all (CS 1.6)")
+                            : Loc("Выбрать все (Valorant)", "Select all (Valorant)")));
                 float btnW = ImMax(40.0f * scale, ptX - wellPos.x - 10.0f * scale);
 
                 ImGui::SetCursorScreenPos(ImVec2(wellPos.x, barY));
@@ -1341,9 +1392,11 @@ void DrawTab_Skins(float scale, bool* pbWaitingInspectBind)
                     {
                         const char* emptyTxt = (bShowSearch && s_szSkinSearch[0])
                             ? Loc("По запросу ничего не найдено", "No skins match your search")
-                            : ((colIdx == SKIN_COL_CSGO)
-                                ? Loc("CS:GO скинов для этого оружия пока нет", "No CS:GO skins for this weapon yet")
-                                : Loc("Valorant скинов для этого оружия пока нет", "No Valorant skins for this weapon yet"));
+                            : ((colIdx == SKIN_COL_CS2)
+                                ? Loc("CS 2 скинов для этого оружия пока нет", "No CS 2 skins for this weapon yet")
+                                : ((colIdx == SKIN_COL_CS16)
+                                    ? Loc("CS 1.6 скинов для этого оружия пока нет", "No CS 1.6 skins for this weapon yet")
+                                    : Loc("Valorant скинов для этого оружия пока нет", "No Valorant skins for this weapon yet")));
                         float eW = ImMax(1.0f, ImGui::GetContentRegionAvail().x);
                         float eH = 38.0f * scale;
                         ImVec2 ePos = ImGui::GetCursorScreenPos();

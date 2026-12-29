@@ -39,7 +39,7 @@ struct MasterMenuSettings g_MasterSettings = {
     0,                       // skin_rot_order (0 = Sequential, 1 = Random)
     0,                       // selected_skin_cat
     0,                       // selected_skin_idx
-    0,                       // selected_skin_collection (0 = Valorant, 1 = CS:GO)
+    0,                       // selected_skin_collection (0 = Valorant, 1 = CS 2, 2 = CS 1.6)
     "f",                     // inspect_key (default "f")
     1,                       // righthand (1 = right default, 0 = left)
     true,                    // block_vac (true by default)
