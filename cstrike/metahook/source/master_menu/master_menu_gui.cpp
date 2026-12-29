@@ -175,12 +175,16 @@ static void NavigateToSearchResult(const MasterSearchEntry& entry)
     case 2: TabWorld_SetSubTab(entry.subTabIdx); break;
     case 3: TabInterface_SetSubTab(entry.subTabIdx); break;
     case 7:
-        if (entry.subTabIdx == 5)
-            TabMaps_SetView(true, 1, s_iMapLaunchMode, &s_iMapLaunchMode);
+        if (entry.subTabIdx >= 10 && entry.subTabIdx <= 15)
+            TabMaps_SetView(false, 0, 0, entry.subTabIdx - 10, &s_iMapLaunchMode);
+        else if (entry.subTabIdx == 6)
+            TabMaps_SetView(true, 1, s_iMapLaunchMode, -1, &s_iMapLaunchMode);
+        else if (entry.subTabIdx == 5)
+            TabMaps_SetView(true, 0, s_iMapLaunchMode, -1, &s_iMapLaunchMode);
         else if (entry.subTabIdx == 4)
-            TabMaps_SetView(true, 0, s_iMapLaunchMode, &s_iMapLaunchMode);
+            TabMaps_SetView(false, 0, 0, 4, &s_iMapLaunchMode);
         else
-            TabMaps_SetView(false, 0, entry.subTabIdx, &s_iMapLaunchMode);
+            TabMaps_SetView(false, 0, entry.subTabIdx, -1, &s_iMapLaunchMode);
         break;
     case 8:
         if (entry.subTabIdx >= 0)

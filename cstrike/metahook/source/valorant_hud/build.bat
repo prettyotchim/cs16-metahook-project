@@ -38,6 +38,7 @@ if exist "%LOCAL_OUT%" del /f /q "%LOCAL_OUT%"
   -finput-charset=UTF-8 -fexec-charset=UTF-8 ^
   "plugins.cpp" ^
   "valorant_hud.cpp" ^
+  "valorant_radar.cpp" ^
   "valorant_render.cpp" ^
   "valorant_gui.cpp" ^
   "valorant_stats.cpp" ^

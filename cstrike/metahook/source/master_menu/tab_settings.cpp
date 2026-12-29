@@ -853,18 +853,43 @@ void DrawTab_Settings(float scale, float fps,
                 ExecCmd(cmd);
             }
 
+            ImGui::Spacing();
+            ImGui::TextColored(p.InkSoft, "%s", Loc("Звуки по отдельности:", "Individual Sounds:"));
+
+            bool bValKill = GetCVarBool("wm_hs_val_kill_snd", false);
+            bool bValHs   = GetCVarBool("wm_hs_val_hs_snd", false);
+            if (Tac_Toggle(Loc("Звуки кила Valorant (kill1..5)", "Valorant Kill Sounds (kill1..5)"), &bValKill))
+            {
+                SetCVarBool("wm_hs_val_kill_snd", bValKill);
+                MasterMenu_MarkDirty(true);
+                char cmd[64];
+                snprintf(cmd, sizeof(cmd), "cs2_hs_set_sounds %d %d", bValKill ? 1 : 0, bValHs ? 1 : 0);
+                ExecCmd(cmd);
+            }
+
+            if (Tac_Toggle(Loc("Звук хэдшота Valorant (headshot.wav)", "Valorant Headshot Sound (headshot.wav)"), &bValHs))
+            {
+                SetCVarBool("wm_hs_val_hs_snd", bValHs);
+                MasterMenu_MarkDirty(true);
+                char cmd[64];
+                snprintf(cmd, sizeof(cmd), "cs2_hs_set_sounds %d %d", bValKill ? 1 : 0, bValHs ? 1 : 0);
+                ExecCmd(cmd);
+            }
+
             if (!bHsEn)
                 ImGui::BeginDisabled();
 
-            ImGui::Spacing();
-
             bool bSnd = GetCVarBool("wm_hs_sound", true);
-            if (Tac_Toggle(Loc("Звук попадания и убийства (3 слоя CS2)", "Headshot & Kill Sound (CS2 3-Layer)"), &bSnd))
+            if (Tac_Toggle(Loc("Звук хэдшота CS2 («динь» + кровь)", "CS2 Headshot Sound (Dink + Flesh)"), &bSnd))
                 SetCVarBool("wm_hs_sound", bSnd);
 
             int hsVol = GetCVarInt("wm_hs_volume", 115);
             if (Tac_SliderInt(Loc("Громкость хэдшота (WinMM)", "Headshot Volume (WinMM)"), &hsVol, 0, 200, "%d%%", 5))
                 SetCVarInt("wm_hs_volume", hsVol);
+
+            ImGui::TextColored(p.Muted, "%s",
+                               Loc("Примечание: штатный bhit_helmet-1.wav самой CS 1.6 звучит отдельно от этих переключателей.",
+                                   "Note: CS 1.6's built-in bhit_helmet-1.wav plays separately from these toggles."));
 
             ImGui::Spacing();
             int wavMask = GetCVarInt("wm_hs_cs2_wav_mask", 0);

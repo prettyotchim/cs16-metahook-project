@@ -6,6 +6,7 @@
 #include <ref_params.h>
 #include <r_studioint.h>
 #include <studio.h>
+#include <event_api.h>
 #include <stdio.h>
 #include <stdarg.h>
 #include <GL/gl.h>
@@ -16,6 +17,7 @@
 #include "valorant_hud.h"
 #include "valorant_gui.h"
 #include "valorant_holo.h"
+#include "valorant_radar.h"
 
 cl_exportfuncs_t gExportfuncs = { 0 };
 cl_enginefunc_t gEngfuncs = { 0 };
@@ -36,8 +38,53 @@ void IPluginsV4::Init(metahook_api_t *pAPI, mh_interface_t *pInterface, mh_engin
 
 static void ValorantEndScreen_ShutdownStudioHooks(void);
 
+typedef void (*PFN_VH_EV_PlaySound_t)(int ent, float* origin, int channel, const char* sample, float volume, float attenuation, int fFlags, int pitch);
+static PFN_VH_EV_PlaySound_t g_pfnVHOrigEVPlaySound = NULL;
+static event_api_t* g_pVHHookedEventAPI = NULL;
+
+static void VH_Hook_EV_PlaySound(int ent, float* origin, int channel, const char* sample, float volume, float attenuation, int fFlags, int pitch)
+{
+	ValorantRadar_OnFireSound(ent, origin, sample);
+	if (g_pfnVHOrigEVPlaySound)
+		g_pfnVHOrigEVPlaySound(ent, origin, channel, sample, volume, attenuation, fFlags, pitch);
+}
+
+static void VH_InstallEventHooks(void)
+{
+	if (gEngfuncs.pEventAPI && gEngfuncs.pEventAPI->EV_PlaySound && gEngfuncs.pEventAPI->EV_PlaySound != VH_Hook_EV_PlaySound)
+	{
+		DWORD oldProt = 0;
+		if (VirtualProtect(gEngfuncs.pEventAPI, sizeof(event_api_t), PAGE_EXECUTE_READWRITE, &oldProt))
+		{
+			g_pVHHookedEventAPI = gEngfuncs.pEventAPI;
+			g_pfnVHOrigEVPlaySound = gEngfuncs.pEventAPI->EV_PlaySound;
+			gEngfuncs.pEventAPI->EV_PlaySound = VH_Hook_EV_PlaySound;
+			VirtualProtect(gEngfuncs.pEventAPI, sizeof(event_api_t), oldProt, &oldProt);
+		}
+	}
+}
+
+static void VH_RemoveEventHooks(void)
+{
+	if (g_pVHHookedEventAPI && g_pfnVHOrigEVPlaySound)
+	{
+		if (g_pVHHookedEventAPI->EV_PlaySound == VH_Hook_EV_PlaySound)
+		{
+			DWORD oldProt = 0;
+			if (VirtualProtect(g_pVHHookedEventAPI, sizeof(event_api_t), PAGE_EXECUTE_READWRITE, &oldProt))
+			{
+				g_pVHHookedEventAPI->EV_PlaySound = g_pfnVHOrigEVPlaySound;
+				VirtualProtect(g_pVHHookedEventAPI, sizeof(event_api_t), oldProt, &oldProt);
+			}
+		}
+		g_pVHHookedEventAPI = NULL;
+		g_pfnVHOrigEVPlaySound = NULL;
+	}
+}
+
 void IPluginsV4::Shutdown(void)
 {
+	VH_RemoveEventHooks();
 	ValorantEndScreen_ShutdownStudioHooks();
 	ValorantHUD_Shutdown();
 }
@@ -135,6 +182,7 @@ void HUD_Init(void)
 {
 	gExportfuncs.HUD_Init();
 	ValorantHUD_Init();
+	VH_InstallEventHooks();
 }
 
 int HUD_VidInit(void)

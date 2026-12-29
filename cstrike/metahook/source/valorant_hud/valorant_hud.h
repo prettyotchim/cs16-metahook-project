@@ -222,10 +222,6 @@ struct ValorantHUDState
 	ValorantKillNotice killNotices[MAX_KILL_NOTICES];
 	int killNoticeCount;
 
-	// Radar positions from user messages
-	float radarPos[MAX_PLAYERS][3];
-	float radarUpdateTime[MAX_PLAYERS];
-
 	// Combat report upon death
 	ValorantCombatReport combatReport;
 
@@ -249,9 +245,6 @@ extern ValorantHUDState g_HUDState;
 extern cvar_t *vh_enable;
 extern cvar_t *vh_hide_default;
 extern cvar_t *vh_scale;
-extern cvar_t *vh_minimap;
-extern cvar_t *vh_minimap_size;
-extern cvar_t *vh_minimap_zoom;
 extern cvar_t *vh_pink_r;
 extern cvar_t *vh_pink_g;
 extern cvar_t *vh_pink_b;

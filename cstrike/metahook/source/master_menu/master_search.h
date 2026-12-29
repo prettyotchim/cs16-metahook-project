@@ -5,7 +5,7 @@
 struct MasterSearchEntry
 {
     int         tabIdx;     // 0..9
-    int         subTabIdx;  // Subtab index (Maps: 0=DM,1=Retake,2=Esca,3=Scouts,4=Winter,5=Snowballs; Skins: -1/0/1/2)
+    int         subTabIdx;  // Subtab index (Maps: 0=DM,1=Retake,2=Esca,3=Scouts,4=DM Winter,5=Others Snowballs,6=Others BHOP,10..15=DM categories; Skins: -1/0/1/2)
     const char* cardId;     // Exact Tac_BeginModuleCard id for highlight + scroll
     const char* titleRu;
     const char* titleEn;

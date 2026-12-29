@@ -958,9 +958,13 @@ static const CVarConfigDef s_CVarConfigTable[] = {
     { "Interface", "menu_override", "vh_menu_override", "1" },
     { "Interface", "scale", "vh_scale", "1.0" },
     { "Interface", "ammo_offset_x", "vh_ammo_offset_x", "0" },
-    { "Interface", "minimap", "vh_minimap", "1" },
-    { "Interface", "minimap_size", "vh_minimap_size", "115" },
-    { "Interface", "minimap_zoom", "vh_minimap_zoom", "1.0" },
+    { "Interface", "radar_enable", "vh_radar_enable", "1" },
+    { "Interface", "radar_style", "vh_radar_style", "0" },
+    { "Interface", "radar_enemies", "vh_radar_enemies", "0" },
+    { "Interface", "radar_rotate", "vh_radar_rotate", "1" },
+    { "Interface", "radar_alpha", "vh_radar_alpha", "0.85" },
+    { "Interface", "radar_size", "vh_radar_size", "120" },
+    { "Interface", "radar_zoom", "vh_radar_zoom", "1.15" },
     { "Interface", "pink_r", "vh_pink_r", "255" },
     { "Interface", "pink_g", "vh_pink_g", "174" },
     { "Interface", "pink_b", "vh_pink_b", "201" },
@@ -1079,6 +1083,8 @@ static const CVarConfigDef s_CVarConfigTable[] = {
     // [Headshot]
     { "Headshot", "enable", "wm_hs_enable", "1" },
     { "Headshot", "sound", "wm_hs_sound", "1" },
+    { "Headshot", "val_kill_snd", "wm_hs_val_kill_snd", "0" },
+    { "Headshot", "val_hs_snd", "wm_hs_val_hs_snd", "0" },
     { "Headshot", "volume", "wm_hs_volume", "115" },
     { "Headshot", "sparks", "wm_hs_sparks", "1" },
     { "Headshot", "blood", "wm_hs_blood", "1" },
@@ -2054,6 +2060,10 @@ static void MasterMenu_SyncServerSettings(void)
         QueueServerCmd(cmd);
         int hsDecal = (GetCVF("wm_hs_wall_decal", 1.0f) > 0.0f) ? 1 : 0;
         snprintf(cmd, sizeof(cmd), "cs2_hs_set_decal %d\n", hsDecal);
+        QueueServerCmd(cmd);
+        int valKillSnd = (GetCVF("wm_hs_val_kill_snd", 0.0f) > 0.0f) ? 1 : 0;
+        int valHsSnd   = (GetCVF("wm_hs_val_hs_snd", 0.0f) > 0.0f) ? 1 : 0;
+        snprintf(cmd, sizeof(cmd), "cs2_hs_set_sounds %d %d\n", valKillSnd, valHsSnd);
         QueueServerCmd(cmd);
         int bhopOn = (GetCVF("spec_bhop", 1.0f) > 0.0f) ? 1 : 0;
         snprintf(cmd, sizeof(cmd), "amx_bhop_enable %d\n", bhopOn);

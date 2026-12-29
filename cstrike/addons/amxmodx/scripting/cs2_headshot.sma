@@ -37,8 +37,10 @@ new g_iNumBloodDecals = 0;
 new g_pCvarEnable;
 new g_pCvarWallDecal;
 
-// Optional csdm_core pointer (suppresses legacy Valorant sounds + ScreenFade while enabled)
+// Optional csdm_core pointers (independent audio toggles + ScreenFade suppression)
 new g_pCvarCsdmCleanKill;
+new g_pCvarCsdmValKillSnd;
+new g_pCvarCsdmValHsSnd;
 
 public plugin_init()
 {
@@ -49,6 +51,7 @@ public plugin_init()
 
     register_concmd("cs2_hs_set_enable", "Cmd_SetEnable");
     register_concmd("cs2_hs_set_decal", "Cmd_SetDecal");
+    register_concmd("cs2_hs_set_sounds", "Cmd_SetSounds");
 
     RegisterHam(Ham_TraceAttack, "player", "OnPlayerTraceAttack_Post", 1);
     RegisterHam(Ham_TakeDamage,  "player", "OnPlayerTakeDamage_Pre",   0);
@@ -62,6 +65,8 @@ public plugin_init()
 public plugin_cfg()
 {
     g_pCvarCsdmCleanKill = get_cvar_pointer("csdm_cs2_clean_kill");
+    g_pCvarCsdmValKillSnd = get_cvar_pointer("csdm_val_kill_sound");
+    g_pCvarCsdmValHsSnd = get_cvar_pointer("csdm_hs_sound");
     if (g_pCvarCsdmCleanKill)
     {
         set_pcvar_num(g_pCvarCsdmCleanKill, get_pcvar_num(g_pCvarEnable) ? 1 : 0);
@@ -120,6 +125,30 @@ public Cmd_SetDecal(id)
     new szArg[8];
     read_argv(1, szArg, charsmax(szArg));
     set_pcvar_num(g_pCvarWallDecal, clamp(str_to_num(szArg), 0, 1));
+    return PLUGIN_HANDLED;
+}
+
+public Cmd_SetSounds(id)
+{
+    if (read_argc() < 3)
+        return PLUGIN_HANDLED;
+
+    new szArg1[8], szArg2[8];
+    read_argv(1, szArg1, charsmax(szArg1));
+    read_argv(2, szArg2, charsmax(szArg2));
+    new valKill = clamp(str_to_num(szArg1), 0, 1);
+    new valHs   = clamp(str_to_num(szArg2), 0, 1);
+
+    if (!g_pCvarCsdmValKillSnd)
+        g_pCvarCsdmValKillSnd = get_cvar_pointer("csdm_val_kill_sound");
+    if (g_pCvarCsdmValKillSnd)
+        set_pcvar_num(g_pCvarCsdmValKillSnd, valKill);
+
+    if (!g_pCvarCsdmValHsSnd)
+        g_pCvarCsdmValHsSnd = get_cvar_pointer("csdm_hs_sound");
+    if (g_pCvarCsdmValHsSnd)
+        set_pcvar_num(g_pCvarCsdmValHsSnd, valHs);
+
     return PLUGIN_HANDLED;
 }
 

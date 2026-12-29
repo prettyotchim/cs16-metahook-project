@@ -9,6 +9,7 @@
 
 new g_KillCount[33]
 new g_PlayerSeries[33]
+new g_pCvarValKillSound
 
 public plugin_init() {
     register_plugin(PLUGIN, VERSION, AUTHOR)
@@ -16,6 +17,10 @@ public plugin_init() {
     register_event("DeathMsg", "Event_DeathMsg", "a")
     register_event("ResetHUD", "Event_ResetHUD", "be")
     register_logevent("Event_RoundStart", 2, "1=Round_Start")
+}
+
+public plugin_cfg() {
+    g_pCvarValKillSound = get_cvar_pointer("csdm_val_kill_sound")
 }
 
 public client_disconnected(id) {
@@ -83,8 +88,12 @@ public Event_DeathMsg() {
     new sound_path[64]
     formatex(sound_path, charsmax(sound_path), "valorant/%d/kill%d.wav", g_PlayerSeries[killer], kill_number)
     
-    // Воспроизводим звук
-    client_cmd(killer, "spk %s", sound_path)
+    // Воспроизводим звук только если включён csdm_val_kill_sound
+    if (!g_pCvarValKillSound)
+        g_pCvarValKillSound = get_cvar_pointer("csdm_val_kill_sound")
+    if (!g_pCvarValKillSound || get_pcvar_num(g_pCvarValKillSound)) {
+        client_cmd(killer, "spk %s", sound_path)
+    }
     
     // Если нужен хедшот, раскомментируйте:
     /*

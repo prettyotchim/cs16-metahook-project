@@ -26,14 +26,31 @@ struct MasterMapItem
     bool inRotation;
 };
 
+enum DmMapSubTab
+{
+    DM_SUB_CLASSIC = 0,
+    DM_SUB_CSS,
+    DM_SUB_SMALL,
+    DM_SUB_VALORANT,
+    DM_SUB_WINTER,
+    DM_SUB_ALL,
+    DM_SUB_COUNT
+};
+
 static std::vector<MasterMapItem> s_RotationMaps;
+static std::vector<MasterMapItem> s_DmClassicMaps;
+static std::vector<MasterMapItem> s_DmCssMaps;
+static std::vector<MasterMapItem> s_DmSmallMaps;
+static std::vector<MasterMapItem> s_DmValorantMaps;
 static std::vector<MasterMapItem> s_InstalledMaps;
 static std::vector<MasterMapItem> s_RetakeMaps;
 static std::vector<MasterMapItem> s_EscalationMaps;
 static std::vector<MasterMapItem> s_ScoutsmanMaps;
 static std::vector<MasterMapItem> s_WinterMaps;
-static bool s_bWinterTab = false;
-static int  s_iWinterSubTab = 0; // 0 = Winter Maps, 1 = Snowball Fight mode
+static std::vector<MasterMapItem> s_BhopMaps;
+static bool s_bOthersTab = false;
+static int  s_iOthersSubTab = 0; // 0 = Snowballs, 1 = BHOP
+static int  s_iDmSubTab = DM_SUB_CLASSIC;
 static bool s_MapsScanned = false;
 static char s_szMapFilter[128] = "";
 static std::string s_szMapFeedback = "";
@@ -43,7 +60,7 @@ static double s_flMapFeedbackTime = 0.0;
 static bool s_DragPending = false;
 static bool s_DragActive = false;
 static bool s_DragFromThumb = false;
-static bool s_DragIsWinter = false;
+static int  s_DragViewId = -1;
 static int  s_DragSourceIdx = -1;
 static int  s_DragTargetIdx = -1;
 static std::string s_DragMapName;
@@ -59,6 +76,7 @@ static void CancelMapDrag(void)
     s_DragPending = false;
     s_DragActive = false;
     s_DragFromThumb = false;
+    s_DragViewId = -1;
     s_DragSourceIdx = -1;
     s_DragTargetIdx = -1;
     s_DragMapName.clear();
@@ -69,17 +87,20 @@ void TabMaps_CancelDrag(void)
     CancelMapDrag();
 }
 
-void TabMaps_SetView(bool winterTab, int winterSubTab, int launchMode, int* pMapLaunchMode)
+void TabMaps_SetView(bool othersTab, int othersSubTab, int launchMode, int dmSubTab, int* pMapLaunchMode)
 {
     CancelMapDrag();
-    s_bWinterTab = winterTab;
-    s_iWinterSubTab = (winterSubTab == 1) ? 1 : 0;
+    s_bOthersTab = othersTab;
+    s_iOthersSubTab = (othersSubTab == 1) ? 1 : 0;
     s_szMapFilter[0] = '\0';
-    if (!winterTab && pMapLaunchMode)
+    if (!othersTab)
     {
         if (launchMode < 0) launchMode = 0;
         if (launchMode > 3) launchMode = 3;
-        *pMapLaunchMode = launchMode;
+        if (pMapLaunchMode)
+            *pMapLaunchMode = launchMode;
+        if (dmSubTab >= 0 && dmSubTab < DM_SUB_COUNT)
+            s_iDmSubTab = dmSubTab;
     }
 }
 
@@ -200,16 +221,92 @@ static void MasterMenu_ScanInstalledMaps(void)
     });
 }
 
-static bool IsWinterMapName(const std::string& name)
+static std::string ToLowerStr(const std::string& name)
 {
     std::string lower = name;
     for (char& ch : lower) ch = (char)tolower((unsigned char)ch);
+    return lower;
+}
+
+static bool IsClassicMapName(const std::string& name)
+{
+    static const char* kClassicMaps[] = {
+        "de_dust2",
+        "de_mirage",
+        "de_inferno",
+        "de_tuscan",
+        "de_aztec",
+        "cs_mansion"
+    };
+    for (const char* m : kClassicMaps)
+    {
+        if (stricmp(name.c_str(), m) == 0)
+            return true;
+    }
+    return false;
+}
+
+static bool IsCssMapName(const std::string& name)
+{
+    static const char* kExplicitCssMaps[] = {
+        "css_dust2night_go",
+        "css_mirage_go",
+        "css_inferno",
+        "css_overpass",
+        "de_ancient_csgo",
+        "css_nuke_winter",
+        "css_cbble",
+        "css_trainwinter_go",
+        "de_bank_csgo",
+        "css_miragewinter_go"
+    };
+    for (const char* m : kExplicitCssMaps)
+    {
+        if (stricmp(name.c_str(), m) == 0)
+            return true;
+    }
+    std::string lower = ToLowerStr(name);
+    return (lower.rfind("css_", 0) == 0) ||
+           (lower.length() >= 5 && lower.compare(lower.length() - 5, 5, "_csgo") == 0);
+}
+
+static bool IsSmallMapName(const std::string& name)
+{
+    static const char* kSmallMaps[] = {
+        "cs_mansion",
+        "aim_training_outside",
+        "cs_japansion",
+        "gg_death-arena_cs16"
+    };
+    for (const char* m : kSmallMaps)
+    {
+        if (stricmp(name.c_str(), m) == 0)
+            return true;
+    }
+    return false;
+}
+
+static bool IsValorantMapName(const std::string& name)
+{
+    std::string lower = ToLowerStr(name);
+    return lower.find("valorant") != std::string::npos;
+}
+
+static bool IsWinterMapName(const std::string& name)
+{
+    std::string lower = ToLowerStr(name);
     return lower.find("winter") != std::string::npos ||
            lower.find("xmas") != std::string::npos ||
            lower.find("snow") != std::string::npos ||
            lower.find("frost") != std::string::npos ||
            lower.find("ice") != std::string::npos ||
            lower.find("christmas") != std::string::npos;
+}
+
+static bool IsBhopMapName(const std::string& name)
+{
+    std::string lower = ToLowerStr(name);
+    return lower.rfind("bhop_", 0) == 0;
 }
 
 static void MasterMenu_RebuildWinterMaps(void)
@@ -245,6 +342,61 @@ static void MasterMenu_RebuildWinterMaps(void)
                 break;
             }
         }
+    }
+}
+
+static void MasterMenu_RebuildBhopMaps(void)
+{
+    s_BhopMaps.clear();
+    for (const auto& inst : s_InstalledMaps)
+    {
+        if (IsBhopMapName(inst.name))
+            s_BhopMaps.push_back(inst);
+    }
+    // Keep featured bhop_winter_odyssey pinned first
+    std::sort(s_BhopMaps.begin(), s_BhopMaps.end(), [](const MasterMapItem& a, const MasterMapItem& b) {
+        bool aFeat = (stricmp(a.name.c_str(), "bhop_winter_odyssey") == 0);
+        bool bFeat = (stricmp(b.name.c_str(), "bhop_winter_odyssey") == 0);
+        if (aFeat != bFeat) return aFeat;
+        return a.name < b.name;
+    });
+}
+
+static void MasterMenu_RebuildDmCategories(bool keepWinterOrder = false)
+{
+    s_DmClassicMaps.clear();
+    s_DmCssMaps.clear();
+    s_DmSmallMaps.clear();
+    s_DmValorantMaps.clear();
+
+    for (const auto& rot : s_RotationMaps)
+    {
+        if (IsClassicMapName(rot.name))
+            s_DmClassicMaps.push_back(rot);
+        if (IsCssMapName(rot.name))
+            s_DmCssMaps.push_back(rot);
+        if (IsSmallMapName(rot.name))
+            s_DmSmallMaps.push_back(rot);
+        if (IsValorantMapName(rot.name))
+            s_DmValorantMaps.push_back(rot);
+    }
+
+    if (!keepWinterOrder)
+        MasterMenu_RebuildWinterMaps();
+    MasterMenu_RebuildBhopMaps();
+}
+
+static std::vector<MasterMapItem>* GetDmSubTabVector(int dmSubTab)
+{
+    switch (dmSubTab)
+    {
+    case DM_SUB_CLASSIC:  return &s_DmClassicMaps;
+    case DM_SUB_CSS:      return &s_DmCssMaps;
+    case DM_SUB_SMALL:    return &s_DmSmallMaps;
+    case DM_SUB_VALORANT: return &s_DmValorantMaps;
+    case DM_SUB_WINTER:   return &s_WinterMaps;
+    case DM_SUB_ALL:
+    default:              return &s_RotationMaps;
     }
 }
 
@@ -351,7 +503,7 @@ static void MasterMenu_ScanModeMaps(void)
         });
     }
 
-    MasterMenu_RebuildWinterMaps();
+    MasterMenu_RebuildDmCategories(false);
 }
 
 static void MasterMenu_RefreshMaps(void)
@@ -391,40 +543,55 @@ static void MasterMenu_SaveRotationToFile(void)
     }
 }
 
-static void MasterMenu_CommitMapReorder(bool isWinterList, int srcIdx, int dstIdx)
+static void MasterMenu_CommitMapReorder(int dmSubTab, int srcIdx, int dstIdx)
 {
     if (srcIdx == dstIdx || srcIdx < 0 || dstIdx < 0)
         return;
 
-    if (!isWinterList)
+    std::vector<MasterMapItem>* pList = GetDmSubTabVector(dmSubTab);
+    if (!pList || srcIdx >= (int)pList->size() || dstIdx >= (int)pList->size())
+        return;
+
+    if (dmSubTab == DM_SUB_ALL)
     {
-        if (srcIdx >= (int)s_RotationMaps.size() || dstIdx >= (int)s_RotationMaps.size())
-            return;
         MasterMapItem moved = s_RotationMaps[srcIdx];
         s_RotationMaps.erase(s_RotationMaps.begin() + srcIdx);
         s_RotationMaps.insert(s_RotationMaps.begin() + dstIdx, moved);
+        MasterMenu_RebuildDmCategories(false);
     }
     else
     {
-        if (srcIdx >= (int)s_WinterMaps.size() || dstIdx >= (int)s_WinterMaps.size())
-            return;
-        MasterMapItem moved = s_WinterMaps[srcIdx];
-        s_WinterMaps.erase(s_WinterMaps.begin() + srcIdx);
-        s_WinterMaps.insert(s_WinterMaps.begin() + dstIdx, moved);
+        // Remember which slots in s_RotationMaps belong to this subtab's in-rotation maps
+        std::vector<std::string> viewRotNames;
+        viewRotNames.reserve(pList->size());
+        for (const auto& item : *pList)
+        {
+            if (item.inRotation)
+                viewRotNames.push_back(item.name);
+        }
 
-        // Mirror the new winter order onto the slots occupied by winter maps inside s_RotationMaps
+        MasterMapItem moved = (*pList)[srcIdx];
+        pList->erase(pList->begin() + srcIdx);
+        pList->insert(pList->begin() + dstIdx, moved);
+
         std::vector<size_t> rotSlots;
         for (size_t i = 0; i < s_RotationMaps.size(); ++i)
         {
-            if (IsWinterMapName(s_RotationMaps[i].name))
-                rotSlots.push_back(i);
+            for (const auto& name : viewRotNames)
+            {
+                if (stricmp(s_RotationMaps[i].name.c_str(), name.c_str()) == 0)
+                {
+                    rotSlots.push_back(i);
+                    break;
+                }
+            }
         }
 
         std::vector<MasterMapItem> orderedInRot;
-        for (const auto& wm : s_WinterMaps)
+        for (const auto& item : *pList)
         {
-            if (wm.inRotation && IsWinterMapName(wm.name))
-                orderedInRot.push_back(wm);
+            if (item.inRotation)
+                orderedInRot.push_back(item);
         }
 
         if (orderedInRot.size() == rotSlots.size())
@@ -432,6 +599,8 @@ static void MasterMenu_CommitMapReorder(bool isWinterList, int srcIdx, int dstId
             for (size_t k = 0; k < rotSlots.size(); ++k)
                 s_RotationMaps[rotSlots[k]] = orderedInRot[k];
         }
+
+        MasterMenu_RebuildDmCategories(dmSubTab == DM_SUB_WINTER);
     }
 
     MasterMenu_SaveRotationToFile();
@@ -489,7 +658,7 @@ static void MasterMenu_AddMapToRotation(const std::string& mapName)
             break;
         }
     }
-    MasterMenu_RebuildWinterMaps();
+    MasterMenu_RebuildDmCategories(false);
     CancelMapDrag();
 
     MasterMenu_SaveRotationToFile();
@@ -545,7 +714,7 @@ static void MasterMenu_RemoveMapFromRotation(const std::string& mapName)
             break;
         }
     }
-    MasterMenu_RebuildWinterMaps();
+    MasterMenu_RebuildDmCategories(false);
     CancelMapDrag();
 
     MasterMenu_SaveRotationToFile();
@@ -625,7 +794,122 @@ static void LaunchSnowballMode(const char* mapName, int* pMapLaunchMode)
     MasterMenu_Close();
 }
 
-static void DrawWinterSnowballSubTab(float scale, int* pMapLaunchMode)
+static void LaunchFreeMap(const char* mapName, int* pMapLaunchMode)
+{
+    SetCVarInt("amx_gamemode", 0);
+    if (pMapLaunchMode)
+        *pMapLaunchMode = 0;
+
+    MasterMenu_SendWeaponsSync();
+    ExecCmd("amx_set_gamemode 0");
+    if (mapName && mapName[0])
+    {
+        char mapCmd[128];
+        snprintf(mapCmd, sizeof(mapCmd), "amx_csdm_change_map \"%s\"", mapName);
+        ExecCmd(mapCmd);
+    }
+    MasterMenu_Close();
+}
+
+static void DrawOthersModeCard(const char* id, const char* thumbMap, const char* title,
+                               const char* subtitle, const char* badgeText, ImVec4 badgeCol,
+                               bool active, float width, float height, float scale, bool* outClicked)
+{
+    const TacPalette& p = MasterTheme_GetPalette();
+    ImFont* regFont = MasterTheme_GetFontRegular();
+    if (!regFont) regFont = ImGui::GetFont();
+    ImFont* boldFont = MasterTheme_GetFontBold();
+    if (!boldFont) boldFont = regFont;
+    ImFont* monoBold = MasterTheme_GetFontMonoBold();
+    if (!monoBold) monoBold = boldFont;
+
+    ImVec2 p0 = ImGui::GetCursorScreenPos();
+    ImVec2 p1(p0.x + width, p0.y + height);
+    bool clicked = ImGui::InvisibleButton(id, ImVec2(width, height));
+    bool hovered = ImGui::IsItemHovered();
+    if (clicked)
+    {
+        MasterMenu_PlayClickSFX();
+        if (outClicked) *outClicked = true;
+    }
+
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    float round = 3.0f * scale;
+    float sh = active ? (3.0f * scale) : (2.0f * scale);
+    dl->AddRectFilled(ImVec2(p0.x + sh, p0.y + sh), ImVec2(p1.x + sh, p1.y + sh),
+                      ImGui::GetColorU32(p.ShadowHard), round);
+
+    ImVec4 bgCol = active ? p.HeaderBg : (hovered ? p.PanelHi : p.Panel);
+    dl->AddRectFilled(p0, p1, ImGui::GetColorU32(bgCol), round);
+
+    if (active)
+    {
+        float barH = ImMax(3.0f, 3.5f * scale);
+        dl->AddRectFilled(ImVec2(p0.x, p1.y - barH), p1, ImGui::GetColorU32(p.Accent), round, ImDrawFlags_RoundCornersBottom);
+    }
+
+    // Left 16:9 thumbnail inside tile
+    float pad = 10.0f * scale;
+    float thumbH = height - pad * 2.0f;
+    float thumbW = floorf(thumbH * (16.0f / 9.0f));
+    ImVec2 t0(p0.x + pad, p0.y + pad);
+    ImVec2 t1(t0.x + thumbW, t0.y + thumbH);
+    GLuint texId = (thumbMap && thumbMap[0]) ? GetMapThumbnailTexture(thumbMap) : 0;
+    if (texId != 0)
+    {
+        dl->AddImageRounded((ImTextureID)(intptr_t)texId, t0, t1,
+                            ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f),
+                            active || hovered ? IM_COL32(255, 255, 255, 255) : IM_COL32(220, 220, 220, 235),
+                            2.0f * scale);
+    }
+    else
+    {
+        dl->AddRectFilled(t0, t1, ImGui::GetColorU32(p.Well), 2.0f * scale);
+        const char* fb = "MODE";
+        ImVec2 fbSz = monoBold->CalcTextSizeA(monoBold->FontSize, FLT_MAX, 0.0f, fb);
+        dl->AddText(monoBold, monoBold->FontSize,
+                    ImVec2(t0.x + (thumbW - fbSz.x) * 0.5f, t0.y + (thumbH - monoBold->FontSize) * 0.5f),
+                    ImGui::GetColorU32(p.Muted), fb);
+    }
+    dl->AddRect(t0, t1, ImGui::GetColorU32(active ? p.Accent : p.BorderInk), 2.0f * scale, 0, active ? 1.5f : 1.0f);
+
+    // Right text block
+    float textX = t1.x + 12.0f * scale;
+    float rightEdge = p1.x - pad;
+    float badgeFontSize = ImMin(monoBold->FontSize, 11.0f * scale);
+    float badgeW = 0.0f;
+    if (badgeText && badgeText[0])
+    {
+        ImVec2 bSz = monoBold->CalcTextSizeA(badgeFontSize, FLT_MAX, 0.0f, badgeText);
+        badgeW = bSz.x + 14.0f * scale;
+        float badgeH = 20.0f * scale;
+        ImVec2 b0(rightEdge - badgeW, p0.y + pad + 1.0f * scale);
+        ImVec2 b1(rightEdge, b0.y + badgeH);
+        ImVec4 bBg = active ? ImVec4(badgeCol.x, badgeCol.y, badgeCol.z, 0.22f) : p.Well;
+        dl->AddRectFilled(b0, b1, ImGui::GetColorU32(bBg), 2.0f * scale);
+        dl->AddRect(b0, b1, ImGui::GetColorU32(badgeCol), 2.0f * scale, 0, 1.0f);
+        dl->AddText(monoBold, badgeFontSize,
+                    ImVec2(b0.x + 7.0f * scale, b0.y + (badgeH - badgeFontSize) * 0.5f),
+                    ImGui::GetColorU32(badgeCol), badgeText);
+    }
+
+    float titleSize = boldFont->FontSize + 2.0f * scale;
+    float maxTitleW = ImMax(10.0f, (badgeW > 0.0f ? (rightEdge - badgeW - 8.0f * scale) : rightEdge) - textX);
+    ImVec4 titleCol = active ? p.HeaderText : p.Ink;
+    Tac_DrawTruncatedText(dl, boldFont, titleSize, ImVec2(textX, p0.y + pad + 2.0f * scale),
+                          maxTitleW, ImGui::GetColorU32(titleCol), title);
+
+    float maxSubW = ImMax(10.0f, rightEdge - textX);
+    ImVec4 subCol = active ? ImVec4(p.HeaderText.x, p.HeaderText.y, p.HeaderText.z, 0.80f) : p.InkSoft;
+    Tac_DrawTruncatedText(dl, regFont, regFont->FontSize, ImVec2(textX, p0.y + pad + titleSize + 7.0f * scale),
+                          maxSubW, ImGui::GetColorU32(subCol), subtitle);
+
+    // Outer border
+    dl->AddRect(p0, p1, ImGui::GetColorU32(active ? p.Accent : (hovered ? p.InkSoft : p.BorderInk)),
+                round, 0, active ? 2.0f : 1.5f);
+}
+
+static void DrawOthersSnowballSubTab(float scale, int* pMapLaunchMode)
 {
     const TacPalette& p = MasterTheme_GetPalette();
     ImFont* boldFont = MasterTheme_GetFontBold();
@@ -644,9 +928,9 @@ static void DrawWinterSnowballSubTab(float scale, int* pMapLaunchMode)
     // -------------------------------------------------------------------------
     // COLUMN 1: Launch, Holiday Actions, Controls
     // -------------------------------------------------------------------------
-    ImGui::BeginChild("WinterSnowCol1", ImVec2(col1W, availH), false, ImGuiWindowFlags_NoScrollbar);
+    ImGui::BeginChild("OthersSnowCol1", ImVec2(col1W, availH), false, ImGuiWindowFlags_NoScrollbar);
     {
-        if (Tac_BeginModuleCard("SnowLaunchCard", Loc("Снежки на Дасте — Запуск", "Snowball Fight — Launch")))
+        if (Tac_BeginModuleCard("SnowLaunchCard", Loc("Снежки — Запуск", "Snowball Fight — Launch")))
         {
             ImGui::AlignTextToFramePadding();
             ImGui::TextColored(p.InkSoft, "%s", Loc("Статус:", "Status:"));
@@ -657,6 +941,47 @@ static void DrawWinterSnowballSubTab(float scale, int* pMapLaunchMode)
                                        : Loc("ВЫКЛЮЧЕН", "OFFLINE"));
             ImGui::PopFont();
 
+            ImGui::Spacing();
+
+            // Clean 16:9 Dust2 Xmas banner preview
+            float bannerMaxW = ImMax(1.0f, ImGui::GetContentRegionAvail().x);
+            float bannerH = ImMin(150.0f * scale, floorf(bannerMaxW * (9.0f / 16.0f)));
+            float bannerW = floorf(bannerH * (16.0f / 9.0f));
+            if (bannerW > bannerMaxW)
+            {
+                bannerW = bannerMaxW;
+                bannerH = floorf(bannerW * (9.0f / 16.0f));
+            }
+            float offsetX = floorf((bannerMaxW - bannerW) * 0.5f);
+            ImVec2 curPos = ImGui::GetCursorScreenPos();
+            ImVec2 bp0(curPos.x + offsetX, curPos.y);
+            ImVec2 bp1(bp0.x + bannerW, bp0.y + bannerH);
+            ImDrawList* cardDl = ImGui::GetWindowDrawList();
+            GLuint dustXmasTex = GetMapThumbnailTexture("de_dust2_2x2_xmas");
+            if (dustXmasTex != 0)
+            {
+                cardDl->AddImageRounded((ImTextureID)(intptr_t)dustXmasTex, bp0, bp1,
+                                        ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f),
+                                        IM_COL32(255, 255, 255, 255), 3.0f * scale);
+            }
+            else
+            {
+                cardDl->AddRectFilled(bp0, bp1, ImGui::GetColorU32(p.Well), 3.0f * scale);
+            }
+            cardDl->AddRect(bp0, bp1, ImGui::GetColorU32(bActive ? p.Success : p.BorderInk), 3.0f * scale, 0, bActive ? 1.5f : 1.0f);
+
+            // Map tag badge on thumbnail
+            const char* mapTag = "de_dust2_2x2_xmas";
+            float tagFontSz = ImMin(monoBold->FontSize, 11.0f * scale);
+            ImVec2 tagSz = monoBold->CalcTextSizeA(tagFontSz, FLT_MAX, 0.0f, mapTag);
+            ImVec2 tg0(bp0.x + 8.0f * scale, bp1.y - 24.0f * scale);
+            ImVec2 tg1(tg0.x + tagSz.x + 12.0f * scale, tg0.y + 18.0f * scale);
+            cardDl->AddRectFilled(tg0, tg1, ImGui::GetColorU32(p.HeaderBg), 2.0f * scale);
+            cardDl->AddRect(tg0, tg1, ImGui::GetColorU32(p.Accent), 2.0f * scale, 0, 1.0f);
+            cardDl->AddText(monoBold, tagFontSz, ImVec2(tg0.x + 6.0f * scale, tg0.y + (18.0f * scale - tagFontSz) * 0.5f),
+                            ImGui::GetColorU32(p.HeaderText), mapTag);
+
+            ImGui::Dummy(ImVec2(bannerMaxW, bannerH));
             ImGui::Spacing();
 
             float btnRowW = ImMax(1.0f, ImGui::GetContentRegionAvail().x);
@@ -682,57 +1007,16 @@ static void DrawWinterSnowballSubTab(float scale, int* pMapLaunchMode)
                 }
             }
 
-            ImGui::Spacing();
-            ImGui::Separator();
-            ImGui::Spacing();
-
-            // Featured 6-biome parkour / curb-hopping bunnyhop trail: bhop_winter_odyssey
-            GLuint odysseyTex = GetMapThumbnailTexture("bhop_winter_odyssey");
-            float odThumbW = 112.0f * scale;
-            float odThumbH = 63.0f * scale;
-            ImVec2 tp0 = ImGui::GetCursorScreenPos();
-            ImVec2 tp1(tp0.x + odThumbW, tp0.y + odThumbH);
-            ImDrawList* cardDl = ImGui::GetWindowDrawList();
-            if (odysseyTex != 0)
+            ImGui::Dummy(ImVec2(1.0f, 2.0f * scale));
+            if (Tac_Button(Loc("Запустить снежки на bhop_winter_odyssey", "Play Snowballs on bhop_winter_odyssey"), ImVec2(btnRowW, 26.0f * scale), TAC_BTN_SECONDARY))
             {
-                cardDl->AddImageRounded((ImTextureID)(intptr_t)odysseyTex, tp0, tp1,
-                                        ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f),
-                                        IM_COL32(255, 255, 255, 255), 3.0f * scale);
-                cardDl->AddRect(tp0, tp1, ImGui::GetColorU32(p.BorderInk), 3.0f * scale, 0, 1.0f);
+                LaunchSnowballMode("bhop_winter_odyssey", pMapLaunchMode);
             }
-            else
+            if (ImGui::IsItemHovered())
             {
-                cardDl->AddRectFilled(tp0, tp1, ImGui::GetColorU32(p.Well), 3.0f * scale);
-                cardDl->AddRect(tp0, tp1, ImGui::GetColorU32(p.BorderInk), 3.0f * scale, 0, 1.0f);
+                ImGui::SetTooltip("%s", Loc("Включает режим Снежки на зимней трассе Winter Odyssey.",
+                                              "Launches Snowball Fight mode on Winter Odyssey trail."));
             }
-            ImGui::Dummy(ImVec2(odThumbW, odThumbH));
-            ImGui::SameLine(0.0f, 10.0f * scale);
-
-            ImGui::BeginGroup();
-            {
-                ImGui::PushFont(boldFont);
-                ImGui::TextColored(p.Ink, "%s", Loc("Бхоп-трасса: Winter Odyssey", "Bhop Trail: Winter Odyssey"));
-                ImGui::PopFont();
-                ImGui::TextColored(p.InkSoft, "%s", Loc("6 биомов • Бордюры, вода, замок", "6 Biomes • Curbs, water, castle"));
-                float subBtnGap = 6.0f * scale;
-                float subRowW = ImMax(1.0f, ImGui::GetContentRegionAvail().x);
-                float subHalfW = floorf((subRowW - subBtnGap) * 0.5f);
-                if (Tac_Button(Loc("В снежках", "Snowballs"), ImVec2(subHalfW, 26.0f * scale), TAC_BTN_PRIMARY))
-                {
-                    LaunchSnowballMode("bhop_winter_odyssey", pMapLaunchMode);
-                }
-                ImGui::SameLine(0.0f, subBtnGap);
-                if (Tac_Button(Loc("Свободный бхоп", "Free Bhop (DM)"), ImVec2(subRowW - subHalfW - subBtnGap, 26.0f * scale), TAC_BTN_SECONDARY))
-                {
-                    SetCVarInt("amx_gamemode", 0);
-                    if (pMapLaunchMode)
-                        *pMapLaunchMode = 0;
-                    ExecCmd("amx_set_gamemode 0");
-                    ExecCmd("amx_csdm_change_map \"bhop_winter_odyssey\"");
-                    MasterMenu_Close();
-                }
-            }
-            ImGui::EndGroup();
         }
         Tac_EndModuleCard();
 
@@ -797,7 +1081,7 @@ static void DrawWinterSnowballSubTab(float scale, int* pMapLaunchMode)
     // -------------------------------------------------------------------------
     // COLUMN 2: Gameplay Rules & Festive Modifiers
     // -------------------------------------------------------------------------
-    ImGui::BeginChild("WinterSnowCol2", ImVec2(col2W, availH), false, ImGuiWindowFlags_NoScrollbar);
+    ImGui::BeginChild("OthersSnowCol2", ImVec2(col2W, availH), false, ImGuiWindowFlags_NoScrollbar);
     {
         if (Tac_BeginModuleCard("SnowRulesCard", Loc("Настройки режима", "Snowball Rules")))
         {
@@ -883,6 +1167,245 @@ static void DrawWinterSnowballSubTab(float scale, int* pMapLaunchMode)
     ImGui::EndChild();
 }
 
+static void DrawOthersBhopSubTab(float scale, int* pMapLaunchMode)
+{
+    const TacPalette& p = MasterTheme_GetPalette();
+    ImFont* regFont = MasterTheme_GetFontRegular();
+    if (!regFont) regFont = ImGui::GetFont();
+    ImFont* boldFont = MasterTheme_GetFontBold();
+    if (!boldFont) boldFont = regFont;
+    ImFont* monoBold = MasterTheme_GetFontMonoBold();
+    if (!monoBold) monoBold = boldFont;
+
+    float availW = ImMax(1.0f, ImGui::GetContentRegionAvail().x);
+    float availH = ImMax(80.0f * scale, ImGui::GetContentRegionAvail().y);
+    float colGap = 14.0f * scale;
+    float col1W = floorf((availW - colGap) * 0.45f);
+    float col2W = ImMax(1.0f, availW - col1W - colGap);
+
+    // -------------------------------------------------------------------------
+    // COLUMN 1: Featured Trail (Winter Odyssey) + Bhop Settings
+    // -------------------------------------------------------------------------
+    ImGui::BeginChild("OthersBhopCol1", ImVec2(col1W, availH), false, ImGuiWindowFlags_NoScrollbar);
+    {
+        if (Tac_BeginModuleCard("BhopFeaturedCard", Loc("Главная трасса — Winter Odyssey", "Featured Trail — Winter Odyssey")))
+        {
+            float bannerMaxW = ImMax(1.0f, ImGui::GetContentRegionAvail().x);
+            float bannerH = ImMin(156.0f * scale, floorf(bannerMaxW * (9.0f / 16.0f)));
+            float bannerW = floorf(bannerH * (16.0f / 9.0f));
+            if (bannerW > bannerMaxW)
+            {
+                bannerW = bannerMaxW;
+                bannerH = floorf(bannerW * (9.0f / 16.0f));
+            }
+            float offsetX = floorf((bannerMaxW - bannerW) * 0.5f);
+            ImVec2 curPos = ImGui::GetCursorScreenPos();
+            ImVec2 bp0(curPos.x + offsetX, curPos.y);
+            ImVec2 bp1(bp0.x + bannerW, bp0.y + bannerH);
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            GLuint odysseyTex = GetMapThumbnailTexture("bhop_winter_odyssey");
+            if (odysseyTex != 0)
+            {
+                dl->AddImageRounded((ImTextureID)(intptr_t)odysseyTex, bp0, bp1,
+                                    ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f),
+                                    IM_COL32(255, 255, 255, 255), 3.0f * scale);
+            }
+            else
+            {
+                dl->AddRectFilled(bp0, bp1, ImGui::GetColorU32(p.Well), 3.0f * scale);
+            }
+            dl->AddRect(bp0, bp1, ImGui::GetColorU32(p.Accent), 3.0f * scale, 0, 1.5f);
+
+            const char* zeusBadge = "ZEUS TAG";
+            float bfz = ImMin(monoBold->FontSize, 11.0f * scale);
+            ImVec2 bSz = monoBold->CalcTextSizeA(bfz, FLT_MAX, 0.0f, zeusBadge);
+            ImVec2 z0(bp1.x - bSz.x - 18.0f * scale, bp0.y + 8.0f * scale);
+            ImVec2 z1(bp1.x - 8.0f * scale, z0.y + 18.0f * scale);
+            dl->AddRectFilled(z0, z1, ImGui::GetColorU32(p.HeaderBg), 2.0f * scale);
+            dl->AddRect(z0, z1, ImGui::GetColorU32(p.Success), 2.0f * scale, 0, 1.0f);
+            dl->AddText(monoBold, bfz, ImVec2(z0.x + 5.0f * scale, z0.y + (18.0f * scale - bfz) * 0.5f),
+                        ImGui::GetColorU32(p.Success), zeusBadge);
+
+            ImGui::Dummy(ImVec2(bannerMaxW, bannerH));
+            ImGui::Spacing();
+
+            ImGui::PushFont(boldFont);
+            ImGui::TextColored(p.Ink, "%s", "bhop_winter_odyssey");
+            ImGui::PopFont();
+            ImGui::TextColored(p.InkSoft, "%s", Loc("6 биомов • Бордюры, вода, замок", "6 Biomes • Curbs, water, castle"));
+            ImGui::TextWrapped("%s", Loc("В свободном режиме на трассе автоматически включается Zeus Tag (без урона от падения).",
+                                         "Free mode enables built-in Zeus Tag on this trail (no fall damage)."));
+
+            ImGui::Spacing();
+            if (Tac_Button(Loc("> Запустить Winter Odyssey", "> Launch Winter Odyssey"),
+                           ImVec2(ImMax(1.0f, ImGui::GetContentRegionAvail().x), 34.0f * scale), TAC_BTN_PRIMARY))
+            {
+                LaunchFreeMap("bhop_winter_odyssey", pMapLaunchMode);
+            }
+        }
+        Tac_EndModuleCard();
+
+        ImGui::Spacing();
+
+        if (Tac_BeginModuleCard("BhopSettingsCard", Loc("Настройки распрыжки (BHOP)", "Bunnyhop Settings")))
+        {
+            bool bBhop = GetCVarBool("spec_bhop", true);
+            if (Tac_Toggle(Loc("Авто-распрыжка (Bunnyhop)", "Auto Bunnyhop (Bhop)"), &bBhop))
+            {
+                SetCVarBool("spec_bhop", bBhop);
+                MasterMenu_ApplyBhop();
+            }
+
+            bool bBhopPred = GetCVarBool("mm_bhop_predict", true);
+            if (Tac_Toggle(Loc("Предсказание авто-bhop (без приклеивания)", "Auto-Bhop Prediction (No Floor Stick)"), &bBhopPred))
+            {
+                SetCVarBool("mm_bhop_predict", bBhopPred);
+            }
+        }
+        Tac_EndModuleCard();
+    }
+    ImGui::EndChild();
+
+    ImGui::SameLine(0.0f, colGap);
+
+    // -------------------------------------------------------------------------
+    // COLUMN 2: All Installed BHOP Maps on PC
+    // -------------------------------------------------------------------------
+    ImGui::BeginChild("OthersBhopCol2", ImVec2(col2W, availH), false, ImGuiWindowFlags_NoScrollbar);
+    {
+        if (Tac_BeginModuleCard("BhopMapsCard", Loc("Все BHOP карты на ПК", "All BHOP Maps on PC")))
+        {
+            ImGui::PushFont(monoBold);
+            ImGui::TextColored(p.Accent, Loc("Найдено карт: %d", "Maps found: %d"), (int)s_BhopMaps.size());
+            ImGui::PopFont();
+            ImGui::Spacing();
+
+            if (s_BhopMaps.empty())
+            {
+                ImGui::TextColored(p.Muted, "%s", Loc("Файлы bhop_*.bsp не найдены в cstrike/maps/.",
+                                                     "No bhop_*.bsp files found in cstrike/maps/."));
+            }
+            else
+            {
+                const int COLS = 2;
+                float spacing = 10.0f * scale;
+                float totalW = ImMax(80.0f * scale, ImGui::GetContentRegionAvail().x);
+                float cardW = floorf((totalW - spacing * (float)(COLS - 1)) / (float)COLS);
+                float thumbH = floorf(cardW * (9.0f / 16.0f));
+                float footerH = 58.0f * scale;
+                float cardH = thumbH + footerH;
+
+                ImDrawList* dl = ImGui::GetWindowDrawList();
+                int col = 0;
+                for (size_t i = 0; i < s_BhopMaps.size(); ++i)
+                {
+                    const std::string& mapName = s_BhopMaps[i].name;
+                    bool isOdyssey = (stricmp(mapName.c_str(), "bhop_winter_odyssey") == 0);
+
+                    ImGui::PushID((int)i + 5000);
+                    ImGui::BeginGroup();
+
+                    ImVec2 cardP0 = ImGui::GetCursorScreenPos();
+                    ImVec2 cardP1(cardP0.x + cardW, cardP0.y + cardH);
+                    ImVec2 thumbP1(cardP0.x + cardW, cardP0.y + thumbH);
+
+                    bool thumbClick = ImGui::InvisibleButton("BhopThumbBtn", ImVec2(cardW, thumbH));
+                    bool thumbHover = ImGui::IsItemHovered();
+                    if (thumbClick)
+                    {
+                        MasterMenu_PlayClickSFX();
+                        LaunchFreeMap(mapName.c_str(), pMapLaunchMode);
+                    }
+
+                    float round = 2.0f * scale;
+                    dl->AddRectFilled(cardP0, cardP1, ImGui::GetColorU32(p.PanelHi), round);
+
+                    GLuint texId = GetMapThumbnailTexture(mapName.c_str());
+                    if (texId != 0)
+                    {
+                        dl->AddImageRounded((ImTextureID)(intptr_t)texId, cardP0, thumbP1,
+                                            ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f),
+                                            thumbHover ? IM_COL32(255, 255, 255, 255) : IM_COL32(230, 230, 230, 245),
+                                            round, ImDrawFlags_RoundCornersTop);
+                    }
+                    else
+                    {
+                        dl->AddRectFilled(cardP0, thumbP1, ImGui::GetColorU32(p.Well), round, ImDrawFlags_RoundCornersTop);
+                        const char* fb = "BHOP";
+                        ImVec2 fbSz = monoBold->CalcTextSizeA(monoBold->FontSize + 2.0f * scale, FLT_MAX, 0.0f, fb);
+                        dl->AddText(monoBold, monoBold->FontSize + 2.0f * scale,
+                                    ImVec2(cardP0.x + (cardW - fbSz.x) * 0.5f, cardP0.y + (thumbH - (monoBold->FontSize + 2.0f * scale)) * 0.5f),
+                                    ImGui::GetColorU32(p.Muted), fb);
+                    }
+
+                    const char* badgeTxt = isOdyssey ? "Zeus Tag" : "BHOP";
+                    ImVec4 badgeCol = isOdyssey ? p.Success : p.Accent;
+                    float bfz = ImMin(monoBold->FontSize, 11.0f * scale);
+                    ImVec2 bSz = monoBold->CalcTextSizeA(bfz, FLT_MAX, 0.0f, badgeTxt);
+                    float bW = bSz.x + 12.0f * scale;
+                    ImVec2 b0(thumbP1.x - bW - 6.0f * scale, cardP0.y + 6.0f * scale);
+                    ImVec2 b1(b0.x + bW, b0.y + 18.0f * scale);
+                    dl->AddRectFilled(b0, b1, ImGui::GetColorU32(p.HeaderBg));
+                    dl->AddRect(b0, b1, ImGui::GetColorU32(badgeCol), 0.0f, 0, 1.0f);
+                    dl->AddText(monoBold, bfz, ImVec2(b0.x + 6.0f * scale, b0.y + (18.0f * scale - bfz) * 0.5f),
+                                ImGui::GetColorU32(badgeCol), badgeTxt);
+
+                    if (thumbHover)
+                    {
+                        dl->AddRectFilled(cardP0, thumbP1, IM_COL32(0, 0, 0, 115), round, ImDrawFlags_RoundCornersTop);
+                        const char* chip = Loc("> Запустить", "> Launch");
+                        ImVec2 cSz = boldFont->CalcTextSizeA(boldFont->FontSize, FLT_MAX, 0.0f, chip);
+                        float cW = ImMin(cardW - 14.0f * scale, cSz.x + 16.0f * scale);
+                        ImVec2 c0(cardP0.x + (cardW - cW) * 0.5f, cardP0.y + (thumbH - 22.0f * scale) * 0.5f);
+                        ImVec2 c1(c0.x + cW, c0.y + 22.0f * scale);
+                        dl->AddRectFilled(c0, c1, ImGui::GetColorU32(p.HeaderBg));
+                        dl->AddRect(c0, c1, ImGui::GetColorU32(p.Accent), 0.0f, 0, 1.5f);
+                        Tac_DrawTruncatedText(dl, boldFont, boldFont->FontSize,
+                                              ImVec2(c0.x + 8.0f * scale, c0.y + (22.0f * scale - boldFont->FontSize) * 0.5f),
+                                              cW - 16.0f * scale, ImGui::GetColorU32(p.HeaderText), chip);
+                    }
+
+                    ImVec2 footerP0(cardP0.x, cardP0.y + thumbH);
+                    dl->AddLine(footerP0, ImVec2(cardP1.x, footerP0.y), ImGui::GetColorU32(p.LineSoft), 1.0f);
+                    bool nameTrunc = false;
+                    Tac_DrawTruncatedText(dl, boldFont, boldFont->FontSize,
+                                          ImVec2(cardP0.x + 8.0f * scale, footerP0.y + (26.0f * scale - boldFont->FontSize) * 0.5f),
+                                          ImMax(0.0f, cardW - 16.0f * scale),
+                                          ImGui::GetColorU32(thumbHover ? p.Accent : p.Ink), mapName.c_str(), &nameTrunc);
+                    if (thumbHover)
+                        ImGui::SetTooltip("%s", mapName.c_str());
+
+                    float btnMarginX = 6.0f * scale;
+                    ImGui::SetCursorScreenPos(ImVec2(cardP0.x + btnMarginX, footerP0.y + 26.0f * scale));
+                    if (Tac_Button(Loc("> Запустить", "> Launch"), ImVec2(ImMax(1.0f, cardW - btnMarginX * 2.0f), 24.0f * scale), TAC_BTN_PRIMARY))
+                    {
+                        LaunchFreeMap(mapName.c_str(), pMapLaunchMode);
+                    }
+
+                    dl->AddRect(cardP0, cardP1, ImGui::GetColorU32(thumbHover ? p.Accent : p.BorderInk), round, 0, thumbHover ? 2.0f : 1.0f);
+
+                    ImGui::SetCursorScreenPos(ImVec2(cardP0.x, cardP0.y + cardH));
+                    ImGui::Dummy(ImVec2(cardW, 1.0f * scale));
+
+                    ImGui::EndGroup();
+                    ImGui::PopID();
+
+                    col++;
+                    if (col < COLS)
+                        ImGui::SameLine(0.0f, spacing);
+                    else
+                    {
+                        col = 0;
+                        ImGui::Spacing();
+                    }
+                }
+            }
+        }
+        Tac_EndModuleCard();
+    }
+    ImGui::EndChild();
+}
+
 // -----------------------------------------------------------------------------
 // TAB 6: MAP BROWSER (Full-Height Direct Browser, No Subtabs)
 // -----------------------------------------------------------------------------
@@ -938,21 +1461,21 @@ void DrawTab_Maps(float scale, int* pMapLaunchMode)
         ImGui::SameLine(0.0f, 10.0f * scale);
 
         float modeSegW = ImClamp(availW * 0.50f, 380.0f * scale, 470.0f * scale);
-        int activeView = s_bWinterTab ? 4 : launchMode;
+        int activeView = s_bOthersTab ? 4 : launchMode;
         ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
         if (ImGui::BeginChild("MapModeSegWrap", ImVec2(modeSegW, barH), false, ImGuiWindowFlags_NoScrollbar))
         {
-            const char* modeTabs[5] = { "DM", "Retake", "Escalation", "Scouts", Loc("Зимние", "Winter") };
+            const char* modeTabs[5] = { "DM", "Retake", "Escalation", "Scouts", Loc("Другое", "Others") };
             if (Tac_Segmented("MapModeSeg", &activeView, modeTabs, 5, 26.0f))
             {
                 if (activeView == 4)
                 {
-                    s_bWinterTab = true;
+                    s_bOthersTab = true;
                 }
                 else
                 {
-                    s_bWinterTab = false;
+                    s_bOthersTab = false;
                     launchMode = activeView;
                     if (pMapLaunchMode)
                         *pMapLaunchMode = launchMode;
@@ -970,22 +1493,26 @@ void DrawTab_Maps(float scale, int* pMapLaunchMode)
             ExecCmd("mapmenu_refresh");
         }
 
-        const std::vector<MasterMapItem>* pActiveModeMaps = &s_RotationMaps;
-        if (s_bWinterTab)
-            pActiveModeMaps = &s_WinterMaps;
-        else if (launchMode == 1)
-            pActiveModeMaps = &s_RetakeMaps;
-        else if (launchMode == 2)
-            pActiveModeMaps = &s_EscalationMaps;
-        else if (launchMode == 3)
-            pActiveModeMaps = &s_ScoutsmanMaps;
+        const std::vector<MasterMapItem>* pActiveModeMaps = GetDmSubTabVector(s_iDmSubTab);
+        if (!s_bOthersTab)
+        {
+            if (launchMode == 1)
+                pActiveModeMaps = &s_RetakeMaps;
+            else if (launchMode == 2)
+                pActiveModeMaps = &s_EscalationMaps;
+            else if (launchMode == 3)
+                pActiveModeMaps = &s_ScoutsmanMaps;
+        }
 
-        if (s_bWinterTab && s_iWinterSubTab == 1)
+        if (s_bOthersTab)
         {
             ImGui::SameLine(0.0f, 10.0f * scale);
             ImGui::AlignTextToFramePadding();
             ImGui::PushFont(monoBold);
-            ImGui::TextColored(p.Accent, "%s", Loc("Режим: Снежки", "Mode: Snowballs"));
+            if (s_iOthersSubTab == 0)
+                ImGui::TextColored(p.Accent, "%s", Loc("Режим: Снежки", "Mode: Snowballs"));
+            else
+                ImGui::TextColored(p.Accent, Loc("BHOP • Карт: %d", "BHOP • Maps: %d"), (int)s_BhopMaps.size());
             ImGui::PopFont();
         }
         else
@@ -993,7 +1520,7 @@ void DrawTab_Maps(float scale, int* pMapLaunchMode)
             ImGui::SameLine(0.0f, 10.0f * scale);
             ImGui::AlignTextToFramePadding();
             ImGui::PushFont(monoBold);
-            ImGui::TextColored(p.Accent, Loc("Карт: %d", "Maps: %d"), (int)pActiveModeMaps->size());
+            ImGui::TextColored(p.Accent, Loc("Карт: %d", "Maps: %d"), pActiveModeMaps ? (int)pActiveModeMaps->size() : 0);
             ImGui::PopFont();
         }
 
@@ -1006,21 +1533,85 @@ void DrawTab_Maps(float scale, int* pMapLaunchMode)
     }
     ImGui::EndGroup();
 
-    // Separate subtab strip inside Winter tab: [Winter Maps | Snowballs]
-    if (s_bWinterTab)
+    // Level-2 DM category bar: [Classic | CS:S | Small | Valorant | Winter | All]
+    if (!s_bOthersTab && launchMode == 0 && s_szMapFilter[0] == '\0')
     {
         ImGui::Spacing();
-        float subSegW = ImClamp(availW * 0.36f, 260.0f * scale, 360.0f * scale);
+        const char* catPrefix = Loc("КАТЕГОРИЯ:", "CATEGORY:");
+        float prefixFontSz = ImMin(monoBold->FontSize, 11.5f * scale);
+        float prefixW = monoBold->CalcTextSizeA(prefixFontSz, FLT_MAX, 0.0f, catPrefix).x;
+        ImGui::AlignTextToFramePadding();
+        ImGui::PushFont(monoBold);
+        ImGui::TextColored(p.Muted, "%s", catPrefix);
+        ImGui::PopFont();
+        ImGui::SameLine(0.0f, 10.0f * scale);
+
+        float subSegW = ImMax(280.0f * scale, ImMin(availW - prefixW - 12.0f * scale, 640.0f * scale));
         ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
-        if (ImGui::BeginChild("WinterSubTabWrap", ImVec2(subSegW, 26.0f * scale), false, ImGuiWindowFlags_NoScrollbar))
+        if (ImGui::BeginChild("DmSubTabWrap", ImVec2(subSegW, 24.0f * scale), false, ImGuiWindowFlags_NoScrollbar))
         {
-            const char* winterSubTabs[2] = { Loc("Зимние карты", "Winter Maps"), Loc("Снежки", "Snowballs") };
-            Tac_Segmented("WinterSubTabSeg", &s_iWinterSubTab, winterSubTabs, 2, 26.0f);
+            const char* dmSubTabs[DM_SUB_COUNT] = {
+                Loc("Классика", "Classic"),
+                "CS:S",
+                Loc("Малые", "Small"),
+                "Valorant",
+                Loc("Зимние", "Winter"),
+                Loc("Все", "All")
+            };
+            if (Tac_Segmented("DmSubTabSeg", &s_iDmSubTab, dmSubTabs, DM_SUB_COUNT, 24.0f))
+            {
+                CancelMapDrag();
+            }
         }
         ImGui::EndChild();
         ImGui::PopStyleVar();
         ImGui::PopStyleColor();
+    }
+
+    // Distinct two-card mode selector inside Others tab: [SNOWBALLS] | [BHOP]
+    if (s_bOthersTab && s_szMapFilter[0] == '\0')
+    {
+        ImGui::Spacing();
+        CancelMapDrag();
+
+        float tileGap = 12.0f * scale;
+        float tileW = floorf((availW - tileGap) * 0.5f);
+        float tileH = 74.0f * scale;
+
+        bool snowActive = (GetCVarInt("amx_gamemode", 0) == 4);
+        const char* snowBadge = snowActive ? Loc("АКТИВЕН", "ACTIVE") : Loc("РЕЖИМ", "MODE");
+        ImVec4 snowBadgeCol = snowActive ? p.Success : p.Muted;
+
+        char bhopBadge[48];
+        snprintf(bhopBadge, sizeof(bhopBadge), Loc("%d КАРТ", "%d MAPS"), (int)s_BhopMaps.size());
+        bool bhopOn = GetCVarBool("spec_bhop", true);
+        ImVec4 bhopBadgeCol = bhopOn ? p.Success : p.Accent;
+
+        bool clickSnow = false;
+        bool clickBhop = false;
+        DrawOthersModeCard(
+            "OthersTileSnow",
+            "de_dust2_2x2_xmas",
+            Loc("СНЕЖКИ", "SNOWBALLS"),
+            Loc("Dust2 Xmas • Бомбы, какао, Царь Ёлки", "Dust2 Xmas • Bombs, cocoa, Capture Ring"),
+            snowBadge, snowBadgeCol,
+            s_iOthersSubTab == 0,
+            tileW, tileH, scale, &clickSnow);
+
+        ImGui::SameLine(0.0f, tileGap);
+
+        DrawOthersModeCard(
+            "OthersTileBhop",
+            "bhop_winter_odyssey",
+            "BHOP",
+            Loc("Паркур, Zeus Tag и все bhop-карты", "Parkour, Zeus Tag & all bhop maps"),
+            bhopBadge, bhopBadgeCol,
+            s_iOthersSubTab == 1,
+            availW - tileW - tileGap, tileH, scale, &clickBhop);
+
+        if (clickSnow) s_iOthersSubTab = 0;
+        if (clickBhop) s_iOthersSubTab = 1;
     }
 
     ImGui::Spacing();
@@ -1031,10 +1622,13 @@ void DrawTab_Maps(float scale, int* pMapLaunchMode)
         ImGui::Dummy(ImVec2(1.0f, 4.0f * scale));
     }
 
-    if (s_bWinterTab && s_iWinterSubTab == 1 && s_szMapFilter[0] == '\0')
+    if (s_bOthersTab && s_szMapFilter[0] == '\0')
     {
         CancelMapDrag();
-        DrawWinterSnowballSubTab(scale, pMapLaunchMode);
+        if (s_iOthersSubTab == 0)
+            DrawOthersSnowballSubTab(scale, pMapLaunchMode);
+        else
+            DrawOthersBhopSubTab(scale, pMapLaunchMode);
         return;
     }
 
@@ -1055,9 +1649,9 @@ void DrawTab_Maps(float scale, int* pMapLaunchMode)
 
         auto LaunchMapInSelectedMode = [&](const char* mapName)
         {
-            int effMode = s_bWinterTab ? 0 : launchMode;
+            int effMode = s_bOthersTab ? 0 : launchMode;
             SetCVarInt("amx_gamemode", effMode);
-            if (!s_bWinterTab && pMapLaunchMode)
+            if (!s_bOthersTab && pMapLaunchMode)
                 *pMapLaunchMode = effMode;
 
             MasterMenu_SendWeaponsSync();
@@ -1111,7 +1705,7 @@ void DrawTab_Maps(float scale, int* pMapLaunchMode)
             }
 
             // Status badge in top-right corner of thumbnail
-            bool isModeDedicatedTab = (!s_bWinterTab && (launchMode == 1 || launchMode == 2 || launchMode == 3));
+            bool isModeDedicatedTab = (!s_bOthersTab && (launchMode == 1 || launchMode == 2 || launchMode == 3));
             const char* badgeTxt = isModeDedicatedTab
                 ? ((launchMode == 1) ? "Retake" : ((launchMode == 2) ? "Escalation" : "Scouts"))
                 : (inRotation ? Loc("В ротации", "In Rotation") : Loc("На ПК", "On PC"));
@@ -1217,7 +1811,7 @@ void DrawTab_Maps(float scale, int* pMapLaunchMode)
                     {
                         s_DragPending = true;
                         s_DragFromThumb = thumbPressed;
-                        s_DragIsWinter = s_bWinterTab;
+                        s_DragViewId = s_iDmSubTab;
                         s_DragSourceIdx = sourceIdx;
                         s_DragTargetIdx = sourceIdx;
                         s_DragMapName = mapName;
@@ -1259,7 +1853,7 @@ void DrawTab_Maps(float scale, int* pMapLaunchMode)
             }
 
             // Row 2: Action Button in footer (suppressed during active drag)
-            bool isModeDedicatedTab = (!s_bWinterTab && (launchMode == 1 || launchMode == 2 || launchMode == 3));
+            bool isModeDedicatedTab = (!s_bOthersTab && (launchMode == 1 || launchMode == 2 || launchMode == 3));
             float btnMarginX = 6.0f * scale;
             float btnW = ImMax(1.0f, cardW - btnMarginX * 2.0f);
             float btnH = 24.0f * scale;
@@ -1348,14 +1942,13 @@ void DrawTab_Maps(float scale, int* pMapLaunchMode)
         if (s_szMapFilter[0] == '\0')
         {
             const std::vector<MasterMapItem>& activeList =
-                s_bWinterTab       ? s_WinterMaps :
                 (launchMode == 1)  ? s_RetakeMaps :
                 (launchMode == 2)  ? s_EscalationMaps :
                 (launchMode == 3)  ? s_ScoutsmanMaps :
-                                     s_RotationMaps;
+                                     *GetDmSubTabVector(s_iDmSubTab);
 
-            int curViewId = s_bWinterTab ? 4 : launchMode;
-            bool allowDragReorder = (s_bWinterTab || launchMode == 0);
+            int curViewId = (launchMode == 0) ? s_iDmSubTab : (100 + launchMode);
+            bool allowDragReorder = (!s_bOthersTab && launchMode == 0);
 
             if (curViewId != s_LastViewId || fabsf(cardW - s_LastCardW) > 1.0f)
             {
@@ -1385,7 +1978,7 @@ void DrawTab_Maps(float scale, int* pMapLaunchMode)
                 if (s_DragPending || s_DragActive)
                 {
                     if (s_DragSourceIdx < 0 || s_DragSourceIdx >= itemCount ||
-                        s_DragIsWinter != s_bWinterTab ||
+                        s_DragViewId != curViewId ||
                         activeList[s_DragSourceIdx].name != s_DragMapName)
                     {
                         CancelMapDrag();
@@ -1449,7 +2042,7 @@ void DrawTab_Maps(float scale, int* pMapLaunchMode)
                         {
                             int src = s_DragSourceIdx;
                             int dst = s_DragTargetIdx;
-                            bool isW = s_DragIsWinter;
+                            int dragSubTab = s_DragViewId;
                             std::string draggedName = s_DragMapName;
                             ImVec2 dropLocal(
                                 (io.MousePos.x - s_DragGrabOffset.x) - gridOrigin.x,
@@ -1459,7 +2052,7 @@ void DrawTab_Maps(float scale, int* pMapLaunchMode)
 
                             if (dst != src)
                             {
-                                MasterMenu_CommitMapReorder(isW, src, dst);
+                                MasterMenu_CommitMapReorder(dragSubTab, src, dst);
                                 MasterMenu_PlayClickSFX();
                                 // Let the dropped card glide smoothly from release point into its final slot
                                 s_CardAnimPos[draggedName] = dropLocal;

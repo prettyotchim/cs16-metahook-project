@@ -8,6 +8,7 @@
 #include "valorant_gui.h"
 #include "valorant_stats.h"
 #include "valorant_holo.h"
+#include "valorant_radar.h"
 #include "plugins.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -52,9 +53,6 @@ ValorantHUDState g_HUDState;
 cvar_t *vh_enable = NULL;
 cvar_t *vh_hide_default = NULL;
 cvar_t *vh_scale = NULL;
-cvar_t *vh_minimap = NULL;
-cvar_t *vh_minimap_size = NULL;
-cvar_t *vh_minimap_zoom = NULL;
 cvar_t *vh_pink_r = NULL;
 cvar_t *vh_pink_g = NULL;
 cvar_t *vh_pink_b = NULL;
@@ -547,13 +545,11 @@ static int __MsgFunc_Radar(const char *pszName, int iSize, void *pbuf)
 		int idx = data[0];
 		if (idx >= 1 && idx < MAX_PLAYERS)
 		{
+			// GoldSrc WRITE_COORD encodes signed 16-bit fixed-point scaled by 8.0f
 			short x = (short)(data[1] | (data[2] << 8));
 			short y = (short)(data[3] | (data[4] << 8));
 			short z = (short)(data[5] | (data[6] << 8));
-			g_HUDState.radarPos[idx][0] = (float)x;
-			g_HUDState.radarPos[idx][1] = (float)y;
-			g_HUDState.radarPos[idx][2] = (float)z;
-			g_HUDState.radarUpdateTime[idx] = gEngfuncs.GetClientTime();
+			ValorantRadar_OnRadarUserMsg(idx, (float)x / 8.0f, (float)y / 8.0f, (float)z / 8.0f);
 		}
 	}
 	if (g_pfnOrigRadar)
@@ -965,6 +961,7 @@ static int __MsgFunc_DeathMsg(const char *pszName, int iSize, void *pbuf)
 
 		ValorantHUD_AddKillNotice(killerName, victimName, weapon, killer, victim, kTeam, vTeam, isHeadshot != 0, isKillerLocal, streak);
 		ValorantStats_OnDeathMsg(killer, victim, isHeadshot != 0, weapon);
+		ValorantRadar_OnDeathMsg(victim);
 
 		if (pLocal && victim == pLocal->index)
 		{
@@ -989,6 +986,7 @@ static int __MsgFunc_ResetHUD(const char *pszName, int iSize, void *pbuf)
 	memset(g_HUDState.playerRoundKills, 0, sizeof(g_HUDState.playerRoundKills));
 	g_HUDState.bombPlanted = false;
 	g_HUDState.bombDefuseProgress = 0.0f;
+	ValorantRadar_OnRoundReset();
 
 	if (g_pfnOrigResetHUD)
 		return g_pfnOrigResetHUD(pszName, iSize, pbuf);
@@ -1319,8 +1317,11 @@ void ValorantHUD_DirectorMessage(int iSize, void *pbuf)
 			bool isSnow = (data[i] == 'S' && data[i+1] == 'N' && data[i+2] == 'O' && data[i+3] == 'W');
 			bool isEndm = (data[i] == 'E' && data[i+1] == 'N' && data[i+2] == 'D' && data[i+3] == 'M');
 			bool isMvot = (data[i] == 'M' && data[i+1] == 'V' && data[i+2] == 'O' && data[i+3] == 'T');
+			bool isRinf = (data[i] == 'R' && data[i+1] == 'I' && data[i+2] == 'N' && data[i+3] == 'F');
+			bool isRadr = (data[i] == 'R' && data[i+1] == 'A' && data[i+2] == 'D' && data[i+3] == 'R');
+			bool isDmkp = (data[i] == 'D' && data[i+1] == 'M' && data[i+2] == 'K' && data[i+3] == 'P');
 
-			if (!isVrep && !isVipb && !isRetk && !isEsca && !isScot && !isSnow && !isEndm && !isMvot)
+			if (!isVrep && !isVipb && !isRetk && !isEsca && !isScot && !isSnow && !isEndm && !isMvot && !isRinf && !isRadr && !isDmkp)
 				continue;
 
 			int remain = iSize - (i + 5);
@@ -1576,6 +1577,22 @@ void ValorantHUD_DirectorMessage(int iSize, void *pbuf)
 					}
 				}
 			}
+			else if (isRinf)
+			{
+				ValorantRadar_OnDirectorInfo(payload);
+			}
+			else if (isRadr)
+			{
+				ValorantRadar_OnDirectorData(payload);
+			}
+			else if (isDmkp)
+			{
+				float dur = 0.0f;
+				int ffa = 0;
+				int parsed = sscanf(payload, "%f:%d", &dur, &ffa);
+				if (parsed >= 1)
+					ValorantRadar_OnKillPulse(dur, (parsed >= 2) ? ffa : 0);
+			}
 			else if (isMvot)
 			{
 				// MVOT:0
@@ -1801,9 +1818,6 @@ void ValorantHUD_Init(void)
 	vh_enable = RegisterCVar("vh_enable", "1", FCVAR_ARCHIVE);
 	vh_hide_default = RegisterCVar("vh_hide_default", "1", FCVAR_ARCHIVE);
 	vh_scale = RegisterCVar("vh_scale", "1.0", FCVAR_ARCHIVE);
-	vh_minimap = RegisterCVar("vh_minimap", "0", FCVAR_ARCHIVE);
-	vh_minimap_size = RegisterCVar("vh_minimap_size", "115", FCVAR_ARCHIVE);
-	vh_minimap_zoom = RegisterCVar("vh_minimap_zoom", "1.0", FCVAR_ARCHIVE);
 	vh_pink_r = RegisterCVar("vh_pink_r", "255", FCVAR_ARCHIVE);
 	vh_pink_g = RegisterCVar("vh_pink_g", "174", FCVAR_ARCHIVE);
 	vh_pink_b = RegisterCVar("vh_pink_b", "201", FCVAR_ARCHIVE);
@@ -1833,6 +1847,7 @@ void ValorantHUD_Init(void)
 	mm_lang = RegisterCVar("mm_lang", "0", 0);
 
 	ValorantHolo_RegisterCVars(RegisterCVar);
+	ValorantRadar_RegisterCVars(RegisterCVar);
 
 	vh_menu_key = RegisterCVar("vh_menu_key", "0", FCVAR_ARCHIVE); // 0 = disabled (managed by master_menu)
 	vh_debug = RegisterCVar("vh_debug", "0", 0);
@@ -1884,6 +1899,7 @@ void ValorantHUD_Init(void)
 
 	ValorantHUD_LoadConfig();
 	ValorantRender_Init();
+	ValorantRadar_Init();
 	ValorantHolo_Init();
 	ValorantGUI_Init();
 
@@ -1905,7 +1921,7 @@ void ValorantHUD_LoadConfig(void)
 			char key[64], val[128];
 			if (sscanf(line, "%63s %127[^\r\n]", key, val) == 2)
 			{
-				if (!strncmp(key, "vh_", 3))
+				if (!strncmp(key, "vh_", 3) && strncmp(key, "vh_radar_", 9) != 0)
 				{
 					char *v = val;
 					if (*v == '"')
@@ -2012,11 +2028,12 @@ void ValorantHUD_VidInit(void)
 	memset(g_AvatarCache, 0, sizeof(g_AvatarCache));
 	g_AvatarCacheCount = 0;
 
-	if (vh_hide_default && vh_hide_default->value > 0.0f)
+	if ((vh_hide_default && vh_hide_default->value > 0.0f) || (vh_radar_enable && vh_radar_enable->value > 0.0f))
 	{
 		gEngfuncs.pfnClientCmd("hideradar\n");
 	}
 	ValorantRender_VidInit();
+	ValorantRadar_VidInit();
 	ValorantHolo_VidInit();
 	ValorantGUI_VidInit();
 }
@@ -2038,6 +2055,7 @@ void ValorantHUD_Reset(void)
 	g_HUDState.bombPlanted = false;
 	g_HUDState.bombDefuseProgress = 0.0f;
 	ValorantHUD_ClearModeStates();
+	ValorantRadar_Reset();
 	g_bSideMenuOpen = false;
 	g_flMenuCloseTime = 0.0f;
 }
@@ -2058,6 +2076,7 @@ void ValorantHUD_Shutdown(void)
 	g_AvatarCacheCount = 0;
 
 	ValorantRender_Shutdown();
+	ValorantRadar_Shutdown();
 	ValorantHolo_Shutdown();
 	ValorantGUI_Shutdown();
 }
@@ -2091,6 +2110,9 @@ void ValorantHUD_TxferPredictionData(struct clientdata_s *pcd)
 	{
 		g_HUDState.health = (int)pcd->health;
 		g_HUDState.isAlive = (pcd->health > 0.0f && pcd->deadflag == 0);
+		g_HUDState.isSpectating = (pcd->iuser1 > 0);
+		g_HUDState.specMode = pcd->iuser1;
+		g_HUDState.specTarget = pcd->iuser2;
 		g_HUDState.fov = pcd->fov;
 		// Only fall back to unpredicted packet velocity if V_CalcRefdef simvel hasn't run recently
 		float curTime = gEngfuncs.GetClientTime();

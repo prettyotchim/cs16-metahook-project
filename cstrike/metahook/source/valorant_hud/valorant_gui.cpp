@@ -363,30 +363,8 @@ void ValorantGUI_Render(float time)
 		ImGui::Separator();
 		ImGui::Spacing();
 
-		// Minimap / Radar Section
-		if (ImGui::CollapsingHeader("1. Circular Minimap / Radar", ImGuiTreeNodeFlags_DefaultOpen))
-		{
-			bool bMini = (vh_minimap && vh_minimap->value > 0.0f);
-			if (ImGui::Checkbox("Show Circular Minimap", &bMini))
-			{
-				gEngfuncs.Cvar_SetValue("vh_minimap", bMini ? 1.0f : 0.0f);
-			}
-
-			float miniSize = vh_minimap_size ? vh_minimap_size->value : 115.0f;
-			if (ImGui::SliderFloat("Radar Radius", &miniSize, 80.0f, 160.0f, "%.0f px"))
-			{
-				gEngfuncs.Cvar_SetValue("vh_minimap_size", miniSize);
-			}
-
-			float miniZoom = vh_minimap_zoom ? vh_minimap_zoom->value : 1.0f;
-			if (ImGui::SliderFloat("Radar Zoom", &miniZoom, 0.5f, 2.5f, "%.1fx"))
-			{
-				gEngfuncs.Cvar_SetValue("vh_minimap_zoom", miniZoom);
-			}
-		}
-
 		// Colors & Theme Section
-		if (ImGui::CollapsingHeader("2. Candy Colors & Palette", ImGuiTreeNodeFlags_DefaultOpen))
+		if (ImGui::CollapsingHeader("1. Candy Colors & Palette", ImGuiTreeNodeFlags_DefaultOpen))
 		{
 			float pinkCol[3] = {
 				(vh_pink_r ? vh_pink_r->value : 255.0f) / 255.0f,

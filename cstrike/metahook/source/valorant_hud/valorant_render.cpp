@@ -7,6 +7,7 @@
 #include "valorant_gui.h"
 #include "valorant_stats.h"
 #include "valorant_holo.h"
+#include "valorant_radar.h"
 #include "plugins.h"
 #include "imgui/imgui.h"
 #include "imgui/imgui_impl_win32.h"
@@ -867,101 +868,6 @@ static void DrawDeathmatchTopBar(ImDrawList* drawList, float screenW, float scal
 
 			ImU32 colKills = p.isLocal ? IM_COL32(255, 220, 60, 255) : IM_COL32(240, 245, 255, 255);
 			drawList->AddText(fDigits, fDigits->FontSize, ImVec2(kX, kY), colKills, szKills);
-		}
-	}
-}
-
-// 2. CIRCULAR MINIMAP / RADAR (TOP LEFT)
-static void DrawCircularMinimap(ImDrawList* drawList, float scale, float curTime)
-{
-	if (!vh_minimap || vh_minimap->value <= 0.0f)
-		return;
-
-	float baseRadius = vh_minimap_size ? vh_minimap_size->value : 115.0f;
-	float radR = baseRadius * scale;
-	float marginX = 20.0f;
-	float marginY = 20.0f;
-	float radCX = marginX + radR;
-	float radCY = marginY + radR;
-
-	ImU32 colDarkDisc = IM_COL32(15, 18, 28, 220);
-	ImU32 colPinkLine = GetPinkColor(240);
-	ImU32 colGrid = GetPinkColor(50);
-	ImU32 colWhite = IM_COL32(255, 255, 255, 255);
-	ImU32 colTeammate = IM_COL32(0, 245, 212, 230);
-	ImU32 colHostile = IM_COL32(255, 75, 100, 240);
-
-	// Radar disc
-	drawList->AddCircleFilled(ImVec2(radCX, radCY), radR, colDarkDisc, 64);
-	drawList->AddCircle(ImVec2(radCX, radCY), radR, colPinkLine, 64, 1.5f * scale);
-
-	// Tactical grid
-	drawList->AddCircle(ImVec2(radCX, radCY), radR * 0.55f, colGrid, 48, 1.0f * scale);
-	drawList->AddLine(ImVec2(radCX - radR * 0.9f, radCY), ImVec2(radCX + radR * 0.9f, radCY), colGrid, 1.0f);
-	drawList->AddLine(ImVec2(radCX, radCY - radR * 0.9f), ImVec2(radCX, radCY + radR * 0.9f), colGrid, 1.0f);
-
-	// Local player arrow in center
-	cl_entity_t *pLocal = gEngfuncs.GetLocalPlayer();
-	float playerYaw = 0.0f;
-	if (pLocal)
-	{
-		float viewAngles[3];
-		gEngfuncs.GetViewAngles(viewAngles);
-		playerYaw = viewAngles[1];
-	}
-
-	float radYaw = (playerYaw - 90.0f) * (3.14159265f / 180.0f);
-	float tipX = radCX + cosf(radYaw) * (14.0f * scale);
-	float tipY = radCY + sinf(radYaw) * (14.0f * scale);
-	float backLX = radCX + cosf(radYaw + 2.5f) * (10.0f * scale);
-	float backLY = radCY + sinf(radYaw + 2.5f) * (10.0f * scale);
-	float backRX = radCX + cosf(radYaw - 2.5f) * (10.0f * scale);
-	float backRY = radCY - sinf(radYaw - 2.5f) * (10.0f * scale);
-
-	drawList->AddTriangleFilled(ImVec2(tipX, tipY), ImVec2(backLX, backLY), ImVec2(backRX, backRY), colWhite);
-
-	// Radar Blips
-	float radarZoom = (vh_minimap_zoom && vh_minimap_zoom->value > 0.1f) ? vh_minimap_zoom->value : 1.0f;
-	float radarScale = (radR / 2500.0f) * radarZoom;
-
-	if (pLocal)
-	{
-		for (int i = 1; i < MAX_PLAYERS; i++)
-		{
-			if (i == pLocal->index) continue;
-			if (!g_HUDState.players[i].active || !g_HUDState.players[i].alive) continue;
-
-			float dx = g_HUDState.players[i].origin[0] - pLocal->origin[0];
-			float dy = g_HUDState.players[i].origin[1] - pLocal->origin[1];
-
-			float rotAng = -playerYaw * (3.14159265f / 180.0f);
-			float rotX = dx * cosf(rotAng) - dy * sinf(rotAng);
-			float rotY = dx * sinf(rotAng) + dy * cosf(rotAng);
-
-			float blipX = radCX + rotY * radarScale;
-			float blipY = radCY - rotX * radarScale;
-
-			float distSq = (blipX - radCX)*(blipX - radCX) + (blipY - radCY)*(blipY - radCY);
-			if (distSq > (radR - 6.0f * scale)*(radR - 6.0f * scale))
-				continue;
-
-			bool isTeammate = (g_HUDState.players[i].team == g_HUDState.players[pLocal->index].team);
-			if (isTeammate)
-			{
-				drawList->AddCircleFilled(ImVec2(blipX, blipY), 4.5f * scale, colTeammate, 16);
-				drawList->AddCircle(ImVec2(blipX, blipY), 4.5f * scale, colWhite, 16, 1.0f);
-			}
-			else
-			{
-				float ds = 5.0f * scale;
-				ImVec2 diamond[4] = {
-					ImVec2(blipX, blipY - ds),
-					ImVec2(blipX + ds, blipY),
-					ImVec2(blipX, blipY + ds),
-					ImVec2(blipX - ds, blipY)
-				};
-				drawList->AddConvexPolyFilled(diamond, 4, colHostile);
-			}
 		}
 	}
 }
@@ -5616,8 +5522,8 @@ void ValorantRender_Draw(float time)
 			DrawTopMatchBar(drawList, screenW, scale, curTime);
 		}
 
-		// 2. Circular Minimap / Radar
-		DrawCircularMinimap(drawList, scale, curTime);
+		// 2. Compact Circular Tactical Radar (Top-Left)
+		ValorantRadar_Draw(drawList, screenW, screenH, scale, curTime);
 
 		bool hideBottomForHolo = ValorantHolo_ShouldHideBottomHUD();
 

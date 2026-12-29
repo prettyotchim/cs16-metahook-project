@@ -173,9 +173,9 @@ static void DrawSubtab_HudAndHologram(float scale)
                     SetCVarBool("vh_dm_topbar", bDm);
 
                 ImGui::TableNextColumn();
-                bool bMini = GetCVarBool("vh_minimap", true);
-                if (Tac_Toggle(Loc("Круглый радар", "Round Radar"), &bMini))
-                    SetCVarBool("vh_minimap", bMini);
+                bool bDmTimer = GetCVarBool("vh_dm_timer", true);
+                if (Tac_Toggle(Loc("Таймер матча", "Match Timer"), &bDmTimer))
+                    SetCVarBool("vh_dm_timer", bDmTimer);
 
                 ImGui::TableNextColumn();
                 bool bMenuOver = GetCVarBool("vh_menu_override", true);
@@ -186,16 +186,67 @@ static void DrawSubtab_HudAndHologram(float scale)
             }
             ImGui::PopStyleVar();
             (void)halfW;
+        }
+        Tac_EndModuleCard();
 
-            if (GetCVarBool("vh_minimap", true))
+        ImGui::Spacing();
+
+        if (Tac_BeginModuleCard("HudRadarCard", Loc("Радар", "Radar"), leftCardW, 0.0f))
+        {
+            bool bRadar = GetCVarBool("vh_radar_enable", true);
+            if (Tac_Toggle(Loc("Включить радар", "Enable Radar"), &bRadar))
+            {
+                SetCVarBool("vh_radar_enable", bRadar);
+                if (bRadar)
+                    ExecCmd("hideradar");
+            }
+
+            if (bRadar)
             {
                 DrawInterfaceDivider(scale);
-                float miniSize = GetCVarFloat("vh_minimap_size", 115.0f);
-                if (Tac_SliderFloat(Loc("Размер радара", "Radar Size"), &miniSize, 80.0f, 160.0f, "%.0f px"))
-                    SetCVarFloat("vh_minimap_size", miniSize);
-                float miniZoom = GetCVarFloat("vh_minimap_zoom", 1.0f);
-                if (Tac_SliderFloat(Loc("Зум радара", "Radar Zoom"), &miniZoom, 0.5f, 2.5f, "%.1fx"))
-                    SetCVarFloat("vh_minimap_zoom", miniZoom);
+
+                ImGui::TextColored(p.InkSoft, "%s", Loc("Стиль карты", "Map Style"));
+                int rStyle = GetCVarInt("vh_radar_style", 0);
+                if (rStyle < 0 || rStyle > 1) rStyle = 0;
+                const char* rStyleLabels[2] = {
+                    Loc("Текстуры (свет)", "Textured (Lit)"),
+                    Loc("Такт. схема", "Tactical")
+                };
+                if (Tac_Segmented("##RadarStyleSwitch", &rStyle, rStyleLabels, 2, 26.0f))
+                    SetCVarInt("vh_radar_style", rStyle);
+
+                DrawInterfaceDivider(scale);
+
+                ImGui::TextColored(p.InkSoft, "%s", Loc("Враги на радаре", "Enemy Visibility"));
+                int rEnemies = GetCVarInt("vh_radar_enemies", 0);
+                if (rEnemies < 0 || rEnemies > 2) rEnemies = 0;
+                const char* rEnemyLabels[3] = {
+                    Loc("Только PVS", "PVS Only"),
+                    Loc("CS2 стиль", "CS2 Style"),
+                    Loc("Все враги", "All Enemies")
+                };
+                if (Tac_Segmented("##RadarEnemyMode", &rEnemies, rEnemyLabels, 3, 26.0f))
+                    SetCVarInt("vh_radar_enemies", rEnemies);
+
+                DrawInterfaceDivider(scale);
+
+                bool bRotate = GetCVarBool("vh_radar_rotate", true);
+                if (Tac_Toggle(Loc("Вращать с камерой", "Rotate with Camera"), &bRotate))
+                    SetCVarBool("vh_radar_rotate", bRotate);
+
+                int rAlphaPct = (int)roundf(GetCVarFloat("vh_radar_alpha", 0.85f) * 100.0f);
+                if (rAlphaPct < 25) rAlphaPct = 25;
+                if (rAlphaPct > 100) rAlphaPct = 100;
+                if (Tac_SliderInt(Loc("Прозрачность", "Opacity"), &rAlphaPct, 25, 100, "%d%%"))
+                    SetCVarFloat("vh_radar_alpha", (float)rAlphaPct / 100.0f);
+
+                float rSize = GetCVarFloat("vh_radar_size", 120.0f);
+                if (Tac_SliderFloat(Loc("Размер", "Size"), &rSize, 80.0f, 170.0f, "%.0f px"))
+                    SetCVarFloat("vh_radar_size", rSize);
+
+                float rZoom = GetCVarFloat("vh_radar_zoom", 1.15f);
+                if (Tac_SliderFloat(Loc("Зум", "Zoom"), &rZoom, 0.5f, 2.5f, "%.2fx"))
+                    SetCVarFloat("vh_radar_zoom", rZoom);
             }
         }
         Tac_EndModuleCard();
@@ -333,10 +384,6 @@ static void DrawSubtab_HudAndHologram(float scale)
                 float offX = GetCVarFloat("vh_ammo_offset_x", 0.0f);
                 if (Tac_SliderFloat(Loc("Смещение патронов (X)", "Ammo Offset (X)"), &offX, 0.0f, 600.0f, "%.0f px"))
                     SetCVarFloat("vh_ammo_offset_x", offX);
-
-                bool bDmTimer = GetCVarBool("vh_dm_timer", true);
-                if (Tac_Toggle(Loc("Таймер матча сверху", "Top Match Timer"), &bDmTimer))
-                    SetCVarBool("vh_dm_timer", bDmTimer);
 
                 DrawInterfaceDivider(scale);
 

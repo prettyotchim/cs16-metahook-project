@@ -323,6 +323,9 @@ void Crosshair_DirectorMessage(int iSize, void *pbuf)
 				memcmp(data + i, "MTIM:", 5) == 0 ||
 				memcmp(data + i, "BTAI:", 5) == 0 ||
 				memcmp(data + i, "ZEUS:", 5) == 0 ||
+				memcmp(data + i, "RINF:", 5) == 0 ||
+				memcmp(data + i, "RADR:", 5) == 0 ||
+				memcmp(data + i, "MVOT:", 5) == 0 ||
 				memcmp(data + i, "HSH:", 4) == 0 ||
 				memcmp(data + i, "SK:", 3) == 0)
 				return;
@@ -347,20 +350,31 @@ void Crosshair_DirectorMessage(int iSize, void *pbuf)
 			}
 		}
 
-		// 2. Check for damage counter packet
-		int startIdx = (iSize > 30) ? 30 : 1;
-		for (int i = startIdx; i < iSize - 1; i++)
+		// 2. Check for damage counter packet (must be strictly digits only at payload offset 30)
+		if (iSize <= 30)
+			return;
+
+		int p = 30;
+		while (p < iSize && (data[p] == ' ' || data[p] == '\t'))
+			p++;
+
+		int dmgVal = 0;
+		int digitCount = 0;
+		while (p < iSize && data[p] >= '0' && data[p] <= '9')
 		{
-			if (data[i] >= '0' && data[i] <= '9')
-			{
-				int dmgVal = atoi((const char *)(data + i));
-				if (dmgVal > 0 && dmgVal < 1000)
-				{
-					int isHs = (dmgVal >= 80) ? 1 : 0;
-					DamageIndicator_Add(dmgVal, isHs);
-					break;
-				}
-			}
+			if (dmgVal < 10000)
+				dmgVal = dmgVal * 10 + (data[p] - '0');
+			digitCount++;
+			p++;
+		}
+
+		while (p < iSize && (data[p] == ' ' || data[p] == '\t' || data[p] == '\r' || data[p] == '\n'))
+			p++;
+
+		if (digitCount > 0 && (p >= iSize || data[p] == '\0') && dmgVal > 0 && dmgVal < 1000)
+		{
+			int isHs = (dmgVal >= 80) ? 1 : 0;
+			DamageIndicator_Add(dmgVal, isHs);
 		}
 	}
 }

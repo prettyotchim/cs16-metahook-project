@@ -94,6 +94,7 @@ cstrike/resource/
 cstrike/metahook/.agents/
 cstrike/metahook/emotes_src/
 cstrike/metahook/valorant/stats_alltime.json
+cstrike/metahook/radar_cache/
 cstrike/metahook/plugins/ultrakill.dll
 cstrike/metahook/plugins/borderless.dll
 cstrike/metahook/plugins/metadrawer*

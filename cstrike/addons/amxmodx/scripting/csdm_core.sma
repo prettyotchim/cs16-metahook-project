@@ -57,6 +57,7 @@ new g_pCvarDmgSize;
 new g_pCvarDmgScatter;
 new g_pCvarDmgOpaque;
 new g_pCvarHeadshotSound;
+new g_pCvarValKillSound;
 new g_pCvarKillVolume;
 new g_pCvarCs2CleanKill;
 new g_pCvarBotDifficulty;
@@ -296,6 +297,7 @@ public plugin_init() {
     g_pCvarDmgScatter = register_cvar("amx_dmg_scatter", "1");
     g_pCvarDmgOpaque = register_cvar("amx_dmg_opaque", "1");
     g_pCvarHeadshotSound = register_cvar("csdm_hs_sound", "1");
+    g_pCvarValKillSound = register_cvar("csdm_val_kill_sound", "1");
     g_pCvarKillVolume = register_cvar("csdm_kill_volume", "100");
     g_pCvarCs2CleanKill = register_cvar("csdm_cs2_clean_kill", "0");
     g_pCvarBotDifficulty = register_cvar("csdm_bot_difficulty", "4");
@@ -3078,36 +3080,36 @@ public Event_DeathMsg() {
         kill_number = MAX_KILLS;
     }
     
-    if (!get_pcvar_num(g_pCvarCs2CleanKill)) {
+    new Float:vol = float(get_pcvar_num(g_pCvarKillVolume)) / 100.0;
+
+    if (get_pcvar_num(g_pCvarValKillSound)) {
         new sound_path[64];
         formatex(sound_path, charsmax(sound_path), "valorant/%d/kill%d.wav", g_PlayerSeries[killer], kill_number);
-        
-        new Float:vol = float(get_pcvar_num(g_pCvarKillVolume)) / 100.0;
         emit_sound(killer, CHAN_AUTO, sound_path, vol, ATTN_NORM, 0, PITCH_NORM);
-        
-        if(headshot && get_pcvar_num(g_pCvarHeadshotSound)) {
-            emit_sound(killer, CHAN_STATIC, "valorant/headshot.wav", vol, ATTN_NORM, 0, PITCH_NORM);
+    }
+    
+    if (headshot && get_pcvar_num(g_pCvarHeadshotSound)) {
+        emit_sound(killer, CHAN_STATIC, "valorant/headshot.wav", vol, ATTN_NORM, 0, PITCH_NORM);
+    }
+    
+    if (!get_pcvar_num(g_pCvarCs2CleanKill) && !is_user_bot(killer)) {
+        // Подсветка экрана (ScreenFade)
+        message_begin(MSG_ONE_UNRELIABLE, g_msgScreenFade, _, killer);
+        write_short(1<<11);  // ~0.5 секунды
+        write_short(0);      // Без задержки (hold time)
+        write_short(0x0000); // Эффект затухания (Fade In)
+        if (headshot) {
+            write_byte(255); // R (Золотисто-оранжевый)
+            write_byte(170); // G
+            write_byte(50);  // B
+            write_byte(40);  // Alpha (ненавязчиво)
+        } else {
+            write_byte(150); // R (Голубоватый)
+            write_byte(200); // G
+            write_byte(255); // B
+            write_byte(30);  // Alpha (чуть слабее)
         }
-        
-        if (!is_user_bot(killer)) {
-            // Подсветка экрана (ScreenFade)
-            message_begin(MSG_ONE_UNRELIABLE, g_msgScreenFade, _, killer);
-            write_short(1<<11);  // ~0.5 секунды
-            write_short(0);      // Без задержки (hold time)
-            write_short(0x0000); // Эффект затухания (Fade In)
-            if (headshot) {
-                write_byte(255); // R (Золотисто-оранжевый)
-                write_byte(170); // G
-                write_byte(50);  // B
-                write_byte(40);  // Alpha (ненавязчиво)
-            } else {
-                write_byte(150); // R (Голубоватый)
-                write_byte(200); // G
-                write_byte(255); // B
-                write_byte(30);  // Alpha (чуть слабее)
-            }
-            message_end();
-        }
+        message_end();
     }
     
     return PLUGIN_CONTINUE;
