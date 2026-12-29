@@ -56,7 +56,7 @@ struct WeaponSkinCategory
 static const WeaponSkinCategory s_WeaponCategories[] = {
     // Knives
     {
-        "Нож", "Knife", "knife", 47,
+        "Нож", "Knife", "knife", 48,
         {
             // Valorant
             { "Karambit Champions", "Karambit Champions", "champions", "models/custom_skins/knife/champions/v_knife.mdl", nullptr, 0u, SKIN_COL_VALORANT },
@@ -107,6 +107,7 @@ static const WeaponSkinCategory s_WeaponCategories[] = {
             // CS 1.6
             { "M9 Bayonet | Ruby", "M9 Bayonet | Ruby", "csgo_m9_ruby", "models/custom_skins/knife/csgo_m9_ruby/v_knife.mdl", nullptr, 0u, SKIN_COL_CS16 },
             { "M9 Bayonet | Deathwish", "M9 Bayonet | Deathwish", "cs16_deathwish", "models/custom_skins/knife/cs16_deathwish/v_knife.mdl", nullptr, 0u, SKIN_COL_CS16 },
+            { "Butterfly | Purple Pack", "Butterfly | Purple Pack", "cs16_bfly_purple", "models/custom_skins/knife/cs16_bfly_purple/v_knife.mdl", nullptr, 0u, SKIN_COL_CS16 },
             // Default
             { "Default Knife", "Default Knife", "default", "models/v_knife.mdl", nullptr, 0u, SKIN_COL_DEFAULT }
         },
@@ -348,7 +349,7 @@ static KnifeTypeId GetKnifeTypeForSkin(const CustomSkinItem& item)
     const char* id = item.skinId;
     if (strncmp(id, "csgo_kara", 9) == 0 || strcmp(id, "champions") == 0)
         return KNIFE_TYPE_KARAMBIT;
-    if (strncmp(id, "csgo_bfly", 9) == 0 || strncmp(id, "csgo_butterfly", 14) == 0 || strncmp(id, "butterfly", 9) == 0)
+    if (strncmp(id, "csgo_bfly", 9) == 0 || strncmp(id, "csgo_butterfly", 14) == 0 || strncmp(id, "butterfly", 9) == 0 || strncmp(id, "cs16_bfly", 9) == 0)
         return KNIFE_TYPE_BUTTERFLY;
     if (strncmp(id, "csgo_m9", 7) == 0 || strcmp(id, "cs16_deathwish") == 0)
         return KNIFE_TYPE_M9_BAYONET;
