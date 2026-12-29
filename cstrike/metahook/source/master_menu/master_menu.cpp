@@ -78,8 +78,8 @@ struct ServerAbility g_ServerAbilities[NUM_SERVER_ABILITIES] = {
         "Стенка",
         "Wall",
         "ability_wall",
-        "ctrl",
-        "ctrl",
+        "z",
+        "z",
         "", "", "", "", "", "", "█"
     },
     {
@@ -3635,6 +3635,56 @@ void MasterMenu_SyncThirdPersonFromVK(int vk)
     MasterMenu_MarkDirty(true);
 }
 
+static bool ConfigHasKeyBoundToCommand(const char* keyName, const char* expectedCmd)
+{
+    if (!keyName || !keyName[0] || !expectedCmd || !expectedCmd[0])
+        return false;
+
+    char cfgPath[MAX_PATH];
+    GetCStrikeFilePath(cfgPath, sizeof(cfgPath), "config.cfg");
+    FILE* fp = fopen(cfgPath, "r");
+    if (!fp)
+        return false;
+
+    char line[512];
+    bool found = false;
+    while (fgets(line, sizeof(line), fp))
+    {
+        char cmd[16], k[64], target[128];
+        if (sscanf(line, " %15s \"%63[^\"]\" \"%127[^\"]\"", cmd, k, target) == 3 ||
+            sscanf(line, " %15s %63s \"%127[^\"]\"", cmd, k, target) == 3 ||
+            sscanf(line, " %15s %63s %127s", cmd, k, target) == 3)
+        {
+            if (!stricmp(cmd, "bind") && !stricmp(k, keyName) && !stricmp(target, expectedCmd))
+            {
+                found = true;
+                break;
+            }
+        }
+    }
+    fclose(fp);
+    return found;
+}
+
+static void RestoreDuckIfCtrlBoundToWall(void)
+{
+    if (!gEngfuncs.pfnClientCmd)
+        return;
+
+    bool ctrlHasWall = ConfigHasKeyBoundToCommand("ctrl", "ability_wall");
+    if (!ctrlHasWall && gEngfuncs.Key_LookupBinding)
+    {
+        const char* boundKey = gEngfuncs.Key_LookupBinding("ability_wall");
+        if (boundKey && stricmp(boundKey, "ctrl") == 0)
+            ctrlHasWall = true;
+    }
+
+    if (ctrlHasWall)
+    {
+        gEngfuncs.pfnClientCmd("bind \"ctrl\" \"+duck\"\n");
+    }
+}
+
 void MasterMenu_ApplyAbilities(void)
 {
     if (!gEngfuncs.pfnClientCmd)
@@ -3642,6 +3692,12 @@ void MasterMenu_ApplyAbilities(void)
 
     for (int a = 0; a < NUM_SERVER_ABILITIES; a++)
     {
+        if (a == 3 && stricmp(g_ServerAbilities[a].boundKey, "ctrl") != 0)
+        {
+            // Clean up legacy dual-bind where Ctrl remained bound to ability_wall after moving default to Z
+            RestoreDuckIfCtrlBoundToWall();
+        }
+
         if (g_ServerAbilities[a].boundKey[0])
         {
             if (a == 5 && GoldSrcKeyToVirtualKey(g_ServerAbilities[a].boundKey) > 0)
@@ -3674,9 +3730,17 @@ void MasterMenu_SetAbilityBind(int idx, const char* key)
     char cmd[128];
     if (g_ServerAbilities[idx].boundKey[0])
     {
-        snprintf(cmd, sizeof(cmd), "unbind \"%s\"\n", g_ServerAbilities[idx].boundKey);
+        if (idx == 3 && stricmp(g_ServerAbilities[idx].boundKey, "ctrl") == 0 && (!key || stricmp(key, "ctrl") != 0))
+            snprintf(cmd, sizeof(cmd), "bind \"ctrl\" \"+duck\"\n");
+        else
+            snprintf(cmd, sizeof(cmd), "unbind \"%s\"\n", g_ServerAbilities[idx].boundKey);
         if (gEngfuncs.pfnClientCmd)
             gEngfuncs.pfnClientCmd(cmd);
+    }
+
+    if (idx == 3 && (!key || stricmp(key, "ctrl") != 0))
+    {
+        RestoreDuckIfCtrlBoundToWall();
     }
 
     if (key && key[0])

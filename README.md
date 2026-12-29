@@ -10,7 +10,8 @@
 > - В `crosshair.dll` исправлено смещение вертикальной линии прицела AWP/Scout на 1 px (`x = w/2`, нахлёст `gap` `+6` → `+2`).
 > - В `spec_xray.dll` X-Ray отключается для мёртвого локального игрока до респавна (`SpecXRay_IsLocalPlayerDead()`, для наблюдателей остаётся активен) и добавлен FOV/zoom-зависимый расчёт 2D-боксов (`g_flProjScaleY`).
 > - Ранее в `cs16-assets-v1.zip`: удалены 10 заменённых локальных `cstrike/models/v_*.mdl` (сохранены ванильные модели/звуки HL25), добавлены 14 базовых моделей CS:GO/CS2 + 82 BMP-раскраски (без `deagle/csgo_sasek`), 8 звуков `cstrike/sound/weapons/csgo_fire/*.wav` и 227 foley-звуков (`22050 Hz` mono).
-> - В `cstrike/metahook/configs/master_menu.ini` возвращены бинды способностей (`bind_phase=q`, `bind_push=shift`, `bind_teleport=v`, `bind_wall=z`, `bind_recall=c`, `bind_thirdperson=e`, `key=69`; `Ctrl` остаётся под присед); `inspect_key=` оставлен пустым.
+> - В `cstrike/metahook/configs/master_menu.ini` и `map_menu.ini` предвыбраны стартовые скины (`Butterfly | Doppler Sapphire`, `AK-47 | Point Disarray`, `M4A4 | Howl`, `AWP | Dragon Lore`, `Deagle | Code Red`, `Bucky` M3, `custom` USP/Glock-18/Scout/FAMAS) и `inspect_key=f`; ванильные `v_*.mdl` не заменяются, а `default` остаётся доступен в меню `L → Скины`.
+> - В `cstrike/metahook/configs/master_menu.ini` заданы бинды способностей (`bind_phase=q`, `bind_push=shift`, `bind_teleport=v`, `bind_wall=z`, `bind_recall=c`, `bind_thirdperson=e`, `key=69`); в `master_menu.dll` дефолт стенки исправлен с `ctrl` на `z` + добавлено автовосстановление `ctrl → +duck`, если в старом `config.cfg` остался двойной бинд на `ability_wall`.
 > - Клиентам и серверу нужно перекачать `cs16-assets-v1.zip` и обновить `master_menu.dll` / `crosshair.dll` / `spec_xray.dll` / `custom_fog.amxx` (подробности в [разделе 4.1](#41-обновление-уже-установленного-сервера-и-клиента-для-ai-агента)).
 
 ---
@@ -27,7 +28,7 @@
 - **CSLDR ([mikkokko/csldr](https://github.com/mikkokko/csldr)):** лежит в `extras/csldr/client.dll` и безопасно устанавливается скриптом с автоматическим бэкапом оригинального `client.dll` → `client_orig.dll` (даёт `studio_fastpath` GPU-ускорение скинов, `viewmodel_fov`, `cl_bob*`).
 - **Серверный стек:** ReHLDS + ReGameDLL (`mp.dll` / `cs.so`) + Metamod-R + AMX Mod X 1.10 + YaPB (боты) + режимы **CSDM**, **Retake**, **Escalation**, **DM Upgrades**, способности (**Phase**, **Push**, **Recall**, **Teleport**).
 - **29 карт** из `cstrike/mapcycle.txt` + **3 арены Escalation** (`gauntlet_arena`, `gauntlet_aqueduct`, `gauntlet_foundry`) с превью и навигационными графами `.graph` (примечание: у `de_svo` отсутствуют `.spawns.cfg` и `.png`, CSDM использует стандартные спавны карты).
-- **Стартовый конфиг:** `cstrike/metahook/configs/master_menu.ini`, `world_mod.ini`, `map_menu.ini`, `crosshair.cfg`, `spec_xray.cfg` настроены с дефолтными скинами CS 1.6 и дефолтными биндами (`config.cfg` / `userconfig.cfg` / `csdm_user.cfg` не отслеживаются в Git, чтобы не перезатирать бинды игроков).
+- **Стартовый конфиг:** `cstrike/metahook/configs/master_menu.ini` и `map_menu.ini` предвыбирают набор стартовых скинов (при этом ванильные `v_*.mdl` и пункт `default` в меню сохранены) и `inspect_key=f`; бинд стенки установлен на `z` (в `master_menu.dll` исправлен дефолт и добавлено автовосстановление `ctrl → +duck` от старых двойных биндов). `config.cfg` / `userconfig.cfg` / `csdm_user.cfg` не отслеживаются в Git, чтобы не перезатирать личные бинды и громкость игроков (`volume` настраивается в `L → Настройки → Аудио`). `autoexec.cfg` содержит только `hud_fastswitch "1"` и `exec userconfig.cfg`.
   - *Если на слабом GPU или Steam Deck просядет FPS или не нужен Motion Blur*, откройте меню клавишей **`L`** → вкладка *Мир* и отключите *Master Switch* / *Motion Blur*.
 
 ---
@@ -133,7 +134,7 @@ MetaHookSv и клиентские `.dll` собраны под Windows, поэ�
    - **Клиент (Windows / Proton):**
      - `cstrike/metahook/plugins/master_menu.dll` (+ исходники `cstrike/metahook/source/master_menu/`): синхронное предсказание авто-bhop в `HUD_PlayerMove`, умный выбор оружия (`mm_smart_primary` / `mm_smart_secondary` / `mm_smart_knife`), мгновенный `Optimistic Weapon Switch`, плавная очередь синка при входе, подвкладка **Настройки → Сеть** (`Ping`/`Loss`, пресет `100–220 мс`, переключатели `mm_bhop_predict`, `mm_opt_weapon_switch`, тестовый `gl_lowlatency`).
      - `cstrike/metahook/plugins/crosshair.dll` (+ `crosshair.cpp`): Follow Recoil по мгновенному клиентскому `punchangle`.
-     - `cstrike/userconfig.cfg`: `rate "100000"`, `cl_updaterate "101"`, `cl_cmdrate "101"`, `cl_cmdbackup "2"`, `ex_interp "0.025"`, `cl_smoothtime "0.03"`, `fps_max "144"`, умные бинды на `mwheelup`/`mwheeldown`/`mouse4`.
+     - `cstrike/userconfig.cfg` исключён из Git (личные бинды и настройки игрока не перезатираются). Рекомендуемые сетевые параметры можно выставить через `L → Настройки → Сеть` или добавить в свой `userconfig.cfg` вручную (`rate "100000"`, `cl_updaterate "101"`, `cl_cmdrate "101"`, `cl_cmdbackup "2"`, `ex_interp "0.025"`, `cl_smoothtime "0.03"`, `fps_max "144"`).
    - **Сервер (ReHLDS + AMX Mod X + Docker):**
      - 10 плагинов `cstrike/addons/amxmodx/plugins/*.amxx` (+ `.sma`): `custom_fog`, `dm_upgrades`, `csdm_core`, `mode_escalation`, `mode_retake`, `ability_push`, `ability_phase`, `ability_teleport`, `ability_recall`, `mode_snowball`.
      - `cstrike/game.cfg`: `mp_infinite_ammo "2"`, `sv_enablebunnyhopping "1"`.
@@ -144,7 +145,7 @@ MetaHookSv и клиентские `.dll` собраны под Windows, поэ�
    - Настройки и сохранения сервера: `CS_RCON_PASSWORD` / `CS_PORT` / `CS_MAP` в `server_docker/docker-compose.yml` и папку `server_docker/data/vault/`.
    - Корневой `steam_api.dll` и ветку Steam CS 1.6 (только HL25, не `steam_legacy`).
 3. **Команды обновления:**
-   - **Клиент (Windows):** `git pull` (или скопировать обновлённые `.dll`, в т. ч. `spec_xray.dll`, `master_menu.dll`, `crosshair.dll`, а при обновлении со старой версии — `userconfig.cfg`, `game.cfg`, `server.cfg` и 10 `.amxx`) → выполнить `Unblock-File` на обновлённых `.dll` (подпись обязана оставаться `NotSigned`).
+   - **Клиент (Windows):** `git pull` (или скопировать обновлённые `.dll`, в т. ч. `spec_xray.dll`, `master_menu.dll`, `crosshair.dll`, а при обновлении со старой версии — `game.cfg`, `server.cfg` и 10 `.amxx`; `userconfig.cfg` и `config.cfg` не перезатираются) → выполнить `Unblock-File` на обновлённых `.dll` (подпись обязана оставаться `NotSigned`).
    - **Сервер (Linux Docker):** см. пошаговые шаги и команды проверки `sv_lan`, `sv_enablebunnyhopping`, `mp_infinite_ammo`, `stats` (`CS_PINGBOOST=3` vs `2`) в [server_docker/README_SERVER.md](server_docker/README_SERVER.md).
 
 ---
