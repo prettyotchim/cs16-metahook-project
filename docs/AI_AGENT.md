@@ -29,7 +29,7 @@ Technical checklist for AI coding agents installing or updating this repository 
 
 ### Option B — Git Clone + Separate Assets Pack (`v1.0.0`, for devs / Docker servers)
 1. Clone `https://github.com/prettyotchim/cs16-metahook-project` (`main`, public, no auth needed).
-2. Download `cs16-assets-v1.zip` from Release `v1.0.0` (`1,185` files, `302.58 MB`, SHA256 `e2d28d2d81173b24f173f4390c6d126d6cac953530001f6b2ce8da1a27a14467`) and extract into the `Half-Life/` root.
+2. Download `cs16-assets-v1.zip` from Release `v1.0.0` (`1,159` files, `291.08 MB`, SHA256 `763f646d8bbf7757493e17436b3f1c6ce1a562296487bff6056ba9bcd28a1ab8`) and extract into the `Half-Life/` root.
    - Or on Windows, run `install_windows.bat --no-pause` inside `Half-Life\` (auto-downloads `cs16-assets-v1.zip` via `gh`, `curl.exe`, or `Invoke-WebRequest`).
 3. **Linux Docker server:** `cd server_docker && chmod +x *.sh && ./start.sh --build`. Remind the user to change `CS_RCON_PASSWORD` in `server_docker/docker-compose.yml`.
 4. Optional integrity check: `python tools/bsp_deps.py full --hl . --mapcycle cstrike/mapcycle.txt`.
@@ -61,5 +61,5 @@ See [../server_docker/README_SERVER.md](../server_docker/README_SERVER.md) for s
 - `extras/csldr/client.dll` — Staged CSLDR (`studio_fastpath`, `viewmodel_fov`, `cl_bob*`).
 - `rehlds_server/` — Local Windows ReHLDS core (junctions created automatically).
 - `server_docker/` — Linux x86_64 Docker server (`sync_overlay.sh` reads `../cstrike/`).
-- `cstrike/` — MetaHook plugins & source, AMX Mod X, Metamod, YaPB, Segoe UI fonts, configs, `mapcycle.txt` (29 maps), `PROJECT_CONTEXT.md`.
+- `cstrike/` — MetaHook plugins & source, AMX Mod X, Metamod, YaPB, Segoe UI fonts, configs, `mapcycle.txt` (28 maps), `PROJECT_CONTEXT.md`.
 - `tools/bsp_deps.py` — Read-only BSP v30 dependency checker.

@@ -117,7 +117,7 @@ cstrike/metahook/*.bak*
 cstrike/metahook/configs/*.bak_*
 cstrike/metahook/*.log
 
-# Keep only map preview PNGs for active 29-map mapcycle.txt (excl. ultrakill/extra maps)
+# Keep only map preview PNGs for active 28-map mapcycle.txt (excl. ultrakill/extra maps)
 cstrike/metahook/maps/*
 !cstrike/metahook/maps/de_dust2.png
 !cstrike/metahook/maps/de_mirage.png
@@ -145,7 +145,6 @@ cstrike/metahook/maps/*
 !cstrike/metahook/maps/valorant_fracture.png
 !cstrike/metahook/maps/awp_winter_train_station.png
 !cstrike/metahook/maps/gg_death-arena_cs16.png
-!cstrike/metahook/maps/de_svo.png
 !cstrike/metahook/maps/fy_aztecs_xmas.png
 !cstrike/metahook/maps/de_fort_winter.png
 !cstrike/metahook/maps/gauntlet_arena.png
@@ -239,7 +238,6 @@ cstrike/addons/yapb/data/graph/*
 !cstrike/addons/yapb/data/graph/valorant_fracture.graph
 !cstrike/addons/yapb/data/graph/awp_winter_train_station.graph
 !cstrike/addons/yapb/data/graph/gg_death-arena_cs16.graph
-!cstrike/addons/yapb/data/graph/de_svo.graph
 !cstrike/addons/yapb/data/graph/fy_aztecs_xmas.graph
 !cstrike/addons/yapb/data/graph/de_fort_winter.graph
 !cstrike/addons/yapb/data/graph/gauntlet_arena.graph

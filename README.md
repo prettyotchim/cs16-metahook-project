@@ -2,7 +2,7 @@
 
 # Counter-Strike 1.6 — MetaHook Mod
 
-**Modern visuals, skins, bots, game modes, and 37 maps for Steam Counter-Strike 1.6.**
+**Modern visuals, skins, bots, game modes, and 36 maps for Steam Counter-Strike 1.6.**
 
 **English** · [Русский](README.ru.md)
 
@@ -53,7 +53,7 @@ Press **`L`** in-game to open the mod menu. You can switch the **in-game menu la
 - **Custom HUD, Radar & Crosshair** — Clean scoreboard, auto-baked tactical radar, 3D weapon hologram HUD, custom crosshair with follow-recoil & RGB, and CS2-style headshot FX.
 - **Extra Game Modes** — Deathmatch (CSDM), Retake, Escalation, Flying Scoutsman, Snowballs, GunGame, and Zeus x27 tag — plus fun hero abilities (Phase, Push, Teleport, Wall, Recall).
 - **Smarter Bots (1–100 AI)** — Built-in YaPB bots with smooth difficulty control (1–100), anti-camp behavior, and a local dedicated server so bots don't lag your FPS.
-- **37 Maps Included** — 29 main rotation maps (CS:GO, Valorant, winter, and classic maps) + 3 Escalation arenas + 4 Flying Scoutsman maps + `de_dust2_2x2_xmas`.
+- **36 Maps Included** — 28 main rotation maps (CS:GO, Valorant, winter, and classic maps) + 3 Escalation arenas + 4 Flying Scoutsman maps + `de_dust2_2x2_xmas`.
 - **Spectator X-Ray & Demo Recorder** — 3D boxes/skeletons for spectators and automatic POV demo recording with timeline seeking and bookmarks.
 
 ---

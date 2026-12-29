@@ -3724,11 +3724,76 @@ stock BroadcastEndMapVoteWinner(winnerIdx, const mapName[]) {
     }
 }
 
+#define MAP_TYPE_NONE      0
+#define MAP_TYPE_CLASSIC   (1 << 0)
+#define MAP_TYPE_CSS       (1 << 1)
+#define MAP_TYPE_SMALL     (1 << 2)
+#define MAP_TYPE_VALORANT  (1 << 3)
+#define MAP_TYPE_SNOW      (1 << 4)
+
+// Per-map vote weights (integer scale): slightly lower Valorant frequency while
+// strictly keeping at most 1 map per category (incl. hybrid css_*_winter & cs_mansion).
+// With current 28-map pool: P(Valorant in 3-map vote) drops from ~45.9% to ~42.5%,
+// and P(2+ Valorant) drops from ~7.3% to 0%.
+#define ENDVOTE_NORMAL_WEIGHT   100
+#define ENDVOTE_VALORANT_WEIGHT 45
+
+stock GetMapVoteTypeMask(const mapName[]) {
+    new mask = MAP_TYPE_NONE;
+
+    // 1. Classic
+    if (equali(mapName, "de_dust2") ||
+        equali(mapName, "de_mirage") ||
+        equali(mapName, "de_inferno") ||
+        equali(mapName, "de_tuscan") ||
+        equali(mapName, "de_aztec") ||
+        equali(mapName, "de_westwood") ||
+        equali(mapName, "cs_mansion")) {
+        mask |= MAP_TYPE_CLASSIC;
+    }
+
+    // 2. Counter-Strike: Source (CS:S / CS:GO ports)
+    new len = strlen(mapName);
+    if (equali(mapName, "de_ancient_csgo") ||
+        equali(mapName, "de_bank_csgo") ||
+        equali(mapName, "css_", 4) ||
+        (len >= 5 && equali(mapName[len - 5], "_csgo"))) {
+        mask |= MAP_TYPE_CSS;
+    }
+
+    // 3. Small
+    if (equali(mapName, "cs_mansion") ||
+        equali(mapName, "aim_training_outside") ||
+        equali(mapName, "cs_japansion") ||
+        equali(mapName, "gg_death-arena_cs16")) {
+        mask |= MAP_TYPE_SMALL;
+    }
+
+    // 4. Valorant
+    if (containi(mapName, "valorant") != -1) {
+        mask |= MAP_TYPE_VALORANT;
+    }
+
+    // 5. Snow / Winter
+    if (containi(mapName, "winter") != -1 ||
+        containi(mapName, "xmas") != -1 ||
+        containi(mapName, "snow") != -1 ||
+        containi(mapName, "frost") != -1 ||
+        containi(mapName, "ice") != -1 ||
+        containi(mapName, "christmas") != -1) {
+        mask |= MAP_TYPE_SNOW;
+    }
+
+    return mask;
+}
+
 stock PickRandomVoteMaps(outMaps[ENDVOTE_MAX_MAPS][32]) {
     new currentMap[32];
     get_mapname(currentMap, charsmax(currentMap));
 
     new candidates[MAX_MAPS];
+    new candMasks[MAX_MAPS];
+    new bool:candUsed[MAX_MAPS];
     new candCount = 0;
 
     // 1. Gather unique valid maps from rotation pool, excluding current map first
@@ -3746,7 +3811,10 @@ stock PickRandomVoteMaps(outMaps[ENDVOTE_MAX_MAPS][32]) {
             }
         }
         if (!dup) {
-            candidates[candCount++] = i;
+            candidates[candCount] = i;
+            candMasks[candCount] = GetMapVoteTypeMask(g_szVoteMaps[i]);
+            candUsed[candCount] = false;
+            candCount++;
         }
     }
 
@@ -3754,30 +3822,112 @@ stock PickRandomVoteMaps(outMaps[ENDVOTE_MAX_MAPS][32]) {
     if (candCount < ENDVOTE_MAX_MAPS && is_map_valid(currentMap)) {
         for (new i = 0; i < g_iVoteMapsCount; i++) {
             if (equali(g_szVoteMaps[i], currentMap)) {
-                candidates[candCount++] = i;
+                candidates[candCount] = i;
+                candMasks[candCount] = GetMapVoteTypeMask(g_szVoteMaps[i]);
+                candUsed[candCount] = false;
+                candCount++;
                 break;
             }
         }
     }
 
-    // 3. Fisher-Yates shuffle for uniform random choice
-    for (new i = candCount - 1; i > 0; i--) {
-        new j = random_num(0, i);
-        new tmp = candidates[i];
-        candidates[i] = candidates[j];
-        candidates[j] = tmp;
-    }
-
+    // 3. Weighted pick without replacement of map types (max 1 per type, max 1 Valorant)
     new pick = (candCount < ENDVOTE_MAX_MAPS) ? candCount : ENDVOTE_MAX_MAPS;
-    for (new m = 0; m < pick; m++) {
-        copy(outMaps[m], 31, g_szVoteMaps[candidates[m]]);
+    new pickedIdx[ENDVOTE_MAX_MAPS];
+    new pickedCount = 0;
+    new usedTypeMask = MAP_TYPE_NONE;
+    new bool:pickedValorant = false;
+
+    for (new slot = 0; slot < pick; slot++) {
+        new eligIdx[MAX_MAPS];
+        new eligWeight[MAX_MAPS];
+        new eligCount = 0;
+        new totalWeight = 0;
+
+        // Primary pass: respect type bitmask (guarantees max 1 per type & max 1 Valorant)
+        for (new k = 0; k < candCount; k++) {
+            if (candUsed[k])
+                continue;
+            if ((candMasks[k] & usedTypeMask) != 0)
+                continue;
+            if (pickedValorant && (candMasks[k] & MAP_TYPE_VALORANT))
+                continue;
+
+            new w = (candMasks[k] & MAP_TYPE_VALORANT) ? ENDVOTE_VALORANT_WEIGHT : ENDVOTE_NORMAL_WEIGHT;
+            eligIdx[eligCount] = k;
+            eligWeight[eligCount] = w;
+            totalWeight += w;
+            eligCount++;
+        }
+
+        // Fallback pass 1 (only for custom maps.ini with < 3 distinct types):
+        // keep max 1 Valorant if non-Valorant alternatives exist
+        if (eligCount == 0) {
+            for (new k = 0; k < candCount; k++) {
+                if (candUsed[k])
+                    continue;
+                if (pickedValorant && (candMasks[k] & MAP_TYPE_VALORANT))
+                    continue;
+
+                new w = (candMasks[k] & MAP_TYPE_VALORANT) ? ENDVOTE_VALORANT_WEIGHT : ENDVOTE_NORMAL_WEIGHT;
+                eligIdx[eligCount] = k;
+                eligWeight[eligCount] = w;
+                totalWeight += w;
+                eligCount++;
+            }
+        }
+
+        // Fallback pass 2: any remaining unused valid map
+        if (eligCount == 0) {
+            for (new k = 0; k < candCount; k++) {
+                if (candUsed[k])
+                    continue;
+                new w = (candMasks[k] & MAP_TYPE_VALORANT) ? ENDVOTE_VALORANT_WEIGHT : ENDVOTE_NORMAL_WEIGHT;
+                eligIdx[eligCount] = k;
+                eligWeight[eligCount] = w;
+                totalWeight += w;
+                eligCount++;
+            }
+        }
+
+        if (eligCount == 0 || totalWeight <= 0)
+            break;
+
+        new r = random_num(0, totalWeight - 1);
+        new acc = 0;
+        new chosen = eligIdx[eligCount - 1];
+        for (new e = 0; e < eligCount; e++) {
+            acc += eligWeight[e];
+            if (r < acc) {
+                chosen = eligIdx[e];
+                break;
+            }
+        }
+
+        candUsed[chosen] = true;
+        usedTypeMask |= candMasks[chosen];
+        if (candMasks[chosen] & MAP_TYPE_VALORANT)
+            pickedValorant = true;
+        pickedIdx[pickedCount++] = candidates[chosen];
     }
 
-    if (pick == 0) {
-        copy(outMaps[0], 31, is_map_valid(currentMap) ? currentMap : "de_dust2");
-        pick = 1;
+    // 4. Shuffle display order so Valorant / other types appear in unbiased card slots
+    for (new i = pickedCount - 1; i > 0; i--) {
+        new j = random_num(0, i);
+        new tmp = pickedIdx[i];
+        pickedIdx[i] = pickedIdx[j];
+        pickedIdx[j] = tmp;
     }
-    return pick;
+
+    for (new m = 0; m < pickedCount; m++) {
+        copy(outMaps[m], 31, g_szVoteMaps[pickedIdx[m]]);
+    }
+
+    if (pickedCount == 0) {
+        copy(outMaps[0], 31, is_map_valid(currentMap) ? currentMap : "de_dust2");
+        pickedCount = 1;
+    }
+    return pickedCount;
 }
 
 public StartEndMapVote(bool:isPreview) {

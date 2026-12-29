@@ -261,6 +261,7 @@ static bool IsClassicMapName(const std::string& name)
         "de_inferno",
         "de_tuscan",
         "de_aztec",
+        "de_westwood",
         "cs_mansion"
     };
     for (const char* m : kClassicMaps)

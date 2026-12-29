@@ -7,7 +7,7 @@ Dedicated Linux server stack built on **ReHLDS**, **ReGameDLL**, **Metamod-R**, 
 ## Requirements
 - Linux `x86_64` (ARM is not supported).
 - Docker Engine + Docker Compose v2.
-- The `cs16-assets-v1.zip` asset pack extracted into the **repository root** (so `../cstrike/` contains all 37 maps and assets).
+- The `cs16-assets-v1.zip` asset pack extracted into the **repository root** (so `../cstrike/` contains all 36 maps and assets).
 
 ## Quick Start
 ```bash

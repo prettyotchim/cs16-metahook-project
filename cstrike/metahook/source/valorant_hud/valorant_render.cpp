@@ -4525,7 +4525,7 @@ void DrawCS16MapVote(float screenW, float screenH, float curTime)
 		}
 		else
 		{
-			// Classic CS 1.6 olive placeholder for maps without a preview PNG/JPG (e.g. de_svo)
+			// Classic CS 1.6 olive placeholder for maps without a preview PNG/JPG
 			dl->AddRectFilled(ImVec2(imgX0, imgY0), ImVec2(imgX1, imgY1), IM_COL32(44, 52, 39, 255));
 			float midX = (imgX0 + imgX1) * 0.5f;
 			float midY = (imgY0 + imgY1) * 0.5f;
