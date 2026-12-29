@@ -253,6 +253,14 @@ public plugin_precache() {
     // Precache custom player models (human T = asuka, human CT = asuka_white)
     precache_model("models/player/asuka/asuka.mdl");
     precache_model("models/player/asuka_white/asuka_white.mdl");
+
+    // Create missing team spawn entities BEFORE ServerActivate so ReGameDLL indexes them
+    // in its EntityHashTable and counts m_iSpawnPointCount_Terrorist / _CT properly.
+    new bool:bHasT = false, bool:bHasCT = false;
+    if (CheckMapBspSpawns(bHasT, bHasCT) && (!bHasT || !bHasCT)) {
+        LoadCustomSpawnsData();
+        CreateMissingSpawnEntities(bHasT, bHasCT, "precache");
+    }
 }
 
 public plugin_init() {
@@ -2621,7 +2629,140 @@ public EquipPlayer(id) {
 // ----------------------------------------------------
 // МОДУЛЬ: Кастомные Спавны (Custom Spawns)
 // ----------------------------------------------------
-public LoadCustomSpawns() {
+stock bool:CheckMapBspSpawns(&bool:bHasT, &bool:bHasCT) {
+    bHasT = false;
+    bHasCT = false;
+
+    new szMapName[32], szBsp[64];
+    get_mapname(szMapName, charsmax(szMapName));
+    formatex(szBsp, charsmax(szBsp), "maps/%s.bsp", szMapName);
+
+    new fp = fopen(szBsp, "rb", true);
+    if (!fp) {
+        fp = fopen(szBsp, "rb");
+    }
+    if (!fp) {
+        return false;
+    }
+
+    new ver = 0, entOff = 0, entLen = 0;
+    if (!fread(fp, ver, BLOCK_INT) || !fread(fp, entOff, BLOCK_INT) || !fread(fp, entLen, BLOCK_INT)) {
+        fclose(fp);
+        server_print("[CSDM] CheckMapBspSpawns: failed reading header of %s", szBsp);
+        return false;
+    }
+
+    if (ver != 30 || entOff < 12 || entLen <= 0 || entLen > 4 * 1024 * 1024) {
+        fclose(fp);
+        server_print("[CSDM] CheckMapBspSpawns: unexpected BSP header in %s (ver=%d off=%d len=%d)", szBsp, ver, entOff, entLen);
+        return false;
+    }
+
+    if (fseek(fp, entOff, SEEK_SET) != 0) {
+        fclose(fp);
+        return false;
+    }
+
+    new const CHUNK_SIZE = 512;
+    new const OVERLAP = 31;
+    new szBuf[512 + 31 + 1];
+    new overlapLen = 0;
+    new remaining = entLen;
+
+    while (remaining > 0 && !(bHasT && bHasCT)) {
+        new toRead = (remaining < CHUNK_SIZE) ? remaining : CHUNK_SIZE;
+        new nRead = fread_blocks(fp, szBuf[overlapLen], toRead, BLOCK_BYTE);
+        if (nRead <= 0) {
+            break;
+        }
+        remaining -= nRead;
+
+        new total = overlapLen + nRead;
+        for (new i = overlapLen; i < total; i++) {
+            if (szBuf[i] == 0) {
+                szBuf[i] = ' ';
+            } else if (szBuf[i] >= 'A' && szBuf[i] <= 'Z') {
+                szBuf[i] += ('a' - 'A');
+            }
+        }
+        szBuf[total] = 0;
+
+        if (!bHasT && contain(szBuf, "^"info_player_deathmatch^"") != -1) {
+            bHasT = true;
+        }
+        if (!bHasCT && contain(szBuf, "^"info_player_start^"") != -1) {
+            bHasCT = true;
+        }
+
+        if (remaining > 0 && !(bHasT && bHasCT)) {
+            if (total > OVERLAP) {
+                new startIdx = total - OVERLAP;
+                for (new j = 0; j < OVERLAP; j++) {
+                    szBuf[j] = szBuf[startIdx + j];
+                }
+                overlapLen = OVERLAP;
+            } else {
+                overlapLen = total;
+            }
+        }
+    }
+
+    fclose(fp);
+    return true;
+}
+
+stock CreateEngineSpawnEntity(const szClass[], const Float:vRawOrigin[3], const Float:vAngles[3]) {
+    new ent = engfunc(EngFunc_CreateNamedEntity, engfunc(EngFunc_AllocString, szClass));
+    if (!pev_valid(ent)) {
+        return 0;
+    }
+    set_pev(ent, pev_classname, szClass);
+    new Float:vOrigin[3];
+    vOrigin[0] = vRawOrigin[0];
+    vOrigin[1] = vRawOrigin[1];
+    vOrigin[2] = vRawOrigin[2] + 25.0;
+    engfunc(EngFunc_SetOrigin, ent, vOrigin);
+    set_pev(ent, pev_angles, vAngles);
+    dllfunc(DLLFunc_Spawn, ent);
+    return ent;
+}
+
+stock CreateMissingSpawnEntities(bool:bHasT, bool:bHasCT, const szContext[]) {
+    if (g_iSpawnCount <= 0 || (bHasT && bHasCT)) {
+        return;
+    }
+
+    new szMapName[32];
+    get_mapname(szMapName, charsmax(szMapName));
+    new createdT = 0, createdCT = 0;
+
+    if (!bHasT && !bHasCT) {
+        if (g_iSpawnCount == 1) {
+            if (CreateEngineSpawnEntity("info_player_deathmatch", g_fSpawns[0], g_fSpawnAngles[0])) createdT++;
+            if (CreateEngineSpawnEntity("info_player_start", g_fSpawns[0], g_fSpawnAngles[0])) createdCT++;
+        } else {
+            for (new i = 0; i < g_iSpawnCount; i++) {
+                if (i % 2 == 0) {
+                    if (CreateEngineSpawnEntity("info_player_deathmatch", g_fSpawns[i], g_fSpawnAngles[i])) createdT++;
+                } else {
+                    if (CreateEngineSpawnEntity("info_player_start", g_fSpawns[i], g_fSpawnAngles[i])) createdCT++;
+                }
+            }
+        }
+    } else if (!bHasT) {
+        for (new i = 0; i < g_iSpawnCount; i++) {
+            if (CreateEngineSpawnEntity("info_player_deathmatch", g_fSpawns[i], g_fSpawnAngles[i])) createdT++;
+        }
+    } else if (!bHasCT) {
+        for (new i = 0; i < g_iSpawnCount; i++) {
+            if (CreateEngineSpawnEntity("info_player_start", g_fSpawns[i], g_fSpawnAngles[i])) createdCT++;
+        }
+    }
+
+    server_print("[CSDM] Created %d T + %d CT engine spawn entities (%s) for %s", createdT, createdCT, szContext, szMapName);
+}
+
+stock LoadCustomSpawnsData() {
     new szMapName[32], szCfgDir[64], szFile[128];
     get_mapname(szMapName, charsmax(szMapName));
     get_localinfo("amxx_configsdir", szCfgDir, charsmax(szCfgDir));
@@ -2666,40 +2807,24 @@ public LoadCustomSpawns() {
     if (g_iSpawnCount > 0) {
         g_bHasCustomSpawns = true;
         server_print("[CSDM] Loaded %d custom spawns for map %s", g_iSpawnCount, szMapName);
-        new iT = engfunc(EngFunc_FindEntityByString, -1, "classname", "info_player_deathmatch");
-        new iCT = engfunc(EngFunc_FindEntityByString, -1, "classname", "info_player_start");
-        if (iT <= 0 || iCT <= 0) {
-            for (new i = 0; i < g_iSpawnCount; i++) {
-                new szClass[32]; copy(szClass, charsmax(szClass), (i % 2 == 0) ? "info_player_deathmatch" : "info_player_start");
-                new ent = engfunc(EngFunc_CreateNamedEntity, engfunc(EngFunc_AllocString, szClass));
-                if (pev_valid(ent)) {
-                    set_pev(ent, pev_classname, szClass);
-                    new Float:vOrigin[3];
-                    vOrigin[0] = g_fSpawns[i][0];
-                    vOrigin[1] = g_fSpawns[i][1];
-                    vOrigin[2] = g_fSpawns[i][2] + 25.0;
-                    engfunc(EngFunc_SetOrigin, ent, vOrigin);
-                    set_pev(ent, pev_angles, g_fSpawnAngles[i]);
-                    dllfunc(DLLFunc_Spawn, ent);
-                }
-            }
-            server_print("[CSDM] Created dynamic engine spawn entities for ReGameDLL");
+    }
+}
+
+public LoadCustomSpawns() {
+    LoadCustomSpawnsData();
+    if (g_iSpawnCount > 0) {
+        new bool:bHasT = (engfunc(EngFunc_FindEntityByString, -1, "classname", "info_player_deathmatch") > 0);
+        new bool:bHasCT = (engfunc(EngFunc_FindEntityByString, -1, "classname", "info_player_start") > 0);
+        if (!bHasT || !bHasCT) {
+            CreateMissingSpawnEntities(bHasT, bHasCT, "init_fallback");
         }
     }
 }
 
 public Cmd_ReloadSpawns(id) {
-    // Удаляем старые динамические энтити спавнов перед повторным созданием
-    new ent = -1;
-    while ((ent = engfunc(EngFunc_FindEntityByString, ent, "classname", "info_player_deathmatch")) > 0) {
-        engfunc(EngFunc_RemoveEntity, ent);
-    }
-    ent = -1;
-    while ((ent = engfunc(EngFunc_FindEntityByString, ent, "classname", "info_player_start")) > 0) {
-        engfunc(EngFunc_RemoveEntity, ent);
-    }
-    
-    LoadCustomSpawns();
+    // Do not remove engine spawn entities: ReGameDLL tracks them in EntityHashTable
+    // built during ServerActivate, and DoCustomSpawn() reads g_fSpawns[] directly.
+    LoadCustomSpawnsData();
     server_print("[CSDM] Reloaded custom spawns (%d spawns)!", g_iSpawnCount);
     if (id > 0 && is_user_connected(id)) {
         client_print(id, print_chat, "[CSDM] Точки спавна перезагружены в память (%d спавнов)!", g_iSpawnCount);
