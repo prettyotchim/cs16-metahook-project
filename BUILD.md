@@ -1,29 +1,29 @@
-# Сборка плагинов из исходников (BUILD.md)
+# Build Plugins from Source
 
-Для обычной игры пересборка **не требуется** — все готовые `.dll`, `.amxx` и `.so` уже включены в репозиторий.
+Players do **not** need to build anything — all compiled `.dll`, `.amxx`, and `.so` binaries are already included in the repository and in the full release archive.
 
-## 1. Клиентские плагины MetaHookSv (Windows, 32-bit)
+## 1. Client Plugins (MetaHookSv, Windows 32-bit)
 
-### Требования
-- **w64devkit** (GCC `i686-w64-mingw32`, 32-bit), по умолчанию `C:\w64devkit\w64devkit\bin\g++.exe` (можно переопределить переменной окружения `GCC`).
-- **MetaHookSDK** (с поправленным ABI `IPlugins.h`), по умолчанию `C:\MetaHookSDK` (можно переопределить переменной окружения `SDK`).
-- **Python 3** (для некоторых `build.bat` при атомарном копировании).
+### Requirements
+- **w64devkit** (GCC `i686-w64-mingw32`, 32-bit), default path `C:\w64devkit\w64devkit\bin\g++.exe` (override with `%GCC%`).
+- **MetaHookSDK** (with MSVC↔GCC ABI-patched `IPlugins.h`), default path `C:\MetaHookSDK` (override with `%SDK%`).
+- **Python 3** (used by some `build.bat` scripts for atomic copy).
 
-### Как собрать любой плагин
+### Build a plugin
 ```bat
 cd cstrike\metahook\source\master_menu
 build.bat
 ```
-Каждый `build.bat` собирает локально `*_local.dll`, атомарно копирует результат в `cstrike\metahook\plugins\<name>.dll` и вызывает `Unblock-File` (без самоподписанных сертификатов — файлы остаются `NotSigned`).
+Each `build.bat` builds locally into `*_local.dll`, atomically copies the result to `cstrike\metahook\plugins\<name>.dll`, and runs `Unblock-File`. Never sign DLLs with self-signed certificates — they must remain `NotSigned` for Windows 11 Smart App Control.
 
-### Переопределение путей
+### Custom toolchain paths
 ```bat
 set GCC=D:\tools\w64devkit\bin\g++.exe
 set SDK=D:\tools\MetaHookSDK
 build.bat
 ```
 
-## 2. Серверные плагины AMX Mod X (`.sma` → `.amxx`)
+## 2. Server Plugins (AMX Mod X, `.sma` → `.amxx`)
 
 ```bat
 cd cstrike\addons\amxmodx\scripting
@@ -32,7 +32,7 @@ amxxpc.exe csdm_core.sma -o..\plugins\csdm_core.amxx
 amxxpc.exe mode_escalation.sma -o..\plugins\mode_escalation.amxx
 ```
 
-## 3. Проверка зависимостей карт
+## 3. Map Dependency Check
 
 ```powershell
 python tools\bsp_deps.py full --hl "." --mapcycle cstrike\mapcycle.txt

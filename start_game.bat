@@ -38,45 +38,45 @@ if exist "rehlds_server" (
 :MENU
 cls
 echo ================================================================
-echo           Counter-Strike 1.6 MetaHook HD Launcher
+echo           Counter-Strike 1.6 MetaHook Launcher
 echo ================================================================
-echo  Логических ядер CPU: %CORES% ^| Клиент Affinity: 0x%CLI_AFFINITY% ^| Сервер Affinity: 0x%SRV_AFFINITY%
+echo  CPU threads: %CORES% ^| Client Affinity: 0x%CLI_AFFINITY% ^| Server Affinity: 0x%SRV_AFFINITY%
 echo ----------------------------------------------------------------
-echo  [1] Одиночная игра с ботами (Локальный ReHLDS 27016 + MetaHookSv)
-echo  [2] Подключение к серверу друга (+connect IP:Port)
-echo  [3] Главное меню (только клиент)
-echo  [4] Выход
+echo  [1] Play solo with bots (Local ReHLDS 27016 + MetaHook)
+echo  [2] Join a friend's server (+connect IP:Port)
+echo  [3] Open main menu (client only)
+echo  [4] Exit
 echo ----------------------------------------------------------------
 set "MODE="
-set /p MODE="Выберите режим [1-4] (по умолчанию 1): "
+set /p MODE="Choose mode [1-4] (default 1): "
 if "!MODE!"=="" set "MODE=1"
 
 if "!MODE!"=="1" goto MODE_LOCAL
 if "!MODE!"=="2" goto MODE_FRIEND
 if "!MODE!"=="3" goto MODE_MENU
 if "!MODE!"=="4" goto EXIT
-echo Неверный выбор, попробуйте снова.
+echo Invalid choice, please try again.
 timeout /t 2 >nul
 goto MENU
 
 :MODE_LOCAL
 echo.
-echo [Режим 1] Запуск одиночной игры в 2 процесса...
-echo [1/4] Очистка зависших процессов...
+echo [Mode 1] Starting solo game (server + client)...
+echo [1/4] Cleaning up old processes...
 taskkill /F /IM hlds.exe /IM metahook.exe /IM hl.exe >nul 2>&1
 
-echo [2/4] Запуск локального сервера ReHLDS на порту 27016...
+echo [2/4] Starting local ReHLDS server on port 27016...
 start "ReHLDS Dedicated Server" /D "%~dp0rehlds_server" /AFFINITY %SRV_AFFINITY% /ABOVENORMAL "%~dp0rehlds_server\hlds.exe" -game cstrike -console -noipx -insecure +ip 0.0.0.0 +port 27016 +maxplayers 20 +map de_dust2 +sys_ticrate 1000 +sv_rehlds_stringcmdrate_max_burst 5000 +sv_rehlds_stringcmdrate_max_avg 2000 +sv_rehlds_stringcmdrate_burst_punish -1 +sv_rehlds_stringcmdrate_avg_punish -1 +sv_rehlds_movecmdrate_max_burst 5000 +sv_rehlds_movecmdrate_max_avg 2000 +sv_rehlds_movecmdrate_burst_punish -1 +sv_rehlds_movecmdrate_avg_punish -1
 
-echo [3/4] Ожидание инициализации сокета сервера (3.5 сек)...
+echo [3/4] Waiting for server to start (4 sec)...
 timeout /t 4 /nobreak >nul
 
-echo [4/4] Запуск клиента MetaHookSv...
+echo [4/4] Starting MetaHook client...
 start "MetaHook CS 1.6" /D "%~dp0" /AFFINITY %CLI_AFFINITY% /HIGH "%~dp0metahook.exe" -insecure -game cstrike +connect 127.0.0.1:27016
 
 echo.
-echo >>> Игра запущена. Сервер работает в фоновом режиме.
-echo >>> Не закрывайте это окно до завершения игры.
+echo ^>^>^> Game launched. Local server is running in the background.
+echo ^>^>^> Keep this window open while playing (it stops the server when you exit).
 echo.
 
 :WAIT_CLIENT_START
@@ -100,9 +100,9 @@ tasklist /FI "IMAGENAME eq metahook.exe" 2>nul | findstr /I "metahook.exe" >nul
 if not errorlevel 1 goto GAME_RUNNING
 
 :CLEANUP
-echo [Очистка] Игра закрыта. Остановка фонового сервера ReHLDS...
+echo [Cleanup] Game closed. Stopping background ReHLDS server...
 taskkill /F /IM hlds.exe >nul 2>&1
-echo [Завершено] Все процессы остановлены.
+echo [Done] All processes stopped.
 timeout /t 2 >nul
 exit /b 0
 
@@ -119,21 +119,21 @@ if exist "server_ip.txt" (
 )
 echo.
 set "TARGET_IP="
-set /p TARGET_IP="Введите IP:Port сервера друга [по умолчанию !SAVED_IP!]: "
+set /p TARGET_IP="Enter friend's server IP:Port [default !SAVED_IP!]: "
 if "!TARGET_IP!"=="" set "TARGET_IP=!SAVED_IP!"
 if defined TARGET_IP (
     > "server_ip.txt" echo(!TARGET_IP!
 )
 
 echo.
-echo [Режим 2] Подключение к !TARGET_IP!...
+echo [Mode 2] Connecting to !TARGET_IP!...
 taskkill /F /IM metahook.exe /IM hl.exe >nul 2>&1
 start "MetaHook CS 1.6" /D "%~dp0" /AFFINITY %CLI_AFFINITY% /HIGH "%~dp0metahook.exe" -insecure -game cstrike +connect !TARGET_IP!
 exit /b 0
 
 :MODE_MENU
 echo.
-echo [Режим 3] Запуск клиента (Главное меню)...
+echo [Mode 3] Starting client (Main Menu)...
 taskkill /F /IM metahook.exe /IM hl.exe >nul 2>&1
 start "MetaHook CS 1.6" /D "%~dp0" /AFFINITY %CLI_AFFINITY% /HIGH "%~dp0metahook.exe" -insecure -game cstrike
 exit /b 0

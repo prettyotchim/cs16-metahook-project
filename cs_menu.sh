@@ -121,13 +121,13 @@ try_zenity() {
     command -v zenity >/dev/null 2>&1 || return 2
     err_file="$TMP_WORK_DIR/cs_menu_zenity_$$.err"
     MODE_OUT=$(run_host_dialog zenity --list \
-        --title="Counter-Strike 1.6 MetaHook HD" \
-        --text="Выберите режим запуска:" \
-        --radiolist --column="" --column="Код" --column="Режим" \
-        TRUE "1" "1. Одиночная игра с ботами (Локальный ReHLDS 27016 + MetaHookSv)" \
-        FALSE "2" "2. Подключение к серверу друга (+connect IP:Port)" \
-        FALSE "3" "3. Главное меню (только клиент)" \
-        FALSE "4" "4. Выход" \
+        --title="Counter-Strike 1.6 MetaHook" \
+        --text="Choose launch mode:" \
+        --radiolist --column="" --column="Code" --column="Mode" \
+        TRUE "1" "1. Play solo with bots (Local ReHLDS 27016 + MetaHook)" \
+        FALSE "2" "2. Join a friend's server (+connect IP:Port)" \
+        FALSE "3" "3. Open main menu (client only)" \
+        FALSE "4" "4. Exit" \
         --hide-column=2 --print-column=2 --height=310 --width=580 2>"$err_file")
     rc=$?
 
@@ -144,8 +144,8 @@ try_zenity() {
                 ;;
             2)
                 IP_OUT=$(run_host_dialog zenity --entry \
-                    --title="Подключение к серверу друга" \
-                    --text="Введите IP:порт сервера друга:" \
+                    --title="Join a friend's server" \
+                    --text="Enter server IP:Port:" \
                     --entry-text="$DEFAULT_IP" 2>"$err_file")
                 ip_rc=$?
                 if [ "$ip_rc" -eq 0 ]; then
@@ -179,12 +179,12 @@ try_zenity() {
 try_kdialog() {
     command -v kdialog >/dev/null 2>&1 || return 2
     err_file="$TMP_WORK_DIR/cs_menu_kdialog_$$.err"
-    MODE_OUT=$(run_host_dialog kdialog --title "Counter-Strike 1.6 MetaHook HD" \
-        --radiolist "Выберите режим запуска:" \
-        "1" "1. Одиночная игра с ботами (Локальный ReHLDS 27016 + MetaHookSv)" on \
-        "2" "2. Подключение к серверу друга (+connect IP:Port)" off \
-        "3" "3. Главное меню (только клиент)" off \
-        "4" "4. Выход" off 2>"$err_file")
+    MODE_OUT=$(run_host_dialog kdialog --title "Counter-Strike 1.6 MetaHook" \
+        --radiolist "Choose launch mode:" \
+        "1" "1. Play solo with bots (Local ReHLDS 27016 + MetaHook)" on \
+        "2" "2. Join a friend's server (+connect IP:Port)" off \
+        "3" "3. Open main menu (client only)" off \
+        "4" "4. Exit" off 2>"$err_file")
     rc=$?
 
     if [ "$rc" -eq 0 ]; then
@@ -199,8 +199,8 @@ try_kdialog() {
                 return 10
                 ;;
             2)
-                IP_OUT=$(run_host_dialog kdialog --title "Подключение к серверу друга" \
-                    --inputbox "Введите IP:порт сервера друга:" "$DEFAULT_IP" 2>"$err_file")
+                IP_OUT=$(run_host_dialog kdialog --title "Join a friend's server" \
+                    --inputbox "Enter server IP:Port:" "$DEFAULT_IP" 2>"$err_file")
                 ip_rc=$?
                 if [ "$ip_rc" -eq 0 ]; then
                     rm -f "$err_file"
@@ -234,13 +234,13 @@ try_yad() {
     command -v yad >/dev/null 2>&1 || return 2
     err_file="$TMP_WORK_DIR/cs_menu_yad_$$.err"
     MODE_OUT=$(run_host_dialog yad --list \
-        --title="Counter-Strike 1.6 MetaHook HD" \
-        --text="Выберите режим запуска:" \
-        --radiolist --column="":RD --column="Код" --column="Режим" \
-        TRUE "1" "1. Одиночная игра с ботами (Локальный ReHLDS 27016 + MetaHookSv)" \
-        FALSE "2" "2. Подключение к серверу друга (+connect IP:Port)" \
-        FALSE "3" "3. Главное меню (только клиент)" \
-        FALSE "4" "4. Выход" \
+        --title="Counter-Strike 1.6 MetaHook" \
+        --text="Choose launch mode:" \
+        --radiolist --column="":RD --column="Code" --column="Mode" \
+        TRUE "1" "1. Play solo with bots (Local ReHLDS 27016 + MetaHook)" \
+        FALSE "2" "2. Join a friend's server (+connect IP:Port)" \
+        FALSE "3" "3. Open main menu (client only)" \
+        FALSE "4" "4. Exit" \
         --hide-column=2 --print-column=2 --separator="" --height=310 --width=580 2>"$err_file")
     rc=$?
 
@@ -257,8 +257,8 @@ try_yad() {
                 ;;
             2)
                 IP_OUT=$(run_host_dialog yad --entry \
-                    --title="Подключение к серверу друга" \
-                    --text="Введите IP:порт сервера друга:" \
+                    --title="Join a friend's server" \
+                    --text="Enter server IP:Port:" \
                     --entry-text="$DEFAULT_IP" 2>"$err_file")
                 ip_rc=$?
                 if [ "$ip_rc" -eq 0 ]; then

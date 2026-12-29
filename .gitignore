@@ -9,7 +9,10 @@
 
 # Root documentation, launchers, scripts & templates
 !README.md
+!README.ru.md
 !BUILD.md
+!docs/
+!docs/**
 !install_windows.bat
 !install_windows.ps1
 !run_game.vbs
