@@ -269,6 +269,7 @@ extern cvar_t *vh_menu_key;
 extern cvar_t *vh_debug;
 extern cvar_t *vh_scoreboard;
 extern cvar_t *vh_dm_topbar;
+extern cvar_t *vh_dm_topbar_alpha;
 extern cvar_t *vh_dm_timer;
 extern cvar_t *vh_endscreen;
 extern cvar_t *mm_lang;

@@ -2506,9 +2506,9 @@ static void ComputeRadarGeometry(float screenW, float screenH, float hudScale, f
 		}
 		if (cnt > 10) cnt = 10;
 		if (cnt < 2) cnt = 2;
-		float bw = (float)cnt * 44.0f * hudScale + (float)(cnt - 1) * 6.0f * hudScale + 44.0f * hudScale;
-		barLeftX = screenW * 0.5f - bw * 0.5f - 19.0f * hudScale;
-		barBottomY = ((vh_dm_timer && vh_dm_timer->value > 0.0f) ? 111.0f : 82.0f) * hudScale;
+		float bw = (float)cnt * 44.0f * hudScale + (float)(cnt - 1) * 4.0f * hudScale + 18.0f * hudScale;
+		barLeftX = screenW * 0.5f - bw * 0.5f;
+		barBottomY = ((vh_dm_timer && vh_dm_timer->value > 0.0f) ? 101.0f : 79.0f) * hudScale;
 	}
 	else
 	{

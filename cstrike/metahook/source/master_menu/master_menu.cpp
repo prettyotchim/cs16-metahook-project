@@ -987,6 +987,7 @@ static const CVarConfigDef s_CVarConfigTable[] = {
     { "Interface", "killfeed_max", "vh_killfeed_max", "5" },
     { "Interface", "scoreboard", "vh_scoreboard", "1" },
     { "Interface", "dm_topbar", "vh_dm_topbar", "1" },
+    { "Interface", "dm_topbar_alpha", "vh_dm_topbar_alpha", "0.85" },
     { "Interface", "dm_timer", "vh_dm_timer", "1" },
     { "Interface", "menu_key", "vh_menu_key", "0" },
     { "Interface", "holo_enable", "vh_holo_enable", "1" },
@@ -4268,6 +4269,7 @@ static void SyncCrosshairCfg(void)
     fprintf(fp, "vh_scale %s\n", GetCVarValueSafe("vh_scale", "1.0"));
     fprintf(fp, "vh_scoreboard %s\n", GetCVarValueSafe("vh_scoreboard", "1"));
     fprintf(fp, "vh_dm_topbar %s\n", GetCVarValueSafe("vh_dm_topbar", "1"));
+    fprintf(fp, "vh_dm_topbar_alpha %s\n", GetCVarValueSafe("vh_dm_topbar_alpha", "0.85"));
     fprintf(fp, "vh_dm_timer %s\n", GetCVarValueSafe("vh_dm_timer", "1"));
     fprintf(fp, "vh_accent_r %s\n", GetCVarValueSafe("vh_accent_r", "0"));
     fprintf(fp, "vh_accent_g %s\n", GetCVarValueSafe("vh_accent_g", "245"));

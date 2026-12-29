@@ -186,6 +186,16 @@ static void DrawSubtab_HudAndHologram(float scale)
             }
             ImGui::PopStyleVar();
             (void)halfW;
+
+            if (GetCVarBool("vh_dm_topbar", true))
+            {
+                DrawInterfaceDivider(scale);
+                int dmAlphaPct = (int)roundf(GetCVarFloat("vh_dm_topbar_alpha", 0.85f) * 100.0f);
+                if (dmAlphaPct < 15) dmAlphaPct = 15;
+                if (dmAlphaPct > 100) dmAlphaPct = 100;
+                if (Tac_SliderInt(Loc("Прозрачность полосы DM", "DM Bar Opacity"), &dmAlphaPct, 15, 100, "%d%%"))
+                    SetCVarFloat("vh_dm_topbar_alpha", (float)dmAlphaPct / 100.0f);
+            }
         }
         Tac_EndModuleCard();
 

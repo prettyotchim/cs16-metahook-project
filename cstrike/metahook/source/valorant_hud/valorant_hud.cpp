@@ -68,6 +68,7 @@ cvar_t *vh_menu_key = NULL;
 cvar_t *vh_debug = NULL;
 cvar_t *vh_scoreboard = NULL;
 cvar_t *vh_dm_topbar = NULL;
+cvar_t *vh_dm_topbar_alpha = NULL;
 cvar_t *vh_dm_timer = NULL;
 
 bool g_bSideMenuOpen = false;
@@ -1842,6 +1843,7 @@ void ValorantHUD_Init(void)
 	vh_combatreport_show_enemy_hp = RegisterCVar("vh_combatreport_show_enemy_hp", "1", FCVAR_ARCHIVE);
 	vh_scoreboard = RegisterCVar("vh_scoreboard", "1", FCVAR_ARCHIVE);
 	vh_dm_topbar = RegisterCVar("vh_dm_topbar", "1", FCVAR_ARCHIVE);
+	vh_dm_topbar_alpha = RegisterCVar("vh_dm_topbar_alpha", "0.85", FCVAR_ARCHIVE);
 	vh_dm_timer = RegisterCVar("vh_dm_timer", "1", FCVAR_ARCHIVE);
 	vh_endscreen = RegisterCVar("vh_endscreen", "1", FCVAR_ARCHIVE);
 	mm_lang = RegisterCVar("mm_lang", "0", 0);
@@ -1987,6 +1989,7 @@ void ValorantHUD_SaveConfig(void)
 	if (vh_combatreport_time) fprintf(f, "vh_combatreport_time %.1f\n", vh_combatreport_time->value);
 	if (vh_combatreport_pos_y) fprintf(f, "vh_combatreport_pos_y %.0f\n", vh_combatreport_pos_y->value);
 	if (vh_scoreboard) fprintf(f, "vh_scoreboard %d\n", (int)vh_scoreboard->value);
+	if (vh_dm_topbar_alpha) fprintf(f, "vh_dm_topbar_alpha %.2f\n", vh_dm_topbar_alpha->value);
 	if (vh_holo_enable) fprintf(f, "vh_holo_enable %d\n", (int)vh_holo_enable->value);
 	if (vh_holo_hide_bottom) fprintf(f, "vh_holo_hide_bottom %d\n", (int)vh_holo_hide_bottom->value);
 	if (vh_holo_depth_test) fprintf(f, "vh_holo_depth_test %d\n", (int)vh_holo_depth_test->value);
