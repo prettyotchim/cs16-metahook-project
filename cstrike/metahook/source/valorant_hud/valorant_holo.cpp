@@ -2118,21 +2118,19 @@ extern "C" __declspec(dllexport) void ValorantHolo_Render3D(void)
 
 	GLint prevProg = 0, prevActiveTex = GL_TEXTURE0, prevTex = 0, prevMatrixMode = GL_MODELVIEW;
 	GLint prevArrayBuf = 0, prevElemBuf = 0;
-	GLint prevViewport[4] = { 0 };
-	GLdouble prevDepthRange[2] = { 0.0, 1.0 };
 
 	glGetIntegerv(GL_CURRENT_PROGRAM, &prevProg);
 	glGetIntegerv(GL_ACTIVE_TEXTURE, &prevActiveTex);
 	glGetIntegerv(GL_MATRIX_MODE, &prevMatrixMode);
-	glGetIntegerv(GL_VIEWPORT, prevViewport);
-	glGetDoublev(GL_DEPTH_RANGE, prevDepthRange);
 	if (pfnBindBuffer)
 	{
 		glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &prevArrayBuf);
 		glGetIntegerv(GL_ELEMENT_ARRAY_BUFFER_BINDING, &prevElemBuf);
 	}
 
-	glPushAttrib(GL_ENABLE_BIT | GL_DEPTH_BUFFER_BIT | GL_COLOR_BUFFER_BIT | GL_TEXTURE_BIT | GL_POLYGON_BIT | GL_CURRENT_BIT);
+	// Include GL_VIEWPORT_BIT so glPopAttrib restores viewport & depth range directly
+	// inside the driver without re-entering world_mod's Hook_glViewport.
+	glPushAttrib(GL_ENABLE_BIT | GL_DEPTH_BUFFER_BIT | GL_COLOR_BUFFER_BIT | GL_TEXTURE_BIT | GL_POLYGON_BIT | GL_CURRENT_BIT | GL_VIEWPORT_BIT);
 
 	if (pfnUseProgram && prevProg != 0)
 		pfnUseProgram(0);
@@ -2145,7 +2143,9 @@ extern "C" __declspec(dllexport) void ValorantHolo_Render3D(void)
 	}
 	glGetIntegerv(GL_TEXTURE_BINDING_2D, &prevTex);
 
-	glViewport(s_HoloFrame.viewport[0], s_HoloFrame.viewport[1], s_HoloFrame.viewport[2], s_HoloFrame.viewport[3]);
+	// Keep the live viewport (never re-apply s_HoloFrame.viewport through Hook_glViewport,
+	// which would double-scale scaled Scene FBO coordinates or apply a stale viewport on toggle).
+	// Restore only the viewmodel depth range [0, 0.3] since GoldSrc resets it after R_DrawViewModel.
 	glDepthRange(s_HoloFrame.depthRange[0], s_HoloFrame.depthRange[1]);
 
 	glMatrixMode(GL_PROJECTION);
@@ -2199,8 +2199,6 @@ extern "C" __declspec(dllexport) void ValorantHolo_Render3D(void)
 	glPopMatrix();
 	glPopAttrib();
 
-	glDepthRange(prevDepthRange[0], prevDepthRange[1]);
-	glViewport(prevViewport[0], prevViewport[1], prevViewport[2], prevViewport[3]);
 	glMatrixMode(prevMatrixMode);
 	if (pfnBindBuffer)
 	{

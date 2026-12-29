@@ -426,7 +426,8 @@ static void APIENTRY Hook_glViewport(GLint x, GLint y, GLsizei width, GLsizei he
     {
         GLint drawFbo = 0;
         glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &drawFbo);
-        if ((GLuint)drawFbo == g_uiSceneFBO)
+        if ((GLuint)drawFbo == g_uiSceneFBO &&
+            !(x == 0 && y == 0 && width == g_iSceneW && height == g_iSceneH))
         {
             float sx = (float)g_iSceneW / (float)g_iNativeScreenW;
             float sy = (float)g_iSceneH / (float)g_iNativeScreenH;

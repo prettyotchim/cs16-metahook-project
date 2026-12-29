@@ -1392,7 +1392,7 @@ static void Hook_R_DrawViewModel(void)
         }
     }
 
-    if (g_Settings.master_enable && g_Settings.viewmodel_exclude && WorldShader_IsSceneActive())
+    if (g_Settings.viewmodel_exclude && WorldShader_IsSceneActive())
     {
         int w = (nativeW > 64) ? nativeW : WorldShader_GetSceneWidth();
         int h = (nativeH > 64) ? nativeH : WorldShader_GetSceneHeight();
