@@ -5,7 +5,7 @@
 #include <cstrike>
 
 #define PLUGIN  "CS2 Headshot Impact"
-#define VERSION "1.0"
+#define VERSION "2.0"
 #define AUTHOR  "Antigravity"
 
 // Per-victim pending headshot hit captured during Ham_TraceAttack_Post
@@ -15,19 +15,17 @@ new Float:g_vPendPos[33][3];
 new Float:g_vPendDir[33][3];
 new bool:g_bPendHelmet[33];
 new g_iPendWeapon[33];
-new Float:g_flPendRawDmg[33];
 
 // Pre-damage snapshot captured in Ham_TakeDamage_Pre (before armor/HP drop)
 new Float:g_flPreHp[33];
 new CsArmorType:g_iPreArmorType[33];
 new bool:g_bHasPreSnap[33];
 
-// Last kill headshot direction saved for Event_DeathMsg knockback boost
+// Last kill headshot direction saved for Event_DeathMsg knockback
 new Float:g_flKillDirTime[33];
 new Float:g_vKillDir[33][3];
 new g_iKillWeapon[33];
 new g_iKillAttacker[33];
-new bool:g_bKillSentHsh[33];
 new Float:g_flLastSentHshTime[33];
 new g_iLastSentHshAttacker[33];
 
@@ -37,34 +35,20 @@ new g_iNumBloodDecals = 0;
 
 // CVars
 new g_pCvarEnable;
-new g_pCvarMode;
-new g_pCvarKnockback;
-new g_pCvarKbForce;
-new g_pCvarKbUp;
 new g_pCvarWallDecal;
-new g_pCvarSuppressValHs;
 
-// Optional csdm_core pointers (clean CS2 mode toggles Valorant sounds + ScreenFade cleanly)
-new g_pCvarCsdmHsSound;
+// Optional csdm_core pointer (suppresses legacy Valorant sounds + ScreenFade while enabled)
 new g_pCvarCsdmCleanKill;
 
 public plugin_init()
 {
     register_plugin(PLUGIN, VERSION, AUTHOR);
 
-    g_pCvarEnable        = register_cvar("cs2_hs_enable", "1");
-    g_pCvarMode          = register_cvar("cs2_hs_mode", "0");
-    g_pCvarKnockback     = register_cvar("cs2_hs_knockback", "1");
-    g_pCvarKbForce       = register_cvar("cs2_hs_kb_force", "580");
-    g_pCvarKbUp          = register_cvar("cs2_hs_kb_up", "235");
-    g_pCvarWallDecal     = register_cvar("cs2_hs_wall_decal", "1");
-    g_pCvarSuppressValHs = register_cvar("cs2_hs_suppress_val_sound", "0");
+    g_pCvarEnable    = register_cvar("cs2_hs_enable", "1");
+    g_pCvarWallDecal = register_cvar("cs2_hs_wall_decal", "1");
 
-    // Client-callable control commands (no admin kick/errors for local/listen/ReHLDS hosts)
-    register_concmd("cs2_hs_set_mode", "Cmd_SetMode");
-    register_concmd("cs2_hs_set_kb", "Cmd_SetKb");
+    register_concmd("cs2_hs_set_enable", "Cmd_SetEnable");
     register_concmd("cs2_hs_set_decal", "Cmd_SetDecal");
-    register_concmd("cs2_hs_set_val_snd", "Cmd_SetValSound");
 
     RegisterHam(Ham_TraceAttack, "player", "OnPlayerTraceAttack_Post", 1);
     RegisterHam(Ham_TakeDamage,  "player", "OnPlayerTakeDamage_Pre",   0);
@@ -77,15 +61,10 @@ public plugin_init()
 
 public plugin_cfg()
 {
-    g_pCvarCsdmHsSound = get_cvar_pointer("csdm_hs_sound");
     g_pCvarCsdmCleanKill = get_cvar_pointer("csdm_cs2_clean_kill");
-    if (get_pcvar_num(g_pCvarSuppressValHs) && g_pCvarCsdmHsSound)
-    {
-        set_pcvar_num(g_pCvarCsdmHsSound, 0);
-    }
     if (g_pCvarCsdmCleanKill)
     {
-        set_pcvar_num(g_pCvarCsdmCleanKill, get_pcvar_num(g_pCvarMode) ? 1 : 0);
+        set_pcvar_num(g_pCvarCsdmCleanKill, get_pcvar_num(g_pCvarEnable) ? 1 : 0);
     }
 }
 
@@ -95,7 +74,6 @@ public client_disconnected(id)
     g_flPendTime[id] = 0.0;
     g_bHasPreSnap[id] = false;
     g_flKillDirTime[id] = 0.0;
-    g_bKillSentHsh[id] = false;
     g_flLastSentHshTime[id] = 0.0;
     g_iLastSentHshAttacker[id] = 0;
 }
@@ -116,41 +94,21 @@ stock CacheBloodDecals()
     }
 }
 
-public Cmd_SetMode(id)
+public Cmd_SetEnable(id)
 {
     if (read_argc() < 2)
         return PLUGIN_HANDLED;
 
     new szArg[8];
     read_argv(1, szArg, charsmax(szArg));
-    new mode = clamp(str_to_num(szArg), 0, 1);
-    set_pcvar_num(g_pCvarMode, mode);
+    new en = clamp(str_to_num(szArg), 0, 1);
+    set_pcvar_num(g_pCvarEnable, en);
 
     if (!g_pCvarCsdmCleanKill)
         g_pCvarCsdmCleanKill = get_cvar_pointer("csdm_cs2_clean_kill");
     if (g_pCvarCsdmCleanKill)
-        set_pcvar_num(g_pCvarCsdmCleanKill, mode ? 1 : 0);
+        set_pcvar_num(g_pCvarCsdmCleanKill, en);
 
-    return PLUGIN_HANDLED;
-}
-
-public Cmd_SetKb(id)
-{
-    if (read_argc() < 2)
-        return PLUGIN_HANDLED;
-
-    new szArg[16];
-    read_argv(1, szArg, charsmax(szArg));
-    new Float:val = floatclamp(str_to_float(szArg), 0.0, 1200.0);
-    if (val <= 1.0)
-    {
-        set_pcvar_num(g_pCvarKnockback, 0);
-    }
-    else
-    {
-        set_pcvar_num(g_pCvarKnockback, 1);
-        set_pcvar_float(g_pCvarKbForce, val);
-    }
     return PLUGIN_HANDLED;
 }
 
@@ -162,22 +120,6 @@ public Cmd_SetDecal(id)
     new szArg[8];
     read_argv(1, szArg, charsmax(szArg));
     set_pcvar_num(g_pCvarWallDecal, clamp(str_to_num(szArg), 0, 1));
-    return PLUGIN_HANDLED;
-}
-
-public Cmd_SetValSound(id)
-{
-    if (read_argc() < 2)
-        return PLUGIN_HANDLED;
-
-    new szArg[8];
-    read_argv(1, szArg, charsmax(szArg));
-    new on = clamp(str_to_num(szArg), 0, 1);
-    if (!g_pCvarCsdmHsSound)
-        g_pCvarCsdmHsSound = get_cvar_pointer("csdm_hs_sound");
-    if (g_pCvarCsdmHsSound)
-        set_pcvar_num(g_pCvarCsdmHsSound, on);
-    set_pcvar_num(g_pCvarSuppressValHs, on ? 0 : 1);
     return PLUGIN_HANDLED;
 }
 
@@ -276,11 +218,9 @@ stock SpawnWallExitBloodDecal(victim, const Float:vHitPos[3], const Float:vDir[3
     free_tr2(tr);
 }
 
+// Restrained grounded directional impulse scaled by CS2 phys_headshotscale (1.3)
 stock ApplyHeadshotKnockback(victim, attacker, const Float:vDir[3], wpn)
 {
-    new mode = get_pcvar_num(g_pCvarMode);
-    if (mode == 0 && !get_pcvar_num(g_pCvarKnockback))
-        return;
     if (victim < 1 || victim > 32 || !is_user_connected(victim))
         return;
 
@@ -302,44 +242,11 @@ stock ApplyHeadshotKnockback(victim, attacker, const Float:vDir[3], wpn)
     dx /= len;
     dy /= len;
 
-    // Mode 1 (CS2 Authentic): suppress arcade upward launch from PushCorpse / legacy mode;
-    // keep only a grounded, restrained impulse scaled by phys_headshotscale (1.3).
-    if (mode == 1)
-    {
-        new Float:cs2Force = 120.0 * 1.3 * GetWeaponKbMultiplier(wpn);
-        new Float:vVel2[3];
-        vVel2[0] = dx * cs2Force;
-        vVel2[1] = dy * cs2Force;
-        vVel2[2] = 0.0;
-        set_pev(victim, pev_velocity, vVel2);
-        return;
-    }
-
-    new Float:baseForce = get_pcvar_float(g_pCvarKbForce);
-    if (baseForce <= 0.0) baseForce = 580.0;
-    new Float:force = baseForce * GetWeaponKbMultiplier(wpn);
-
-    new Float:upVel = get_pcvar_float(g_pCvarKbUp);
-    if (upVel < 0.0) upVel = 235.0;
-    // Slight weapon-scaled upward lift so heavy shots launch more dramatically
-    upVel *= floatclamp(GetWeaponKbMultiplier(wpn) * 0.90, 0.85, 1.35);
-
+    new Float:cs2Force = 120.0 * 1.3 * GetWeaponKbMultiplier(wpn);
     new Float:vVel[3];
-    vVel[0] = dx * force;
-    vVel[1] = dy * force;
-    vVel[2] = upVel;
-
-    // Slight lift off ground + clear FL_ONGROUND so GoldSrc doesn't swallow the impulse in ground friction
-    new flags = pev(victim, pev_flags);
-    if (flags & FL_ONGROUND)
-    {
-        new Float:vOrg[3];
-        pev(victim, pev_origin, vOrg);
-        vOrg[2] += 2.0;
-        engfunc(EngFunc_SetOrigin, victim, vOrg);
-        set_pev(victim, pev_flags, flags & ~FL_ONGROUND);
-    }
-    set_pev(victim, pev_movetype, MOVETYPE_TOSS);
+    vVel[0] = dx * cs2Force;
+    vVel[1] = dy * cs2Force;
+    vVel[2] = 0.0;
     set_pev(victim, pev_velocity, vVel);
 }
 
@@ -366,7 +273,6 @@ public OnPlayerTraceAttack_Post(victim, attacker, Float:damage, Float:direction[
     new Float:vHitPos[3];
     get_tr2(tr, TR_vecEndPos, vHitPos);
 
-    // Normalize bullet direction defensively
     new Float:vNormDir[3];
     vNormDir[0] = direction[0];
     vNormDir[1] = direction[1];
@@ -389,7 +295,6 @@ public OnPlayerTraceAttack_Post(victim, attacker, Float:damage, Float:direction[
     g_vPendDir[victim][2] = vNormDir[2];
     g_bPendHelmet[victim] = hasHelmet;
     g_iPendWeapon[victim] = is_user_alive(attacker) ? get_user_weapon(attacker) : 0;
-    g_flPendRawDmg[victim] = damage;
 
     return HAM_IGNORED;
 }
@@ -432,7 +337,6 @@ public OnPlayerTakeDamage_Post(victim, inflictor, attacker, Float:damage, damage
     new iDmg = floatround(g_flPreHp[victim] - postHp);
     if (iDmg <= 0 && postHp > 0.0)
     {
-        // Protected / friendly fire blocked / zero actual damage
         g_iPendAttacker[victim] = 0;
         return HAM_IGNORED;
     }
@@ -443,7 +347,6 @@ public OnPlayerTakeDamage_Post(victim, inflictor, attacker, Float:damage, damage
     new bool:hasHelmet = g_bPendHelmet[victim] || (g_iPreArmorType[victim] == CS_ARMOR_VESTHELM);
     new wpn = g_iPendWeapon[victim];
 
-    // Save kill info for knockback & DeathMsg guard
     if (isKill)
     {
         g_flKillDirTime[victim] = now;
@@ -452,7 +355,6 @@ public OnPlayerTakeDamage_Post(victim, inflictor, attacker, Float:damage, damage
         g_vKillDir[victim][2] = g_vPendDir[victim][2];
         g_iKillWeapon[victim] = wpn;
         g_iKillAttacker[victim] = attacker;
-        g_bKillSentHsh[victim] = true;
     }
 
     SendHeadshotPacket(attacker, victim, isKill, hasHelmet, iDmg, wpn, g_vPendPos[victim], g_vPendDir[victim]);
@@ -491,7 +393,7 @@ public Event_DeathMsg()
 
     new Float:now = get_gametime();
 
-    // Re-apply CS2 headshot knockback after csdm_core PushCorpse so bodies launch cleanly along bullet vector
+    // Override csdm_core PushCorpse with restrained CS2 grounded impulse
     if ((now - g_flKillDirTime[victim]) <= 0.08)
     {
         ApplyHeadshotKnockback(victim, killer, g_vKillDir[victim], g_iKillWeapon[victim]);
@@ -529,5 +431,4 @@ public Event_DeathMsg()
             SendHeadshotPacket(killer, victim, true, hasHelm, 100, is_user_alive(killer) ? get_user_weapon(killer) : 0, vOrg, vDir);
         }
     }
-    g_bKillSentHsh[victim] = false;
 }

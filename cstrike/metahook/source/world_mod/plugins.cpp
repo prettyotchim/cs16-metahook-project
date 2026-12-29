@@ -26,15 +26,6 @@ static int (*g_pfnStudioDrawModel)(int flags) = NULL;
 static int (*g_pfnStudioDrawPlayer)(int flags, struct entity_state_s *pplayer) = NULL;
 static struct entity_state_s *s_pCurPlayerState = NULL;
 static pfnUserMsgHook g_pfnOrigDeathMsg = NULL;
-static pfnUserMsgHook g_pfnOrigResetHUD = NULL;
-
-static int __MsgFunc_ResetHUD(const char *pszName, int iSize, void *pbuf)
-{
-    WorldHeadshot_OnResetHUD();
-    if (g_pfnOrigResetHUD)
-        return g_pfnOrigResetHUD(pszName, iSize, pbuf);
-    return 0;
-}
 
 static int __MsgFunc_DeathMsg(const char *pszName, int iSize, void *pbuf)
 {
@@ -177,10 +168,6 @@ void HUD_Init(void)
     {
         g_pfnOrigDeathMsg = g_pMetaHookAPI->HookUserMsg("DeathMsg", __MsgFunc_DeathMsg);
     }
-    if (!g_pfnOrigResetHUD && g_pMetaHookAPI && g_pMetaHookAPI->HookUserMsg)
-    {
-        g_pfnOrigResetHUD = g_pMetaHookAPI->HookUserMsg("ResetHUD", __MsgFunc_ResetHUD);
-    }
 }
 
 int HUD_VidInit(void)
@@ -223,17 +210,6 @@ int HUD_Redraw(float time, int intermission)
     int result = 1;
     if (gExportfuncs.HUD_Redraw)
         result = gExportfuncs.HUD_Redraw(time, intermission);
-
-    if (!intermission)
-    {
-        SCREENINFO scrinfo;
-        memset(&scrinfo, 0, sizeof(scrinfo));
-        scrinfo.iSize = sizeof(scrinfo);
-        if (gEngfuncs.pfnGetScreenInfo)
-            gEngfuncs.pfnGetScreenInfo(&scrinfo);
-        if (scrinfo.iWidth > 64 && scrinfo.iHeight > 64)
-            WorldHeadshot_Render2D(scrinfo.iWidth, scrinfo.iHeight);
-    }
 
     return result;
 }
@@ -295,7 +271,6 @@ void HUD_V_CalcRefdef(struct ref_params_s *pparams)
         {
             WorldShader_UpdateLastStand(pparams);
             WorldHeadshot_Update(pparams);
-            WorldHeadshot_ApplyCameraPunch(pparams);
         }
     }
     else

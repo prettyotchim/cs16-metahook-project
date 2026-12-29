@@ -1078,25 +1078,11 @@ static const CVarConfigDef s_CVarConfigTable[] = {
 
     // [Headshot]
     { "Headshot", "enable", "wm_hs_enable", "1" },
-    { "Headshot", "mode", "wm_hs_mode", "0" },
     { "Headshot", "sound", "wm_hs_sound", "1" },
-    { "Headshot", "sound_style", "wm_hs_sound_style", "0" },
     { "Headshot", "volume", "wm_hs_volume", "115" },
-    { "Headshot", "duck_enable", "wm_hs_duck_enable", "1" },
-    { "Headshot", "duck_hs", "wm_hs_duck_hs", "75" },
-    { "Headshot", "duck_kill", "wm_hs_duck_kill", "70" },
-    { "Headshot", "killcards", "wm_hs_killcards", "1" },
     { "Headshot", "sparks", "wm_hs_sparks", "1" },
     { "Headshot", "blood", "wm_hs_blood", "1" },
-    { "Headshot", "dlight", "wm_hs_dlight", "1" },
-    { "Headshot", "fx_scale", "wm_hs_fx_scale", "1.0" },
-    { "Headshot", "screen_fx", "wm_hs_screen_fx", "1" },
-    { "Headshot", "screen_strength", "wm_hs_screen_strength", "65" },
-    { "Headshot", "cam_punch", "wm_hs_cam_punch", "60" },
-    { "Headshot", "hitmarker", "wm_hs_hitmarker", "1" },
-    { "Headshot", "kb_force", "wm_hs_kb_force", "580" },
-    { "Headshot", "wall_decal", "wm_hs_wall_decal", "1" },
-    { "Headshot", "val_sound", "wm_hs_val_sound", "1" }
+    { "Headshot", "wall_decal", "wm_hs_wall_decal", "1" }
 };
 static const int s_NumCVarConfigs = sizeof(s_CVarConfigTable) / sizeof(s_CVarConfigTable[0]);
 
@@ -2063,9 +2049,11 @@ static void MasterMenu_SyncServerSettings(void)
         int animeHit = (GetCVF("ch_anime_hit", 1.0f) > 0.0f) ? 1 : 0;
         snprintf(cmd, sizeof(cmd), "amx_anime_hit_enable %d\n", animeHit);
         QueueServerCmd(cmd);
-        int hsMode = (int)(GetCVF("wm_hs_mode", 0.0f) + 0.5f);
-        if (hsMode != 0) hsMode = 1;
-        snprintf(cmd, sizeof(cmd), "cs2_hs_set_mode %d\n", hsMode);
+        int hsEn = (GetCVF("wm_hs_enable", 1.0f) > 0.0f) ? 1 : 0;
+        snprintf(cmd, sizeof(cmd), "cs2_hs_set_enable %d\n", hsEn);
+        QueueServerCmd(cmd);
+        int hsDecal = (GetCVF("wm_hs_wall_decal", 1.0f) > 0.0f) ? 1 : 0;
+        snprintf(cmd, sizeof(cmd), "cs2_hs_set_decal %d\n", hsDecal);
         QueueServerCmd(cmd);
         int bhopOn = (GetCVF("spec_bhop", 1.0f) > 0.0f) ? 1 : 0;
         snprintf(cmd, sizeof(cmd), "amx_bhop_enable %d\n", bhopOn);

@@ -838,5 +838,99 @@ void DrawTab_Settings(float scale, float fps,
             }
         }
         Tac_EndModuleCard();
+
+        ImGui::Spacing();
+
+        if (Tac_BeginModuleCard("settings_headshot", Loc("ЭФФЕКТ ХЭДШОТА CS2", "CS2 HEADSHOT IMPACT"), 0.0f, 0.0f))
+        {
+            bool bHsEn = GetCVarBool("wm_hs_enable", true);
+            if (Tac_Toggle(Loc("Включить эффект хэдшота CS2", "Enable CS2 Headshot Impact"), &bHsEn))
+            {
+                SetCVarBool("wm_hs_enable", bHsEn);
+                MasterMenu_MarkDirty(true);
+                char cmd[64];
+                snprintf(cmd, sizeof(cmd), "cs2_hs_set_enable %d", bHsEn ? 1 : 0);
+                ExecCmd(cmd);
+            }
+
+            if (!bHsEn)
+                ImGui::BeginDisabled();
+
+            ImGui::Spacing();
+
+            bool bSnd = GetCVarBool("wm_hs_sound", true);
+            if (Tac_Toggle(Loc("Звук попадания и убийства (3 слоя CS2)", "Headshot & Kill Sound (CS2 3-Layer)"), &bSnd))
+                SetCVarBool("wm_hs_sound", bSnd);
+
+            int hsVol = GetCVarInt("wm_hs_volume", 115);
+            if (Tac_SliderInt(Loc("Громкость хэдшота (WinMM)", "Headshot Volume (WinMM)"), &hsVol, 0, 200, "%d%%", 5))
+                SetCVarInt("wm_hs_volume", hsVol);
+
+            ImGui::Spacing();
+            int wavMask = GetCVarInt("wm_hs_cs2_wav_mask", 0);
+            ImVec4 colOk(0.29f, 0.87f, 0.50f, 1.0f);
+            ImVec4 colWarn(0.98f, 0.75f, 0.14f, 1.0f);
+            ImGui::TextColored(p.InkSoft, "%s",
+                               Loc("Файлы в cstrike\\metahook\\sounds\\:", "Files in cstrike\\metahook\\sounds\\:"));
+            ImGui::TextColored((wavMask & 1) ? colOk : colWarn, "  headshot_armor_e1.wav  [%s]",
+                               (wavMask & 1) ? "OK" : Loc("CS 1.6 fallback", "CS 1.6 fallback"));
+            ImGui::TextColored((wavMask & 2) ? colOk : colWarn, "  headshot_armor_flesh.wav  [%s]",
+                               (wavMask & 2) ? "OK" : Loc("CS 1.6 fallback", "CS 1.6 fallback"));
+            ImGui::TextColored((wavMask & 4) ? colOk : colWarn, "  headshot_noarmor_01..05.wav  [%s]",
+                               (wavMask & 4) ? "OK" : Loc("CS 1.6 fallback", "CS 1.6 fallback"));
+            ImGui::TextColored((wavMask & 8) ? colOk : colWarn, "  kill_doof_01.wav  [%s]",
+                               (wavMask & 8) ? "OK" : Loc("нет файла", "missing"));
+
+            ImGui::Spacing();
+            if (Tac_Button(Loc("Перечитать WAV", "Reload WAV Files"), ImVec2(-1, 28.0f * scale), TAC_BTN_SECONDARY))
+                ExecCmd("wm_hs_reload_wav");
+
+            ImGui::Spacing();
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            float divW = ImMax(1.0f, ImGui::GetContentRegionAvail().x);
+            ImVec2 divPos = ImGui::GetCursorScreenPos();
+            dl->AddRectFilled(divPos, ImVec2(divPos.x + divW, divPos.y + 1.0f), ImGui::GetColorU32(p.LineSoft));
+            ImGui::Dummy(ImVec2(1.0f, 6.0f * scale));
+
+            bool bSparks = GetCVarBool("wm_hs_sparks", true);
+            if (Tac_Toggle(Loc("Короткие искры шлема", "Subtle Helmet Sparks"), &bSparks))
+                SetCVarBool("wm_hs_sparks", bSparks);
+
+            bool bBlood = GetCVarBool("wm_hs_blood", true);
+            if (Tac_Toggle(Loc("Направленная кровь", "Directional Blood Spray"), &bBlood))
+                SetCVarBool("wm_hs_blood", bBlood);
+
+            bool bDecal = GetCVarBool("wm_hs_wall_decal", true);
+            if (Tac_Toggle(Loc("След крови на стене за головой", "Exit Blood Decal on Wall"), &bDecal))
+            {
+                SetCVarBool("wm_hs_wall_decal", bDecal);
+                char cmd[64];
+                snprintf(cmd, sizeof(cmd), "cs2_hs_set_decal %d", bDecal ? 1 : 0);
+                ExecCmd(cmd);
+            }
+
+            if (!bHsEn)
+                ImGui::EndDisabled();
+
+            ImGui::Spacing();
+            float availW = ImMax(1.0f, ImGui::GetContentRegionAvail().x);
+            float gap = 8.0f * scale;
+            float halfW = floorf((availW - gap) * 0.5f);
+
+            if (Tac_Button(Loc("Тест: В шлем (Kill)", "Test: Helmet Kill"), ImVec2(halfW, 30.0f * scale), TAC_BTN_PRIMARY))
+                ExecCmd("wm_hs_test_kill");
+            ImGui::SameLine(0.0f, gap);
+            if (Tac_Button(Loc("Тест: Динк по шлему", "Test: Helmet Dink"), ImVec2(halfW, 30.0f * scale), TAC_BTN_SECONDARY))
+                ExecCmd("wm_hs_test_dink");
+
+            ImGui::Spacing();
+
+            if (Tac_Button(Loc("Тест: Без шлема (Kill)", "Test: Unarmored Kill"), ImVec2(halfW, 28.0f * scale), TAC_BTN_SECONDARY))
+                ExecCmd("wm_hs_test_flesh");
+            ImGui::SameLine(0.0f, gap);
+            if (Tac_Button(Loc("Тест: Обычный фраг", "Test: Normal Kill"), ImVec2(halfW, 28.0f * scale), TAC_BTN_SECONDARY))
+                ExecCmd("wm_hs_test_bodykill");
+        }
+        Tac_EndModuleCard();
     }
 }
