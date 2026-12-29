@@ -29,6 +29,7 @@ struct MasterMenuSettings
     int  selected_skin_idx;
     int  selected_skin_collection; // 0 = Valorant, 1 = CS:GO
     char inspect_key[32]; // Default "f"
+    int  righthand;       // 1 = right hand (default), 0 = left hand
 
     // VAC Shield Protection
     bool block_vac;
@@ -138,6 +139,10 @@ bool MasterMenu_GetBotAntiCamp(bool defVal);
 int  MasterMenu_GetBotPersonality(int defVal);
 void MasterMenu_SetBotAILocal(int skill, int antiCamp, int personality);
 
+// Weapon handedness (cl_righthand, default right = 1)
+void MasterMenu_SetRightHand(bool rightHand, bool saveConfig = true);
+void MasterMenu_ApplyRightHand(void);
+
 // Custom FOV API
 void MasterMenu_ApplyCustomFOV(void);
 
@@ -154,3 +159,13 @@ void MasterMenu_DirectorMessage(int iSize, void* pbuf);
 struct cl_entity_s;
 bool MasterMenu_BeginViewModelPaintOverride(struct cl_entity_s* entity);
 void MasterMenu_EndViewModelPaintOverride(void);
+
+// Snapshot CVar iteration helpers (used by master_demos.cpp)
+int         MasterMenu_GetSnapshotCVarCount(void);
+const char* MasterMenu_GetSnapshotCVarName(int idx);
+const char* MasterMenu_GetSnapshotCVarDefault(int idx);
+const char* GoldSrcKeyToName(int keynum, char *buf, size_t bufSize);
+
+// Demo playback viewmodel handedness fix (fixes stuck g_bWeaponIsKnife byte in client_orig.dll during playdemo)
+bool MasterMenu_BeginDemoHandednessFix(struct cl_entity_s* entity);
+void MasterMenu_EndDemoHandednessFix(void);

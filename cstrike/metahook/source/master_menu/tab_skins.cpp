@@ -1717,9 +1717,10 @@ void DrawTab_Skins(float scale, bool* pbWaitingInspectBind)
         ImVec2 viewportSize(vpAvailW, canvasH);
 
         const CustomSkinItem& renderSkinItem = renderCat.skins[renderSkinIdx];
+        bool bRightHand = GetCVarBool("cl_righthand", g_MasterSettings.righthand != 0);
         GLuint tex = ModelRenderer_RenderModel(mdlPath, s_flModelYaw, s_flModelPitch, s_flModelZoom, false,
                                                (int)viewportSize.x, (int)viewportSize.y,
-                                               renderSkinItem.paintPath, renderSkinItem.paintSlotMask);
+                                               renderSkinItem.paintPath, renderSkinItem.paintSlotMask, nullptr, !bRightHand);
 
         ImVec2 p0 = ImGui::GetCursorScreenPos();
         ImVec2 p1 = ImVec2(p0.x + viewportSize.x, p0.y + viewportSize.y);
@@ -1837,23 +1838,76 @@ void DrawTab_Skins(float scale, bool* pbWaitingInspectBind)
             }
         }
 
-        // Single-line mouse hint below toolbar
+        // Single-line mouse hint + subtle unobtrusive Left/Right hand switch below toolbar
         const char* hintText = Loc("ЛКМ — вращение / осмотр, колёсико — зум. Клавиша привязывается к 'lookat'.",
                                    "Drag LMB to rotate, click to inspect, wheel to zoom. Key binds to 'lookat'.");
         ImVec2 hintPos = ImGui::GetCursorScreenPos();
-        float hintW = ImMax(1.0f, ImGui::GetContentRegionAvail().x);
-        float hintH = regFont->FontSize + 2.0f * scale;
+        float rowAvailW = ImMax(1.0f, ImGui::GetContentRegionAvail().x);
+        float handBtnW = 22.0f * scale;
+        float handGap = 2.0f * scale;
+        float handPadLeft = 8.0f * scale;
+        float handGroupW = handBtnW * 2.0f + handGap;
+        float hintW = ImMax(20.0f, rowAvailW - handGroupW - handPadLeft);
+        float hintH = ImMax(regFont->FontSize + 2.0f * scale, 16.0f * scale);
+
         ImGui::Dummy(ImVec2(hintW, hintH));
         bool hintHovered = ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip);
         bool hintTrunc = false;
-        Tac_DrawTruncatedText(vdl, regFont, regFont->FontSize, hintPos, hintW,
-                              ImGui::GetColorU32(p.Muted), hintText, &hintTrunc);
+        Tac_DrawTruncatedText(vdl, regFont, regFont->FontSize,
+                              ImVec2(hintPos.x, hintPos.y + (hintH - regFont->FontSize) * 0.5f),
+                              hintW, ImGui::GetColorU32(p.Muted), hintText, &hintTrunc);
         if (hintTrunc && hintHovered)
         {
             ImGui::BeginTooltip();
             ImGui::TextUnformatted(hintText);
             ImGui::EndTooltip();
         }
+
+        // Subtle right-aligned L/R hand toggle (cl_righthand: default right = 1)
+        const char* handLbl[2] = { Loc("Л", "L"), Loc("П", "R") };
+        float hx0 = hintPos.x + rowAvailW - handGroupW;
+        ImGui::PushID("vm_hand_toggle");
+        for (int h = 0; h < 2; ++h)
+        {
+            bool targetRight = (h == 1);
+            bool isActive = (bRightHand == targetRight);
+            ImVec2 bMin(hx0 + (float)h * (handBtnW + handGap), hintPos.y);
+            ImVec2 bMax(bMin.x + handBtnW, bMin.y + hintH);
+            ImGui::SetCursorScreenPos(bMin);
+            ImGui::PushID(h);
+            bool clicked = ImGui::InvisibleButton("##hbtn", ImVec2(handBtnW, hintH));
+            bool hovered = ImGui::IsItemHovered();
+            ImGui::PopID();
+
+            ImVec4 bgCol = isActive ? ImVec4(p.LineSoft.x, p.LineSoft.y, p.LineSoft.z, 0.85f)
+                                    : (hovered ? ImVec4(p.Well.x, p.Well.y, p.Well.z, 0.90f)
+                                               : ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+            ImVec4 bdCol = isActive ? p.BorderInk : (hovered ? p.LineSoft : ImVec4(p.LineSoft.x, p.LineSoft.y, p.LineSoft.z, 0.45f));
+            ImVec4 fgCol = isActive ? p.Ink : (hovered ? p.InkSoft : p.Muted);
+            if (bgCol.w > 0.01f)
+                vdl->AddRectFilled(bMin, bMax, ImGui::GetColorU32(bgCol), 2.0f * scale);
+            vdl->AddRect(bMin, bMax, ImGui::GetColorU32(bdCol), 2.0f * scale, 0, 1.0f);
+
+            ImFont* hf = isActive ? boldFont : regFont;
+            float hfSz = ImMin(hf->FontSize, 10.5f * scale);
+            ImVec2 tSz = hf->CalcTextSizeA(hfSz, FLT_MAX, 0.0f, handLbl[h]);
+            vdl->AddText(hf, hfSz,
+                         ImVec2(bMin.x + (handBtnW - tSz.x) * 0.5f, bMin.y + (hintH - hfSz) * 0.5f),
+                         ImGui::GetColorU32(fgCol), handLbl[h]);
+
+            if (hovered)
+            {
+                ImGui::SetTooltip("%s", targetRight
+                                  ? Loc("Правая рука (cl_righthand 1)", "Right hand (cl_righthand 1)")
+                                  : Loc("Левая рука (cl_righthand 0)", "Left hand (cl_righthand 0)"));
+            }
+            if (clicked && !isActive)
+            {
+                MasterMenu_PlayClickSFX();
+                MasterMenu_SetRightHand(targetRight, true);
+            }
+        }
+        ImGui::PopID();
     }
     Tac_EndModuleCard();
 }

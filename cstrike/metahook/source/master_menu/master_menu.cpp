@@ -1,5 +1,6 @@
 #include "master_menu.h"
 #include "master_menu_gui.h"
+#include "master_demos.h"
 #include "player_preview.h"
 #include "master_theme.h"
 #include "plugins.h"
@@ -40,6 +41,7 @@ struct MasterMenuSettings g_MasterSettings = {
     0,                       // selected_skin_idx
     0,                       // selected_skin_collection (0 = Valorant, 1 = CS:GO)
     "f",                     // inspect_key (default "f")
+    1,                       // righthand (1 = right default, 0 = left)
     true,                    // block_vac (true by default)
     true,                    // vac_block_sound (true by default)
     true                     // vac_emergency_disconnect (true by default)
@@ -1088,9 +1090,41 @@ static const CVarConfigDef s_CVarConfigTable[] = {
     { "Headshot", "volume", "wm_hs_volume", "115" },
     { "Headshot", "sparks", "wm_hs_sparks", "1" },
     { "Headshot", "blood", "wm_hs_blood", "1" },
-    { "Headshot", "wall_decal", "wm_hs_wall_decal", "1" }
+    { "Headshot", "wall_decal", "wm_hs_wall_decal", "1" },
+
+    // [Demos]
+    { "Demos", "autorecord", "mm_demo_autorecord", "1" },
+    { "Demos", "dir", "mm_demo_dir", "" },
+    { "Demos", "retention_days", "mm_demo_retention_days", "14" },
+    { "Demos", "max_gb", "mm_demo_max_gb", "5.0" },
+    { "Demos", "min_duration_sec", "mm_demo_min_duration_sec", "15" },
+    { "Demos", "save_snapshot", "mm_demo_save_snapshot", "1" },
+    { "Demos", "restore_snapshot", "mm_demo_restore_snapshot", "1" },
+    { "Demos", "playback_hud", "mm_demo_playback_hud", "1" },
+    { "Demos", "default_player", "mm_demo_default_player", "0" },
+    { "Demos", "return_server", "mm_demo_return_server", "1" },
+    { "Demos", "mark_key", "mm_demo_mark_key", "" },
+    { "Demos", "ctrl_key", "mm_demo_ctrl_key", "f3" },
+    { "Demos", "hide_hud_key", "mm_demo_hide_hud_key", "j" }
 };
 static const int s_NumCVarConfigs = sizeof(s_CVarConfigTable) / sizeof(s_CVarConfigTable[0]);
+
+int MasterMenu_GetSnapshotCVarCount(void)
+{
+    return s_NumCVarConfigs;
+}
+
+const char* MasterMenu_GetSnapshotCVarName(int idx)
+{
+    if (idx < 0 || idx >= s_NumCVarConfigs) return "";
+    return s_CVarConfigTable[idx].cvarName;
+}
+
+const char* MasterMenu_GetSnapshotCVarDefault(int idx)
+{
+    if (idx < 0 || idx >= s_NumCVarConfigs) return "";
+    return s_CVarConfigTable[idx].defValue;
+}
 
 const char* MasterMenu_GetEquippedSkin(const char* weaponId)
 {
@@ -1921,6 +1955,9 @@ static void FlushServerSyncQueue(int maxPerFrame)
 
 static void MasterMenu_SyncServerSettings(void)
 {
+    if (Demos_IsPlayingback())
+        return;
+
     if (s_bPendingServerSync)
     {
         if (!gEngfuncs.GetLocalPlayer || !gEngfuncs.pfnClientCmd)
@@ -2259,6 +2296,35 @@ void MasterMenu_ApplyCustomFOV(void)
     }
 }
 
+void MasterMenu_ApplyRightHand(void)
+{
+    int val = g_MasterSettings.righthand ? 1 : 0;
+    const char* valStr = val ? "1" : "0";
+    if (gEngfuncs.pfnGetCvarPointer)
+    {
+        cvar_t* cv = gEngfuncs.pfnGetCvarPointer("cl_righthand");
+        if (cv) cv->value = (float)val;
+    }
+    if (gEngfuncs.Cvar_SetValue)
+        gEngfuncs.Cvar_SetValue("cl_righthand", (float)val);
+    if (gEngfuncs.Cvar_Set)
+        gEngfuncs.Cvar_Set("cl_righthand", (char*)valStr);
+    if (gEngfuncs.pfnClientCmd)
+    {
+        char cmd[32];
+        snprintf(cmd, sizeof(cmd), "cl_righthand %d\n", val);
+        gEngfuncs.pfnClientCmd(cmd);
+    }
+}
+
+void MasterMenu_SetRightHand(bool rightHand, bool saveConfig)
+{
+    g_MasterSettings.righthand = rightHand ? 1 : 0;
+    MasterMenu_ApplyRightHand();
+    if (saveConfig)
+        MasterMenu_MarkDirty(true);
+}
+
 void MasterMenu_ApplyBhop(void)
 {
     if (!gEngfuncs.pfnClientCmd)
@@ -2288,6 +2354,8 @@ static float s_flBhopOrigMaxSpeed = 250.0f;
 void MasterMenu_PrePlayerMove(struct playermove_s *ppmove, int server)
 {
     s_bBhopPreJump = false;
+    if (Demos_IsPlayingback())
+        return;
     if (server || !ppmove || ppmove->dead || ppmove->spectator)
         return;
     if (ppmove->waterlevel >= 2 || ppmove->movetype == MOVETYPE_FLY || ppmove->movetype == MOVETYPE_NOCLIP || ppmove->waterjumptime != 0.0f)
@@ -2415,6 +2483,8 @@ static int LookupDrawSequence(studiohdr_t* hdr, int weaponID)
 
 static void TriggerOptimisticSwitch(const SmartWeaponDef& def)
 {
+    if (Demos_IsPlayingback())
+        return;
     cvar_t* cvOpt = gEngfuncs.pfnGetCvarPointer ? gEngfuncs.pfnGetCvarPointer("mm_opt_weapon_switch") : NULL;
     if (cvOpt && cvOpt->value == 0.0f)
         return;
@@ -3221,6 +3291,9 @@ void MasterMenu_ShutdownVACShield(void)
 
 void MasterMenu_CheckInGameVAC(void)
 {
+    if (Demos_IsPlayingback())
+        return;
+
     MasterMenu_PostInitSync();
     MasterMenu_SyncServerSettings();
 
@@ -3335,6 +3408,27 @@ static void MasterMenu_RegisterAllCVars(void)
     MasterMenu_RegisterCVar("wm_hs_cs2_wav_mask", "0", 0);
 }
 
+static void Cmd_DemoRec(void) { Demos_StartRecording(); }
+static void Cmd_DemoStop(void) { Demos_StopRecording(); }
+static void Cmd_DemoOpenDir(void) { Demos_OpenFolderInExplorer(); }
+static void Cmd_DemoMark(void)
+{
+    char label[128] = "";
+    if (gEngfuncs.Cmd_Argc && gEngfuncs.Cmd_Argv)
+    {
+        int argc = gEngfuncs.Cmd_Argc();
+        for (int i = 1; i < argc; i++)
+        {
+            const char* a = gEngfuncs.Cmd_Argv(i);
+            if (!a || !a[0]) continue;
+            if (label[0])
+                strncat(label, " ", sizeof(label) - strlen(label) - 1);
+            strncat(label, a, sizeof(label) - strlen(label) - 1);
+        }
+    }
+    Demos_AddBookmark(label);
+}
+
 void MasterMenu_RegisterCommands(void)
 {
     static bool s_bRegistered = false;
@@ -3362,12 +3456,45 @@ void MasterMenu_RegisterCommands(void)
         gEngfuncs.pfnAddCommand("mm_smart_primary", Cmd_SmartPrimary);
         gEngfuncs.pfnAddCommand("mm_smart_secondary", Cmd_SmartSecondary);
         gEngfuncs.pfnAddCommand("mm_smart_knife", Cmd_SmartKnife);
+
+        gEngfuncs.pfnAddCommand("mm_demo_rec", Cmd_DemoRec);
+        gEngfuncs.pfnAddCommand("mm_demo_stop", Cmd_DemoStop);
+        gEngfuncs.pfnAddCommand("mm_demo_mark", Cmd_DemoMark);
+        gEngfuncs.pfnAddCommand("mm_demo_open_dir", Cmd_DemoOpenDir);
         s_bRegistered = true;
     }
 }
 
+static bool IsStringConfigCVar(const char* name)
+{
+    if (!name || !name[0]) return false;
+    return (!strcmp(name, "mm_demo_dir") ||
+            !strcmp(name, "mm_demo_mark_key") ||
+            !strcmp(name, "mm_demo_ctrl_key") ||
+            !strcmp(name, "mm_demo_hide_hud_key") ||
+            !strcmp(name, "wm_custom_sky_path") ||
+            !strcmp(name, "wm_part_custom_path") ||
+            !strcmp(name, "spec_xray_key"));
+}
+
+static bool IsEmptyDefaultStringCVar(const char* name)
+{
+    if (!name || !name[0]) return false;
+    return (!strcmp(name, "mm_demo_dir") ||
+            !strcmp(name, "mm_demo_mark_key") ||
+            !strcmp(name, "wm_custom_sky_path") ||
+            !strcmp(name, "wm_part_custom_path"));
+}
+
 static const char* GetCVarValueSafe(const char* name, const char* defVal)
 {
+    if (Demos_IsSnapshotActive())
+    {
+        const char* live = Demos_GetLiveBackupValue(name);
+        if (live)
+            return live;
+    }
+
     static char s_bufs[8][128];
     static int s_bufIdx = 0;
     char* s_buf = s_bufs[s_bufIdx++ & 7];
@@ -3377,6 +3504,10 @@ static const char* GetCVarValueSafe(const char* name, const char* defVal)
         cvar_t* cv = gEngfuncs.pfnGetCvarPointer(name);
         if (cv)
         {
+            // Never serialize empty string CVars (e.g. mm_demo_dir="") as "0"
+            if (IsStringConfigCVar(name))
+                return (cv->string) ? cv->string : (defVal ? defVal : "");
+
             if (cv->string && cv->string[0] != '\0')
             {
                 char* end = NULL;
@@ -4266,6 +4397,7 @@ void MasterMenu_SaveConfig(void)
     fprintf(fp, "selected_index=%d\n", g_MasterSettings.selected_skin_idx);
     fprintf(fp, "selected_collection=%d\n", g_MasterSettings.selected_skin_collection);
     fprintf(fp, "inspect_key=%s\n", g_MasterSettings.inspect_key[0] ? g_MasterSettings.inspect_key : "f");
+    fprintf(fp, "righthand=%d\n", g_MasterSettings.righthand ? 1 : 0);
     for (int s = 0; s < s_NumEquippedSkins; s++)
     {
         fprintf(fp, "skin_%s=%s\n", s_EquippedSkins[s].weaponId, s_EquippedSkins[s].skinId);
@@ -4323,16 +4455,20 @@ void MasterMenu_SaveConfig(void)
     }
     fclose(fp);
 
-    // Also sync all legacy configs so other plugins never revert settings upon map change / restart
-    SyncWorldModIni();
-    SyncSpecXRayCfg();
-    SyncCrosshairCfg();
-    SyncMapMenuIni();
-
-    // Trigger engine writeconfig so config.cfg also stays in sync
-    if (gEngfuncs.pfnClientCmd)
+    // While replaying a demo with a visual snapshot active, never overwrite external plugin configs or engine config.cfg
+    if (!Demos_IsSnapshotActive())
     {
-        gEngfuncs.pfnClientCmd("host_writeconfig\n");
+        // Also sync all legacy configs so other plugins never revert settings upon map change / restart
+        SyncWorldModIni();
+        SyncSpecXRayCfg();
+        SyncCrosshairCfg();
+        SyncMapMenuIni();
+
+        // Trigger engine writeconfig so config.cfg also stays in sync
+        if (gEngfuncs.pfnClientCmd)
+        {
+            gEngfuncs.pfnClientCmd("host_writeconfig\n");
+        }
     }
 }
 
@@ -4427,6 +4563,10 @@ void MasterMenu_LoadConfig(void)
                     strncpy(g_MasterSettings.inspect_key, startVal, sizeof(g_MasterSettings.inspect_key) - 1);
                     g_MasterSettings.inspect_key[sizeof(g_MasterSettings.inspect_key) - 1] = '\0';
                 }
+                else if (!strcmp(key, "righthand"))
+                {
+                    g_MasterSettings.righthand = (atoi(startVal) != 0) ? 1 : 0;
+                }
                 else if (!strncmp(key, "skin_", 5))
                 {
                     const char *wpn = key + 5;
@@ -4511,19 +4651,26 @@ void MasterMenu_LoadConfig(void)
                         if (cv && !strcmp(s_CVarConfigTable[c].cvarName, "wm_winter_dust"))
                             cv->flags &= ~FCVAR_ARCHIVE;
 
-                        char* endPtr = NULL;
-                        float f = (float)strtod(startVal, &endPtr);
-                        if (endPtr && endPtr != startVal && *endPtr == '\0')
+                        // Repair legacy empty-string CVars that were previously saved as "0"
+                        if (IsEmptyDefaultStringCVar(s_CVarConfigTable[c].cvarName) && strcmp(startVal, "0") == 0)
+                            startVal[0] = '\0';
+
+                        if (!IsStringConfigCVar(s_CVarConfigTable[c].cvarName))
                         {
-                            if (cv) cv->value = f;
-                            if (gEngfuncs.Cvar_SetValue)
-                                gEngfuncs.Cvar_SetValue(s_CVarConfigTable[c].cvarName, f);
+                            char* endPtr = NULL;
+                            float f = (float)strtod(startVal, &endPtr);
+                            if (endPtr && endPtr != startVal && *endPtr == '\0')
+                            {
+                                if (cv) cv->value = f;
+                                if (gEngfuncs.Cvar_SetValue)
+                                    gEngfuncs.Cvar_SetValue(s_CVarConfigTable[c].cvarName, f);
+                            }
                         }
                         if (gEngfuncs.Cvar_Set)
                         {
                             gEngfuncs.Cvar_Set(s_CVarConfigTable[c].cvarName, startVal);
                         }
-                        char cmd[256];
+                        char cmd[512];
                         snprintf(cmd, sizeof(cmd), "%s \"%s\"\n", s_CVarConfigTable[c].cvarName, startVal);
                         if (gEngfuncs.pfnClientCmd)
                             gEngfuncs.pfnClientCmd(cmd);
@@ -4586,6 +4733,7 @@ void MasterMenu_LoadConfig(void)
 
     MasterMenu_ApplyAbilities();
     MasterMenu_ApplyInspectKey();
+    MasterMenu_ApplyRightHand();
     MasterMenu_ApplyCustomFOV();
     MasterMenu_ApplyBhop();
     s_NumServerSyncedSkins = 0;
@@ -4599,6 +4747,7 @@ void MasterMenu_Init(void)
     MasterMenu_InitAbilities();
     MasterMenu_LoadConfig();
     MasterMenu_InitVACShield();
+    Demos_Init();
 
     if (g_pMetaHookAPI && g_pMetaHookAPI->HookUserMsg)
     {
@@ -4644,6 +4793,7 @@ void MasterMenu_Shutdown(void)
         MasterMenu_SaveConfig();
         s_bConfigDirty = false;
     }
+    Demos_Shutdown();
     MasterMenu_ShutdownVACShield();
     MasterMenuGUI_Shutdown();
 }
@@ -4724,6 +4874,123 @@ void MasterMenu_Close(void)
 bool MasterMenu_IsOpen(void)
 {
     return s_bMenuOpen;
+}
+
+static unsigned char* s_pClientIsKnifeByte = NULL;
+static bool           s_bDemoKnifeByteScanned = false;
+static bool           s_bDemoKnifeFixActive = false;
+static unsigned char  s_uDemoKnifeByteSaved = 0;
+
+static unsigned char* ScanClientIsKnifeByte(HMODULE hMod)
+{
+    if (!hMod) return NULL;
+    unsigned char* base = (unsigned char*)hMod;
+    IMAGE_DOS_HEADER* dos = (IMAGE_DOS_HEADER*)base;
+    if (dos->e_magic != IMAGE_DOS_SIGNATURE) return NULL;
+    IMAGE_NT_HEADERS* nt = (IMAGE_NT_HEADERS*)(base + dos->e_lfanew);
+    if (nt->Signature != IMAGE_NT_SIGNATURE) return NULL;
+
+    IMAGE_SECTION_HEADER* sec = IMAGE_FIRST_SECTION(nt);
+    unsigned char* textStart = NULL;
+    DWORD textSize = 0;
+    unsigned char* dataStart = NULL;
+    DWORD dataSize = 0;
+
+    for (WORD i = 0; i < nt->FileHeader.NumberOfSections; i++)
+    {
+        char nm[9] = { 0 };
+        memcpy(nm, sec[i].Name, 8);
+        if (!strcmp(nm, ".text"))
+        {
+            textStart = base + sec[i].VirtualAddress;
+            textSize = sec[i].Misc.VirtualSize;
+        }
+        else if (!strcmp(nm, ".data") || (sec[i].Characteristics & IMAGE_SCN_MEM_WRITE))
+        {
+            if (!strcmp(nm, ".data"))
+            {
+                dataStart = base + sec[i].VirtualAddress;
+                dataSize = sec[i].Misc.VirtualSize;
+            }
+        }
+    }
+    if (!textStart || textSize < 32 || !dataStart || dataSize < 16)
+        return NULL;
+
+    // Exact unique pattern in client_orig.dll CStudioModelRenderer::StudioDrawModel:
+    //   80 3D <VA of g_bWeaponIsKnife> 01   cmp byte [g_bWeaponIsKnife], 1
+    //   75 ??                               jne ...
+    //   3C 01                               cmp al, 1
+    //   75 ??                               jne ...
+    //   84 C8                               test al, cl
+    //   74 ??                               je ...
+    //   8B 15 ?? ?? ?? ??                   mov edx, [cl_righthand]
+    for (DWORD i = 0; i + 20 <= textSize; i++)
+    {
+        const unsigned char* p = textStart + i;
+        if (p[0] == 0x80 && p[1] == 0x3D &&
+            p[6] == 0x01 && p[7] == 0x75 &&
+            p[9] == 0x3C && p[10] == 0x01 &&
+            p[11] == 0x75 &&
+            p[13] == 0x84 && p[14] == 0xC8 &&
+            p[15] == 0x74 &&
+            p[17] == 0x8B && p[18] == 0x15)
+        {
+            uintptr_t va = 0;
+            memcpy(&va, p + 2, sizeof(va));
+            unsigned char* cand = (unsigned char*)va;
+            if (cand >= dataStart && cand < dataStart + dataSize)
+                return cand;
+        }
+    }
+    return NULL;
+}
+
+bool MasterMenu_BeginDemoHandednessFix(struct cl_entity_s* entity)
+{
+    if (s_bDemoKnifeFixActive || !Demos_IsPlayingback())
+        return false;
+    if (!entity || !entity->model || !entity->model->name || !entity->model->name[0])
+        return false;
+
+    cl_entity_t* pViewEnt = (g_pEngineStudio && g_pEngineStudio->GetViewEntity) ? g_pEngineStudio->GetViewEntity() : NULL;
+    cl_entity_t* pViewMdl = gEngfuncs.GetViewModel ? gEngfuncs.GetViewModel() : NULL;
+    bool isVm = ((pViewEnt && entity == pViewEnt) || (pViewMdl && entity == pViewMdl));
+    if (!isVm)
+        return false;
+
+    if (!s_bDemoKnifeByteScanned)
+    {
+        s_bDemoKnifeByteScanned = true;
+        HMODULE hCli = GetModuleHandleA("client_orig.dll");
+        if (!hCli) hCli = GetModuleHandleA("client.dll");
+        s_pClientIsKnifeByte = ScanClientIsKnifeByte(hCli);
+        if (gEngfuncs.Con_Printf)
+        {
+            if (s_pClientIsKnifeByte)
+                gEngfuncs.Con_Printf("[MasterMenu] Demo viewmodel handedness fix active (%p).\n", s_pClientIsKnifeByte);
+            else
+                gEngfuncs.Con_Printf("[MasterMenu] Demo viewmodel handedness pattern not found.\n");
+        }
+    }
+    if (!s_pClientIsKnifeByte)
+        return false;
+
+    // CS 1.6 client_orig.dll inverts cl_righthand inside StudioDrawModel when g_bWeaponIsKnife == 1,
+    // because v_knife.mdl is compiled right-handed while gun viewmodels are compiled left-handed.
+    // During playdemo, HUD_WeaponsPostThink doesn't reliably update g_bWeaponIsKnife, leaving it stuck.
+    bool isKnife = PathContainsICase(entity->model->name, "v_knife");
+    s_uDemoKnifeByteSaved = *s_pClientIsKnifeByte;
+    *s_pClientIsKnifeByte = isKnife ? 1 : 0;
+    s_bDemoKnifeFixActive = true;
+    return true;
+}
+
+void MasterMenu_EndDemoHandednessFix(void)
+{
+    if (s_bDemoKnifeFixActive && s_pClientIsKnifeByte)
+        *s_pClientIsKnifeByte = s_uDemoKnifeByteSaved;
+    s_bDemoKnifeFixActive = false;
 }
 
 int MasterMenu_KeyEvent(int down, int keynum, const char *pszCurrentBinding)
@@ -4807,6 +5074,51 @@ int MasterMenu_KeyEvent(int down, int keynum, const char *pszCurrentBinding)
             {
                 MasterMenu_TriggerInspect();
                 return 1;
+            }
+        }
+
+        if (Demos_IsPlayingback())
+        {
+            char keyBuf[32];
+            const char* keyName = GoldSrcKeyToName(keynum, keyBuf, sizeof(keyBuf));
+            if (keyName && Demos_MatchesKeyName("mm_demo_ctrl_key", keyName))
+            {
+                Demos_ToggleControlPanel();
+                return 1;
+            }
+            if (keyName && Demos_MatchesKeyName("mm_demo_hide_hud_key", keyName))
+            {
+                Demos_ToggleHudHidden();
+                return 1;
+            }
+            if (Demos_IsControlPanelOpen())
+            {
+                if (keynum == 27) // K_ESCAPE closes demo controls first
+                {
+                    Demos_SetControlPanelOpen(false);
+                    return 1;
+                }
+                if (keynum == 32) // K_SPACE toggles pause
+                {
+                    Demos_TogglePause();
+                    return 1;
+                }
+                return 1;
+            }
+        }
+
+        if (Demos_IsRecording() && gEngfuncs.pfnGetCvarPointer)
+        {
+            cvar_t* cvMark = gEngfuncs.pfnGetCvarPointer("mm_demo_mark_key");
+            if (cvMark && cvMark->string && cvMark->string[0])
+            {
+                char keyBuf[32];
+                const char* keyName = GoldSrcKeyToName(keynum, keyBuf, sizeof(keyBuf));
+                if (keyName && !stricmp(keyName, cvMark->string))
+                {
+                    Demos_AddBookmark("");
+                    return 1;
+                }
             }
         }
     }

@@ -35,7 +35,7 @@ void ModelRenderer_Shutdown(void);
 // Auto-mirrors left-handed CS 1.6 viewmodels so all weapons appear right-handed (like cl_righthand 1).
 // Optional paintPath + paintSlotMask override specific texture slots with an external BMP paint.
 // Optional holo renders the live 3D weapon-attached hologram inside the same depth-buffered FBO.
-GLuint ModelRenderer_RenderModel(const std::string& mdlPath, float yaw, float pitch, float zoom, bool showHands, int viewW = 512, int viewH = 512, const char* paintPath = nullptr, unsigned int paintSlotMask = 0u, const HoloPreviewParams* holo = nullptr);
+GLuint ModelRenderer_RenderModel(const std::string& mdlPath, float yaw, float pitch, float zoom, bool showHands, int viewW = 512, int viewH = 512, const char* paintPath = nullptr, unsigned int paintSlotMask = 0u, const HoloPreviewParams* holo = nullptr, bool leftHand = false);
 
 // Lazy-loads and caches an external BMP paint texture (8-bit indexed, 24-bit, or 32-bit) as an OpenGL texture.
 GLuint ModelRenderer_GetOrLoadPaintTexture(const char* paintPath);

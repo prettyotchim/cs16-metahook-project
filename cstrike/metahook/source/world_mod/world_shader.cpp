@@ -5729,16 +5729,34 @@ bool WorldShader_LoadParticleCustomPNG(const char* szPath)
     if (!szPath || !szPath[0])
         return false;
 
-    FILE* fp = fopen(szPath, "rb");
+    auto OpenPathRead = [](const char* p) -> FILE* {
+        FILE* f = NULL;
+        int wlen = MultiByteToWideChar(CP_UTF8, 0, p, -1, NULL, 0);
+        if (wlen > 0)
+        {
+            wchar_t* wsz = (wchar_t*)malloc(wlen * sizeof(wchar_t));
+            if (wsz)
+            {
+                MultiByteToWideChar(CP_UTF8, 0, p, -1, wsz, wlen);
+                f = _wfopen(wsz, L"rb");
+                free(wsz);
+            }
+        }
+        if (!f)
+            f = fopen(p, "rb");
+        return f;
+    };
+
+    FILE* fp = OpenPathRead(szPath);
     if (!fp)
     {
         char altPath[512];
         snprintf(altPath, sizeof(altPath), "cstrike/%s", szPath);
-        fp = fopen(altPath, "rb");
+        fp = OpenPathRead(altPath);
         if (!fp)
         {
             snprintf(altPath, sizeof(altPath), "cstrike/metahook/%s", szPath);
-            fp = fopen(altPath, "rb");
+            fp = OpenPathRead(altPath);
         }
     }
     if (!fp)

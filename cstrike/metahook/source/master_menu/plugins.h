@@ -26,4 +26,5 @@ void HUD_IN_Accumulate(void);
 void HUD_CL_CreateMove(float frametime, struct usercmd_s *cmd, int active);
 void HUD_PostRunCmd(struct local_state_s *from, struct local_state_s *to, struct usercmd_s *cmd, int runfuncs, double time, unsigned int random_seed);
 void HUD_DirectorMessage(int iSize, void *pbuf);
+void HUD_Frame(double time);
 int  HUD_GetStudioModelInterface(int version, struct r_studio_interface_s **ppinterface, struct engine_studio_api_s *pstudio);

@@ -1,5 +1,6 @@
 #include "master_menu_gui.h"
 #include "master_menu.h"
+#include "master_demos.h"
 #include "master_search.h"
 #include "master_theme.h"
 #include "master_widgets.h"
@@ -96,6 +97,15 @@ static bool s_bWaitingForSwapKey = false;
 static bool s_bWaitingForXRayKey = false;
 static int  s_iWaitingForAbilityBind = -1;
 static bool s_bWaitingForInspectBind = false;
+static int  s_iWaitingForDemoBind = -1; // -1=none, 0=mark_key, 1=ctrl_key, 2=hide_hud_key
+
+static const char* GetDemoBindCVarName(int bindIdx)
+{
+    if (bindIdx == 0) return "mm_demo_mark_key";
+    if (bindIdx == 1) return "mm_demo_ctrl_key";
+    if (bindIdx == 2) return "mm_demo_hide_hud_key";
+    return NULL;
+}
 
 static void ResetAllWaitingStates(void)
 {
@@ -105,6 +115,7 @@ static void ResetAllWaitingStates(void)
     s_bWaitingForXRayKey = false;
     s_iWaitingForAbilityBind = -1;
     s_bWaitingForInspectBind = false;
+    s_iWaitingForDemoBind = -1;
 }
 
 // Global Settings Search State
@@ -190,7 +201,11 @@ static void NavigateToSearchResult(const MasterSearchEntry& entry)
         if (entry.subTabIdx >= 0)
             TabSkins_SetGroup(entry.subTabIdx);
         break;
-    case 9: TabSettings_SetSubTab(entry.subTabIdx); break;
+    case 9:
+        TabSettings_SetSubTab(entry.subTabIdx);
+        if (entry.subTabIdx == 6)
+            TabSettingsDemos_SetSubTab((entry.cardId && strcmp(entry.cardId, "settings_demos_list") == 0) ? 1 : 0);
+        break;
     default: break;
     }
 
@@ -634,6 +649,49 @@ static LRESULT CALLBACK MasterMenu_WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, 
             }
         }
 
+        if (s_iWaitingForDemoBind >= 0)
+        {
+            const char* cvarName = GetDemoBindCVarName(s_iWaitingForDemoBind);
+            if (!cvarName)
+            {
+                s_iWaitingForDemoBind = -1;
+            }
+            else if (uMsg == WM_KEYDOWN || uMsg == WM_SYSKEYDOWN)
+            {
+                if (wParam == VK_ESCAPE)
+                {
+                    s_iWaitingForDemoBind = -1;
+                    return 0;
+                }
+                char keyBuf[32];
+                const char* kName = VirtualKeyToGoldSrcKey((int)wParam, keyBuf, sizeof(keyBuf));
+                SetCVarString(cvarName, kName ? kName : "");
+                MasterMenu_MarkDirty(true);
+                s_iWaitingForDemoBind = -1;
+                return 0;
+            }
+            else if (uMsg == WM_MBUTTONDOWN)
+            {
+                SetCVarString(cvarName, "mouse3");
+                MasterMenu_MarkDirty(true);
+                s_iWaitingForDemoBind = -1;
+                return 0;
+            }
+            else if (uMsg == WM_XBUTTONDOWN)
+            {
+                const char* btn = (HIWORD(wParam) == XBUTTON1) ? "mouse4" : "mouse5";
+                SetCVarString(cvarName, btn);
+                MasterMenu_MarkDirty(true);
+                s_iWaitingForDemoBind = -1;
+                return 0;
+            }
+            else if (uMsg == WM_RBUTTONDOWN)
+            {
+                s_iWaitingForDemoBind = -1;
+                return 0;
+            }
+        }
+
         if (s_bWaitingForInspectBind)
         {
             if (uMsg == WM_KEYDOWN || uMsg == WM_SYSKEYDOWN)
@@ -815,6 +873,72 @@ static LRESULT CALLBACK MasterMenu_WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, 
             return 0;
         }
     }
+    else if (Demos_IsPlayingback())
+    {
+        bool bDemoCtrl = Demos_IsControlPanelOpen();
+        if (bDemoCtrl)
+        {
+            if (ImGui_ImplWin32_WndProcHandler(hWnd, uMsg, wParam, lParam))
+                return 1;
+            if (uMsg >= WM_MOUSEFIRST && uMsg <= WM_MOUSELAST)
+                return 0;
+        }
+
+        if (uMsg == WM_KEYDOWN || uMsg == WM_SYSKEYDOWN)
+        {
+            if (uMsg == WM_SYSKEYDOWN && wParam == VK_F4 && (GetKeyState(VK_MENU) & 0x8000))
+            {
+                // Allow Alt+F4 through
+            }
+            else
+            {
+                bool isRepeat = ((lParam & (1 << 30)) != 0);
+                if (CheckMenuHotkey(wParam))
+                {
+                    if (!isRepeat)
+                    {
+                        Demos_SetControlPanelOpen(false);
+                        MasterMenu_Toggle();
+                    }
+                    return 0;
+                }
+                char keyBuf[32];
+                const char* kName = VirtualKeyToGoldSrcKey((int)wParam, keyBuf, sizeof(keyBuf));
+                if (kName && Demos_MatchesKeyName("mm_demo_ctrl_key", kName))
+                {
+                    if (!isRepeat)
+                        Demos_ToggleControlPanel();
+                    return 0;
+                }
+                if (kName && Demos_MatchesKeyName("mm_demo_hide_hud_key", kName))
+                {
+                    if (!isRepeat)
+                        Demos_ToggleHudHidden();
+                    return 0;
+                }
+                if (bDemoCtrl)
+                {
+                    if (wParam == VK_ESCAPE)
+                    {
+                        if (!isRepeat)
+                            Demos_SetControlPanelOpen(false);
+                        return 0;
+                    }
+                    if (wParam == VK_SPACE)
+                    {
+                        if (!isRepeat)
+                            Demos_TogglePause();
+                        return 0;
+                    }
+                    return 0;
+                }
+            }
+        }
+        else if (bDemoCtrl && (uMsg == WM_KEYUP || uMsg == WM_SYSKEYUP || uMsg == WM_CHAR))
+        {
+            return 0;
+        }
+    }
     else
     {
         if (uMsg == WM_KEYDOWN || uMsg == WM_SYSKEYDOWN)
@@ -958,6 +1082,7 @@ static void ResetImGuiInputAndDragState(void)
 
 void MasterMenuGUI_OnOpen(void)
 {
+    Demos_SetControlPanelOpen(false);
     if (!g_bImGuiInitialized)
         MasterMenuGUI_VidInit();
 
@@ -1004,7 +1129,7 @@ void MasterMenuGUI_CreateMove(float frametime, struct usercmd_s *cmd, int active
 {
     (void)frametime;
     (void)active;
-    if (MasterMenu_IsOpen() && cmd)
+    if ((MasterMenu_IsOpen() || Demos_IsControlPanelOpen()) && cmd)
     {
         memset(cmd, 0, sizeof(*cmd));
         if (gEngfuncs.GetViewAngles)
@@ -1090,11 +1215,29 @@ void MasterMenuGUI_Render(float flTime)
 {
     PollSkyboxAsyncDialog();
     PollParticleAsyncDialog();
+    PollDemoFolderAsyncDialog();
 
     bool bMenuOpen = MasterMenu_IsOpen();
     bool bVacAlert = MasterMenu_IsVACBlockedRecently();
+    bool bPlaybackHud = Demos_ShouldDrawPlaybackOverlay();
+    bool bDemoCursor = Demos_IsControlPanelOpen() && !bMenuOpen;
+    bool bCursorWanted = bMenuOpen || bDemoCursor;
 
-    if (!g_bImGuiInitialized || (!bMenuOpen && !bVacAlert))
+    static bool s_bWasCursorWanted = false;
+    if (g_bImGuiInitialized && g_pMasterMenuContext && s_bWasCursorWanted && !bCursorWanted)
+    {
+        ImGui::SetCurrentContext(g_pMasterMenuContext);
+        ImGuiIO& ioReset = ImGui::GetIO();
+        ioReset.MouseDrawCursor = false;
+        ioReset.ClearInputMouse();
+        ioReset.ClearInputKeys();
+        ioReset.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+        ImGui::ClearActiveID();
+        MasterMenu_UpdateMenuOpenCVar(false);
+        s_bWasCursorWanted = false;
+    }
+
+    if (!g_bImGuiInitialized || (!bMenuOpen && !bVacAlert && !bPlaybackHud && !bDemoCursor))
         return;
 
     if (g_pMasterMenuContext)
@@ -1114,10 +1257,11 @@ void MasterMenuGUI_Render(float flTime)
     MasterMenu_CheckAutoSave();
 
     bool bWaitingAny = g_bWaitingForBind || s_bWaitingForTPKey || s_bWaitingForSwapKey ||
-                       s_bWaitingForXRayKey || (s_iWaitingForAbilityBind >= 0) || s_bWaitingForInspectBind;
-    MasterMenu_UpdateMenuOpenCVar(bWaitingAny);
+                       s_bWaitingForXRayKey || (s_iWaitingForAbilityBind >= 0) || s_bWaitingForInspectBind ||
+                       (s_iWaitingForDemoBind >= 0);
+    MasterMenu_UpdateMenuOpenCVar(bWaitingAny || bDemoCursor);
 
-    if (bMenuOpen && !ImGui::IsAnyMouseDown())
+    if (bCursorWanted && !ImGui::IsAnyMouseDown())
     {
         if (gEngfuncs.pfnSetMouseEnable)
             gEngfuncs.pfnSetMouseEnable(1);
@@ -1133,9 +1277,10 @@ void MasterMenuGUI_Render(float flTime)
         gEngfuncs.pfnGetScreenInfo(&scrinfo);
 
     io.DisplaySize = ImVec2((float)scrinfo.iWidth, (float)scrinfo.iHeight);
-    io.MouseDrawCursor = bMenuOpen;
+    io.MouseDrawCursor = bCursorWanted;
+    s_bWasCursorWanted = bCursorWanted;
 
-    if (bMenuOpen && g_hGameWnd)
+    if (bCursorWanted && g_hGameWnd)
     {
         POINT pt;
         if (GetCursorPos(&pt) && ScreenToClient(g_hGameWnd, &pt))
@@ -1393,7 +1538,8 @@ void MasterMenuGUI_Render(float flTime)
                     g_iActiveTab = 0;
 
                 bool bWaitingAny = g_bWaitingForBind || s_bWaitingForTPKey || s_bWaitingForSwapKey ||
-                                   s_bWaitingForXRayKey || (s_iWaitingForAbilityBind >= 0) || s_bWaitingForInspectBind;
+                                   s_bWaitingForXRayKey || (s_iWaitingForAbilityBind >= 0) || s_bWaitingForInspectBind ||
+                                   (s_iWaitingForDemoBind >= 0);
                 if (!bWaitingAny && ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_F, false))
                     s_bFocusSearchNextFrame = true;
 
@@ -1712,7 +1858,7 @@ void MasterMenuGUI_Render(float flTime)
                     case 6: DrawTab_Abilities(scale, &s_iWaitingForAbilityBind); break;
                     case 7: DrawTab_Maps(scale, &s_iMapLaunchMode); break;
                     case 8: DrawTab_Skins(scale, &s_bWaitingForInspectBind); break;
-                    case 9: DrawTab_Settings(scale, g_flFps, &g_bWaitingForBind, &s_bWaitingForTPKey, &s_bWaitingForXRayKey, &s_bWaitingForSwapKey, &s_bWaitingForInspectBind); break;
+                    case 9: DrawTab_Settings(scale, g_flFps, &g_bWaitingForBind, &s_bWaitingForTPKey, &s_bWaitingForXRayKey, &s_bWaitingForSwapKey, &s_bWaitingForInspectBind, &s_iWaitingForDemoBind); break;
                     default: break;
                     }
                 }
@@ -1723,6 +1869,9 @@ void MasterMenuGUI_Render(float flTime)
         }
         ImGui::End();
     }
+
+    if (bPlaybackHud)
+        Demos_DrawPlaybackOverlay(scale, scrinfo.iWidth, scrinfo.iHeight, bMenuOpen);
 
     ImGui::Render();
 

@@ -38,7 +38,7 @@ void        ClearAbilityTextureCache(void);
 TextureInfo GetKnifeIconTexture(const char* knifeKey);
 void        ClearKnifeIconTextureCache(void);
 
-// Async Explorer dialogs (Skybox & Particle PNG)
+// Async Explorer dialogs (Skybox, Particle PNG & Demo Folder — Wide-char / UTF-8, Windows + Proton safe)
 void StartSkyboxAsyncDialog(void);
 void PollSkyboxAsyncDialog(void);
 bool IsSkyboxDialogActive(void);
@@ -48,3 +48,7 @@ void PollParticleAsyncDialog(void);
 bool IsParticleDialogActive(void);
 const char* GetLastPickedParticlePath(void);
 void ClearLastPickedParticlePath(void);
+
+void StartDemoFolderAsyncDialog(void);
+void PollDemoFolderAsyncDialog(void);
+bool IsDemoFolderDialogActive(void);

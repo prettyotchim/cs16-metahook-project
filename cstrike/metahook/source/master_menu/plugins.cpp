@@ -6,6 +6,7 @@
 #include "plugins.h"
 #include "master_menu.h"
 #include "master_menu_gui.h"
+#include "master_demos.h"
 
 cl_exportfuncs_t gExportfuncs = { 0 };
 cl_enginefunc_t  gEngfuncs = { 0 };
@@ -46,6 +47,7 @@ void IPluginsV4::LoadClient(cl_exportfuncs_t *pExportFunc)
     pExportFunc->CL_CreateMove = HUD_CL_CreateMove;
     pExportFunc->HUD_PostRunCmd = HUD_PostRunCmd;
     pExportFunc->HUD_DirectorMessage = HUD_DirectorMessage;
+    pExportFunc->HUD_Frame = HUD_Frame;
     pExportFunc->HUD_GetStudioModelInterface = HUD_GetStudioModelInterface;
 }
 
@@ -77,6 +79,7 @@ int HUD_VidInit(void)
 
     MasterMenu_LoadConfig();
     MasterMenu_InitVACShield();
+    Demos_OnVidInit();
     MasterMenuGUI_VidInit();
     return result;
 }
@@ -92,6 +95,9 @@ int HUD_Redraw(float time, int intermission)
 
     // Weapon inspect animation guard & restore
     MasterMenu_InspectThink();
+
+    // Auto-record check after map settles
+    Demos_OnHudRedraw(time);
 
     // Render ImGui master menu on top of the screen
     MasterMenuGUI_Render(time);
@@ -114,6 +120,7 @@ void HUD_Reset(void)
         MasterMenu_Close();
 
     MasterMenu_ResetInspect();
+    Demos_OnReset();
 }
 
 void HUD_PlayerMove(struct playermove_s *ppmove, qboolean server)
@@ -140,7 +147,7 @@ int HUD_Key_Event(int down, int keynum, const char *pszCurrentBinding)
 
 void HUD_IN_MouseEvent(int mstate)
 {
-    if (MasterMenu_IsOpen())
+    if (MasterMenu_IsOpen() || Demos_IsControlPanelOpen())
     {
         return; // Swallows mouse clicks from game engine without interfering with ImGui Win32 WndProc
     }
@@ -151,7 +158,7 @@ void HUD_IN_MouseEvent(int mstate)
 
 void HUD_IN_Accumulate(void)
 {
-    if (MasterMenu_IsOpen())
+    if (MasterMenu_IsOpen() || Demos_IsControlPanelOpen())
     {
         MasterMenuGUI_Accumulate();
         return;
@@ -163,7 +170,7 @@ void HUD_IN_Accumulate(void)
 
 void HUD_CL_CreateMove(float frametime, struct usercmd_s *cmd, int active)
 {
-    if (MasterMenu_IsOpen())
+    if (MasterMenu_IsOpen() || Demos_IsControlPanelOpen())
     {
         MasterMenuGUI_CreateMove(frametime, cmd, active);
         return;
@@ -189,6 +196,14 @@ void HUD_DirectorMessage(int iSize, void *pbuf)
         gExportfuncs.HUD_DirectorMessage(iSize, pbuf);
 }
 
+void HUD_Frame(double time)
+{
+    if (gExportfuncs.HUD_Frame)
+        gExportfuncs.HUD_Frame(time);
+
+    Demos_OnFrame();
+}
+
 static r_studio_interface_t g_StudioInterfaceHook = { 0 };
 engine_studio_api_t* g_pEngineStudio = NULL;
 static int (*g_pfnStudioDrawModel)(int flags) = NULL;
@@ -205,12 +220,15 @@ static int Hook_StudioDrawModel(int flags)
         }
     }
 
+    bool bDemoHandFix = MasterMenu_BeginDemoHandednessFix(entity);
     bool bPaintOverride = MasterMenu_BeginViewModelPaintOverride(entity);
     int ret = 0;
     if (g_pfnStudioDrawModel)
         ret = g_pfnStudioDrawModel(flags);
     if (bPaintOverride)
         MasterMenu_EndViewModelPaintOverride();
+    if (bDemoHandFix)
+        MasterMenu_EndDemoHandednessFix();
 
     return ret;
 }

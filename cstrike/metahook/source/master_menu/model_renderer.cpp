@@ -1523,7 +1523,7 @@ static void EvalModelBonesAt(const studiohdr_t* hdr, const std::vector<byte>& da
 	}
 }
 
-GLuint ModelRenderer_RenderModel(const std::string& mdlPath, float yaw, float pitch, float zoom, bool showHands, int viewW, int viewH, const char* paintPath, unsigned int paintSlotMask, const HoloPreviewParams* holo)
+GLuint ModelRenderer_RenderModel(const std::string& mdlPath, float yaw, float pitch, float zoom, bool showHands, int viewW, int viewH, const char* paintPath, unsigned int paintSlotMask, const HoloPreviewParams* holo, bool leftHand)
 {
 	(void)showHands;
 
@@ -1803,13 +1803,14 @@ GLuint ModelRenderer_RenderModel(const std::string& mdlPath, float yaw, float pi
 	glLoadIdentity();
 
 	// Framing pullback and centering so right-handed weapons sit cleanly on the right
-	glTranslatef(model.flipX ? -0.15f : 0.15f, -0.35f, -2.8f);
+	bool effFlipX = leftHand ? !model.flipX : model.flipX;
+	glTranslatef(effFlipX ? -0.15f : 0.15f, -0.35f, -2.8f);
 
 	if (pitch != 0.0f) glRotatef(pitch, 1.0f, 0.0f, 0.0f);
 	if (yaw != 0.0f) glRotatef(yaw, 0.0f, 1.0f, 0.0f);
 
 	// Mirror left-handed CS 1.6 viewmodels to true right-handed view (matches cl_righthand 1!)
-	if (model.flipX)
+	if (effFlipX)
 		glScalef(-1.0f, 1.0f, 1.0f);
 
 	// Convert GoldSrc coordinate space (+X fwd, +Y left, +Z up) to OpenGL eye space (+X right, +Y up, -Z fwd)

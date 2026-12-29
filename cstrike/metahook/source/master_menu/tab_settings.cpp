@@ -1,4 +1,5 @@
 #include "tab_settings.h"
+#include "master_demos.h"
 #include "gui_common.h"
 #include "master_theme.h"
 #include "master_widgets.h"
@@ -75,7 +76,7 @@ static void ApplyGameVolume(float newVol, bool writeCfg)
 void TabSettings_SetSubTab(int idx)
 {
     if (idx < 0) idx = 0;
-    if (idx > 5) idx = 5;
+    if (idx > 6) idx = 6;
     s_iSubTabSettings = idx;
 }
 static char  s_szConfigFeedback[160] = "";
@@ -127,7 +128,8 @@ void DrawTab_Settings(float scale, float fps,
                       bool* pbWaitingTPKey,
                       bool* pbWaitingXRayKey,
                       bool* pbWaitingSwapKey,
-                      bool* pbWaitingInspectBind)
+                      bool* pbWaitingInspectBind,
+                      int* piWaitingDemoBind)
 {
     const TacPalette& p = MasterTheme_GetPalette();
     ImFont* regFont = MasterTheme_GetFontRegular();
@@ -137,15 +139,18 @@ void DrawTab_Settings(float scale, float fps,
     ImFont* monoBold = MasterTheme_GetFontMonoBold();
     if (!monoBold) monoBold = boldFont;
 
-    const char* subTabs[6] = {
+    const char* subTabs[7] = {
         Loc("Клавиши", "Hotkeys"),
         Loc("Конфиг", "Config"),
-        Loc("Защита VAC", "VAC Shield"),
+        Loc("VAC", "VAC"),
         Loc("Сеть", "Network"),
         Loc("Система", "System"),
-        Loc("Звук", "Audio")
+        Loc("Звук", "Audio"),
+        Loc("Демки", "Demos")
     };
-    Tac_Segmented("##settings_subtabs", &s_iSubTabSettings, subTabs, 6, 28.0f);
+    Tac_Segmented("##settings_subtabs", &s_iSubTabSettings, subTabs, 7, 28.0f);
+    if (s_iSubTabSettings != 6 && piWaitingDemoBind)
+        *piWaitingDemoBind = -1;
     ImGui::Spacing();
 
     if (s_iSubTabSettings == 0)
@@ -957,5 +962,9 @@ void DrawTab_Settings(float scale, float fps,
                 ExecCmd("wm_hs_test_bodykill");
         }
         Tac_EndModuleCard();
+    }
+    else if (s_iSubTabSettings == 6)
+    {
+        DrawTab_SettingsDemos(scale, piWaitingDemoBind);
     }
 }

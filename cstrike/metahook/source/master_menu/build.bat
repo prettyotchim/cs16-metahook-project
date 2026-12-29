@@ -41,10 +41,12 @@ echo Building %LOCAL_OUT%...
   -I "%SDK%\include\Interface" ^
   -I "imgui" ^
   -D "WIN32" -D "NDEBUG" -D "_WINDOWS" -D "_USRDLL" ^
+  -D "_WIN32_WINNT=0x0600" -D "NTDDI_VERSION=0x06000000" ^
   -D "IMGUI_IMPL_WIN32_DISABLE_GAMEPAD" ^
   -finput-charset=UTF-8 -fexec-charset=UTF-8 ^
   "plugins.cpp" ^
   "master_menu.cpp" ^
+  "master_demos.cpp" ^
   "master_menu_gui.cpp" ^
   "master_search.cpp" ^
   "master_theme.cpp" ^
@@ -60,6 +62,7 @@ echo Building %LOCAL_OUT%...
   "tab_maps.cpp" ^
   "tab_skins.cpp" ^
   "tab_settings.cpp" ^
+  "tab_settings_demos.cpp" ^
   "model_renderer.cpp" ^
   "player_preview.cpp" ^
   "imgui\imgui.cpp" ^
@@ -69,7 +72,7 @@ echo Building %LOCAL_OUT%...
   "imgui\imgui_impl_win32.cpp" ^
   "imgui\imgui_impl_opengl2.cpp" ^
   "%SDK%\include\HLSDK\common\interface.cpp" ^
-  -lopengl32 -lgdi32 -ldwmapi -lcomdlg32 -lole32 -lws2_32 -static-libgcc -static-libstdc++ ^
+  -lopengl32 -lgdi32 -ldwmapi -lcomdlg32 -lole32 -lshell32 -luuid -lws2_32 -static-libgcc -static-libstdc++ ^
   -o "%LOCAL_OUT%"
 
 if %ERRORLEVEL% NEQ 0 (

@@ -580,7 +580,22 @@ static const MasterSearchEntry s_Catalog[] = {
       "громкость звук аудио тише громче мут выключить звук volume audio sound mute", "volume", false },
     { 9, 5, "settings_headshot", "Эффект хэдшота CS2 (звуки Valorant / динь, искры, кровь)", "CS2 Headshot Impact (Valorant / Dink Sounds, Sparks, Blood)",
       "Эффект хэдшота CS2", "CS2 Headshot Impact", "Звук", "Audio",
-      "хэдшот хедшот голова cs2 кс2 динь dink valorant валорант колокольчик kill_doof wav искры кровь декаль headshot sound sparks blood", "wm_hs_enable", true }
+      "хэдшот хедшот голова cs2 кс2 динь dink valorant валорант колокольчик kill_doof wav искры кровь декаль headshot sound sparks blood", "wm_hs_enable", true },
+    { 9, 6, "settings_demos_rec", "Автозапись демок, старт/стоп и горячие клавиши (метка, управление, скрытие UI)", "Auto-Record Demos, Start/Stop & Hotkeys (Bookmark, Controls, Hide UI)",
+      "Запись и статус", "Recording & Status", "Демки", "Demos",
+      "демки демо запись автозапись record stop demo матч pov повтор метка закладка bookmark курсор управление скрыть интерфейс ctrl hide", "mm_demo_autorecord", true },
+    { 9, 6, "settings_demos_storage", "Папка сохранения демок, выбор через Проводник и свободное место", "Demo Storage Folder, Explorer Picker & Disk Space",
+      "Хранилище и автоочистка", "Storage & Auto-Cleanup", "Демки", "Demos",
+      "папка путь проводник explorer открыть место диск гб мб хранилище demo folder dir", "mm_demo_dir", false },
+    { 9, 6, "settings_demos_storage", "Автоудаление старых демок (дни хранения и лимит ГБ)", "Auto-Delete Old Demos (Retention Days & Size Cap)",
+      "Хранилище и автоочистка", "Storage & Auto-Cleanup", "Демки", "Demos",
+      "автоудаление очистка срок хранение дней лимит гб обрывки retention cleanup delete", "mm_demo_retention_days", false },
+    { 9, 6, "settings_demos_playback", "Снимок визуальных настроек (.mmmeta), возврат на сервер и плеер playdemo/viewdemo", "Visual Snapshot (.mmmeta), Return to Server & playdemo/viewdemo Player",
+      "Снимок настроек и просмотр", "Snapshot & Playback", "Демки", "Demos",
+      "снимок настройки просмотр плеер playdemo viewdemo перемотка таймлайн скорость пауза вернуться сервер snapshot return", "mm_demo_restore_snapshot", true },
+    { 9, 6, "settings_demos_list", "Библиотека записей (поиск, избранное, запуск, удаление)", "Recordings Library (Search, Favorites, Play, Delete)",
+      "Библиотека записей", "Recordings Library", "Демки", "Demos",
+      "библиотека список демки избранное переименовать удалить смотреть play demo library", "", false }
 };
 
 static const int s_CatalogCount = (int)(sizeof(s_Catalog) / sizeof(s_Catalog[0]));

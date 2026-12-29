@@ -1,4 +1,5 @@
 #include "gui_common.h"
+#include "master_demos.h"
 #include "master_theme.h"
 #include "plugins.h"
 
@@ -19,6 +20,8 @@
 #include <string>
 #include <commdlg.h>
 #include <objbase.h>
+#include <shlobj.h>
+#include <shobjidl.h>
 
 #ifndef GL_CLAMP_TO_EDGE
 #define GL_CLAMP_TO_EDGE 0x812F
@@ -693,30 +696,30 @@ void ClearKnifeIconTextureCache(void)
 }
 
 // -----------------------------------------------------------------------------
-// Async Explorer Dialogs (Skybox & Particle PNG)
+// Async Explorer Dialogs (Skybox, Particle PNG & Demo Folder — Wide-char / UTF-8)
 // -----------------------------------------------------------------------------
 struct AsyncFileDialog
 {
     HANDLE hThread;
     volatile bool bActive;
     volatile bool bHasNewResult;
-    char szResult[MAX_PATH];
-    char szInitialDir[MAX_PATH];
-    char szTitle[128];
-    const char* lpstrFilter;
+    char szResult[MAX_PATH * 3];       // UTF-8
+    wchar_t wszInitialDir[MAX_PATH * 2];
+    wchar_t wszTitle[160];
+    const wchar_t* lpstrFilter;
 };
 
 static AsyncFileDialog g_SkyboxAsyncDialog = {
     NULL, false, false, { 0 }, { 0 }, { 0 },
-    "Image & GIF Files (*.png;*.jpg;*.jpeg;*.bmp;*.tga;*.gif)\0*.png;*.jpg;*.jpeg;*.bmp;*.tga;*.gif\0All Files (*.*)\0*.*\0"
+    L"Image & GIF Files (*.png;*.jpg;*.jpeg;*.bmp;*.tga;*.gif)\0*.png;*.jpg;*.jpeg;*.bmp;*.tga;*.gif\0All Files (*.*)\0*.*\0"
 };
 
 static AsyncFileDialog g_ParticleAsyncDialog = {
     NULL, false, false, { 0 }, { 0 }, { 0 },
-    "PNG & Image Files (*.png;*.jpg;*.jpeg;*.bmp;*.tga)\0*.png;*.jpg;*.jpeg;*.bmp;*.tga\0All Files (*.*)\0*.*\0"
+    L"PNG & Image Files (*.png;*.jpg;*.jpeg;*.bmp;*.tga)\0*.png;*.jpg;*.jpeg;*.bmp;*.tga\0All Files (*.*)\0*.*\0"
 };
 
-static char s_szLastPickedParticlePath[MAX_PATH] = "";
+static char s_szLastPickedParticlePath[MAX_PATH * 3] = "";
 
 static DWORD WINAPI AsyncFileDialogThread(LPVOID lpParam)
 {
@@ -727,21 +730,22 @@ static DWORD WINAPI AsyncFileDialogThread(LPVOID lpParam)
 
     HRESULT hrCom = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
 
-    char szFile[MAX_PATH] = { 0 };
-    OPENFILENAMEA ofn;
+    wchar_t wszFile[MAX_PATH * 2] = { 0 };
+    OPENFILENAMEW ofn;
     memset(&ofn, 0, sizeof(ofn));
     ofn.lStructSize = sizeof(ofn);
     ofn.hwndOwner = NULL;
     ofn.lpstrFilter = pDlg->lpstrFilter;
-    ofn.lpstrFile = szFile;
-    ofn.nMaxFile = sizeof(szFile);
-    ofn.lpstrTitle = pDlg->szTitle;
-    ofn.lpstrInitialDir = pDlg->szInitialDir[0] ? pDlg->szInitialDir : NULL;
+    ofn.lpstrFile = wszFile;
+    ofn.nMaxFile = (DWORD)(sizeof(wszFile) / sizeof(wszFile[0]));
+    ofn.lpstrTitle = pDlg->wszTitle;
+    ofn.lpstrInitialDir = pDlg->wszInitialDir[0] ? pDlg->wszInitialDir : NULL;
     ofn.Flags = OFN_EXPLORER | OFN_ENABLESIZING | OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_DONTADDTORECENT;
 
-    if (GetOpenFileNameA(&ofn))
+    if (GetOpenFileNameW(&ofn))
     {
-        strncpy(pDlg->szResult, szFile, sizeof(pDlg->szResult) - 1);
+        std::string utf8 = Demos_WideToUtf8(wszFile);
+        strncpy(pDlg->szResult, utf8.c_str(), sizeof(pDlg->szResult) - 1);
         pDlg->szResult[sizeof(pDlg->szResult) - 1] = '\0';
         pDlg->bHasNewResult = true;
     }
@@ -761,20 +765,23 @@ static void StartAsyncFileDialog(AsyncFileDialog* pDlg, const char* title, const
     pDlg->bActive = true;
     pDlg->bHasNewResult = false;
     pDlg->szResult[0] = '\0';
-    strncpy(pDlg->szTitle, title ? title : "", sizeof(pDlg->szTitle) - 1);
-    pDlg->szTitle[sizeof(pDlg->szTitle) - 1] = '\0';
 
-    char szInitialDir[MAX_PATH] = { 0 };
-    DWORD len = GetCurrentDirectoryA(sizeof(szInitialDir), szInitialDir);
+    std::wstring wTitle = Demos_Utf8ToWide(title ? title : "");
+    wcsncpy(pDlg->wszTitle, wTitle.c_str(), (sizeof(pDlg->wszTitle) / sizeof(pDlg->wszTitle[0])) - 1);
+    pDlg->wszTitle[(sizeof(pDlg->wszTitle) / sizeof(pDlg->wszTitle[0])) - 1] = L'\0';
+
+    wchar_t wszCwd[MAX_PATH * 2] = { 0 };
+    DWORD len = GetCurrentDirectoryW((DWORD)(sizeof(wszCwd) / sizeof(wszCwd[0])), wszCwd);
     if (len > 0 && relSubDir && relSubDir[0])
     {
-        strncat(szInitialDir, relSubDir, sizeof(szInitialDir) - strlen(szInitialDir) - 1);
-        strncpy(pDlg->szInitialDir, szInitialDir, sizeof(pDlg->szInitialDir) - 1);
-        pDlg->szInitialDir[sizeof(pDlg->szInitialDir) - 1] = '\0';
+        std::wstring wSub = Demos_Utf8ToWide(relSubDir);
+        std::wstring wInit = std::wstring(wszCwd) + wSub;
+        wcsncpy(pDlg->wszInitialDir, wInit.c_str(), (sizeof(pDlg->wszInitialDir) / sizeof(pDlg->wszInitialDir[0])) - 1);
+        pDlg->wszInitialDir[(sizeof(pDlg->wszInitialDir) / sizeof(pDlg->wszInitialDir[0])) - 1] = L'\0';
     }
     else
     {
-        pDlg->szInitialDir[0] = '\0';
+        pDlg->wszInitialDir[0] = L'\0';
     }
 
     if (pDlg->hThread)
@@ -859,4 +866,189 @@ const char* GetLastPickedParticlePath(void)
 void ClearLastPickedParticlePath(void)
 {
     s_szLastPickedParticlePath[0] = '\0';
+}
+
+// -----------------------------------------------------------------------------
+// Async Folder Picker Dialog (Demo Storage Folder — IFileOpenDialog + SHBrowseForFolderW fallback)
+// -----------------------------------------------------------------------------
+struct AsyncFolderDialog
+{
+    HANDLE hThread;
+    volatile bool bActive;
+    volatile bool bHasNewResult;
+    char szResult[MAX_PATH * 3]; // UTF-8
+    wchar_t wszInitialDir[MAX_PATH * 2];
+    wchar_t wszTitle[160];
+};
+
+static AsyncFolderDialog g_DemoFolderAsyncDialog = { NULL, false, false, { 0 }, { 0 }, { 0 } };
+
+typedef HRESULT (WINAPI *PFN_SHCreateItemFromParsingName)(PCWSTR pszPath, IBindCtx *pbc, REFIID riid, void **ppv);
+
+static int CALLBACK BrowseForFolderCallbackW(HWND hwnd, UINT uMsg, LPARAM lParam, LPARAM lpData)
+{
+    (void)lParam;
+    if (uMsg == BFFM_INITIALIZED && lpData != 0)
+        SendMessageW(hwnd, BFFM_SETSELECTIONW, TRUE, lpData);
+    return 0;
+}
+
+static DWORD WINAPI AsyncFolderDialogThread(LPVOID lpParam)
+{
+    AsyncFolderDialog* pDlg = (AsyncFolderDialog*)lpParam;
+    if (!pDlg) return 0;
+
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+    HRESULT hrCom = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+
+    bool picked = false;
+    std::wstring chosenW;
+
+    // 1. Modern Windows Explorer folder picker (also supported on modern Wine/Proton)
+    IFileOpenDialog* pFod = NULL;
+    HRESULT hr = CoCreateInstance(CLSID_FileOpenDialog, NULL, CLSCTX_INPROC_SERVER, IID_IFileOpenDialog, (void**)&pFod);
+    if (SUCCEEDED(hr) && pFod)
+    {
+        DWORD opts = 0;
+        if (SUCCEEDED(pFod->GetOptions(&opts)))
+            pFod->SetOptions(opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
+
+        if (pDlg->wszTitle[0])
+            pFod->SetTitle(pDlg->wszTitle);
+
+        if (pDlg->wszInitialDir[0])
+        {
+            HMODULE hShell32 = GetModuleHandleW(L"shell32.dll");
+            if (!hShell32) hShell32 = LoadLibraryW(L"shell32.dll");
+            PFN_SHCreateItemFromParsingName pfnCreateItem = hShell32
+                ? (PFN_SHCreateItemFromParsingName)GetProcAddress(hShell32, "SHCreateItemFromParsingName")
+                : NULL;
+            if (pfnCreateItem)
+            {
+                IShellItem* pInitItem = NULL;
+                if (SUCCEEDED(pfnCreateItem(pDlg->wszInitialDir, NULL, IID_IShellItem, (void**)&pInitItem)) && pInitItem)
+                {
+                    pFod->SetFolder(pInitItem);
+                    pInitItem->Release();
+                }
+            }
+        }
+
+        hr = pFod->Show(NULL);
+        if (SUCCEEDED(hr))
+        {
+            IShellItem* pItem = NULL;
+            if (SUCCEEDED(pFod->GetResult(&pItem)) && pItem)
+            {
+                PWSTR pszPath = NULL;
+                if (SUCCEEDED(pItem->GetDisplayName(SIGDN_FILESYSPATH, &pszPath)) && pszPath)
+                {
+                    chosenW = pszPath;
+                    CoTaskMemFree(pszPath);
+                    picked = true;
+                }
+                pItem->Release();
+            }
+        }
+        else if (hr != HRESULT_FROM_WIN32(ERROR_CANCELLED))
+        {
+            // Some minimal Wine/Proton builds fail Show() with E_NOTIMPL -> fall through to SHBrowseForFolderW
+            pFod->Release();
+            pFod = NULL;
+        }
+        if (pFod)
+            pFod->Release();
+    }
+
+    // 2. Fallback for older Wine/Proton prefixes where IFileOpenDialog is unavailable
+    if (!picked && hr != HRESULT_FROM_WIN32(ERROR_CANCELLED))
+    {
+        wchar_t wszDisplay[MAX_PATH] = { 0 };
+        BROWSEINFOW bi;
+        memset(&bi, 0, sizeof(bi));
+        bi.hwndOwner = NULL;
+        bi.pszDisplayName = wszDisplay;
+        bi.lpszTitle = pDlg->wszTitle;
+        bi.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE | BIF_USENEWUI;
+        bi.lpfn = BrowseForFolderCallbackW;
+        bi.lParam = (LPARAM)(pDlg->wszInitialDir[0] ? pDlg->wszInitialDir : NULL);
+
+        PIDLIST_ABSOLUTE pidl = SHBrowseForFolderW(&bi);
+        if (pidl)
+        {
+            wchar_t wszPath[MAX_PATH * 2] = { 0 };
+            if (SHGetPathFromIDListW(pidl, wszPath))
+            {
+                chosenW = wszPath;
+                picked = true;
+            }
+            CoTaskMemFree(pidl);
+        }
+    }
+
+    if (picked && !chosenW.empty())
+    {
+        std::string utf8 = Demos_WideToUtf8(chosenW.c_str());
+        strncpy(pDlg->szResult, utf8.c_str(), sizeof(pDlg->szResult) - 1);
+        pDlg->szResult[sizeof(pDlg->szResult) - 1] = '\0';
+        pDlg->bHasNewResult = true;
+    }
+
+    if (SUCCEEDED(hrCom))
+        CoUninitialize();
+
+    pDlg->bActive = false;
+    return 0;
+}
+
+void StartDemoFolderAsyncDialog(void)
+{
+    if (g_DemoFolderAsyncDialog.bActive)
+        return;
+
+    g_DemoFolderAsyncDialog.bActive = true;
+    g_DemoFolderAsyncDialog.bHasNewResult = false;
+    g_DemoFolderAsyncDialog.szResult[0] = '\0';
+
+    std::wstring wTitle = Demos_Utf8ToWide(Loc("Выберите папку для сохранения демок", "Select Demo Storage Folder"));
+    wcsncpy(g_DemoFolderAsyncDialog.wszTitle, wTitle.c_str(), (sizeof(g_DemoFolderAsyncDialog.wszTitle) / sizeof(g_DemoFolderAsyncDialog.wszTitle[0])) - 1);
+    g_DemoFolderAsyncDialog.wszTitle[(sizeof(g_DemoFolderAsyncDialog.wszTitle) / sizeof(g_DemoFolderAsyncDialog.wszTitle[0])) - 1] = L'\0';
+
+    std::string curDir = Demos_GetResolvedDir();
+    Demos_EnsureDirExists(curDir);
+    std::wstring wInit = Demos_Utf8ToWide(curDir.c_str());
+    wcsncpy(g_DemoFolderAsyncDialog.wszInitialDir, wInit.c_str(), (sizeof(g_DemoFolderAsyncDialog.wszInitialDir) / sizeof(g_DemoFolderAsyncDialog.wszInitialDir[0])) - 1);
+    g_DemoFolderAsyncDialog.wszInitialDir[(sizeof(g_DemoFolderAsyncDialog.wszInitialDir) / sizeof(g_DemoFolderAsyncDialog.wszInitialDir[0])) - 1] = L'\0';
+
+    if (g_DemoFolderAsyncDialog.hThread)
+    {
+        CloseHandle(g_DemoFolderAsyncDialog.hThread);
+        g_DemoFolderAsyncDialog.hThread = NULL;
+    }
+
+    g_DemoFolderAsyncDialog.hThread = CreateThread(NULL, 0, AsyncFolderDialogThread, &g_DemoFolderAsyncDialog, 0, NULL);
+}
+
+void PollDemoFolderAsyncDialog(void)
+{
+    if (g_DemoFolderAsyncDialog.bHasNewResult)
+    {
+        g_DemoFolderAsyncDialog.bHasNewResult = false;
+        SetCVarString("mm_demo_dir", g_DemoFolderAsyncDialog.szResult);
+        Demos_EnsureDirExists(g_DemoFolderAsyncDialog.szResult);
+        Demos_MarkDirtyList();
+        MasterMenu_MarkDirty(true);
+        Demos_SetStatusMessage(Loc("Папка сохранения демок обновлена.", "Demo storage folder updated."), false);
+    }
+
+    if (!g_DemoFolderAsyncDialog.bActive && g_DemoFolderAsyncDialog.hThread)
+    {
+        CloseHandle(g_DemoFolderAsyncDialog.hThread);
+        g_DemoFolderAsyncDialog.hThread = NULL;
+    }
+}
+
+bool IsDemoFolderDialogActive(void)
+{
+    return g_DemoFolderAsyncDialog.bActive;
 }
