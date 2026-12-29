@@ -1165,7 +1165,7 @@ static void DrawOthersSnowballSubTab(float scale, int* pMapLaunchMode)
     ImGui::EndChild();
 }
 
-static void DrawOthersBhopSubTab(float scale, int* pMapLaunchMode)
+static void DrawOthersBhopSubTab(float scale, int* pMapLaunchMode, bool* pbWaitingDDRunKey)
 {
     const TacPalette& p = MasterTheme_GetPalette();
     ImFont* regFont = MasterTheme_GetFontRegular();
@@ -1259,6 +1259,8 @@ static void DrawOthersBhopSubTab(float scale, int* pMapLaunchMode)
             {
                 SetCVarBool("mm_bhop_predict", bBhopPred);
             }
+
+            DrawDDRunSettingsSection("bhop", scale, pbWaitingDDRunKey);
         }
         Tac_EndModuleCard();
     }
@@ -1407,7 +1409,7 @@ static void DrawOthersBhopSubTab(float scale, int* pMapLaunchMode)
 // -----------------------------------------------------------------------------
 // TAB 6: MAP BROWSER (Full-Height Direct Browser, No Subtabs)
 // -----------------------------------------------------------------------------
-void DrawTab_Maps(float scale, int* pMapLaunchMode)
+void DrawTab_Maps(float scale, int* pMapLaunchMode, bool* pbWaitingDDRunKey)
 {
     int curFrame = ImGui::GetFrameCount();
     if (s_LastDrawFrame < 0 || curFrame - s_LastDrawFrame > 1)
@@ -1628,7 +1630,7 @@ void DrawTab_Maps(float scale, int* pMapLaunchMode)
         if (s_iOthersSubTab == 0)
             DrawOthersSnowballSubTab(scale, pMapLaunchMode);
         else
-            DrawOthersBhopSubTab(scale, pMapLaunchMode);
+            DrawOthersBhopSubTab(scale, pMapLaunchMode, pbWaitingDDRunKey);
         return;
     }
 

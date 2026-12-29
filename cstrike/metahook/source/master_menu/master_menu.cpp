@@ -18,6 +18,7 @@
 #include <event_api.h>
 #include <usercmd.h>
 #include <pm_defs.h>
+#include <pm_movevars.h>
 #include <r_studioint.h>
 #include <math.h>
 #include <vector>
@@ -743,6 +744,11 @@ static const CVarConfigDef s_CVarConfigTable[] = {
     { "Visuals", "fov_value", "spec_custom_fov_value", "90" },
     { "Visuals", "fov_lock_vm", "spec_custom_fov_lock_vm", "0" },
     { "Visuals", "bhop", "spec_bhop", "1" },
+    { "Visuals", "ddrun", "spec_ddrun", "0" },
+    { "Visuals", "ddrun_mode", "mm_ddrun_mode", "0" },
+    { "Visuals", "ddrun_hybrid", "mm_ddrun_hybrid", "1" },
+    { "Visuals", "ddrun_key", "mm_ddrun_key", "mouse5" },
+    { "Visuals", "ddrun_autostrafe", "mm_ddrun_autostrafe", "0" },
     { "Visuals", "box", "spec_xray_box", "1" },
     { "Visuals", "box_style", "spec_xray_box_style", "1" },
     { "Visuals", "corner_len", "spec_xray_corner_len", "28" },
@@ -2345,10 +2351,105 @@ void MasterMenu_ApplyBhop(void)
 #ifndef MOVETYPE_NOCLIP
 #define MOVETYPE_NOCLIP 8
 #endif
+#ifndef FL_DUCKING
+#define FL_DUCKING (1 << 14)
+#endif
+#ifndef IN_MOVELEFT
+#define IN_MOVELEFT (1 << 9)
+#endif
+#ifndef IN_MOVERIGHT
+#define IN_MOVERIGHT (1 << 10)
+#endif
 
 static bool  s_bBhopPreJump = false;
 static float s_vBhopOrigVel[2] = { 0.0f, 0.0f };
 static float s_flBhopOrigMaxSpeed = 250.0f;
+
+// =============================================================================
+// Auto Double-Duck / Ground Strafe (GS / SGS)
+// Exploits GoldSrc PM_UnDuck() (+18u origin pop when bInDuck && !FL_DUCKING
+// on ground under mp_unduck_method 0) purely via usercmd_t IN_DUCK pulses so
+// client prediction and server physics stay 100% synchronized.
+// =============================================================================
+struct DDRunPMoveSnapshot
+{
+    bool  valid;
+    DWORD updateTick;
+    int   onground;
+    int   flags;
+    int   oldbuttons;
+    int   bInDuck;
+    int   usehull;
+    int   dead;
+    int   spectator;
+    int   waterlevel;
+    int   movetype;
+    float waterjumptime;
+    float maxspeed;
+    float airaccelerate;
+    float velocity[3];
+    bool  canPopUp18;
+};
+
+static DDRunPMoveSnapshot s_LastPMove = { 0 };
+static bool s_bDDRunKeyDown = false;
+static bool s_bDDRunKeySwallowed = false;
+static bool s_bDDRunRmbDown = false;
+static bool s_bDDRunRmbSwallowed = false;
+static bool s_bDDRunCmdDown = false;
+static int  s_iDDRunStrafeSign = 1;
+
+static int GetDDRunActiveWeaponId(void)
+{
+    int weaponId = s_currentWeaponId;
+    if (weaponId <= 0 && gEngfuncs.GetViewModel)
+    {
+        cl_entity_t* vm = gEngfuncs.GetViewModel();
+        if (vm && vm->model && vm->model->name)
+            weaponId = MasterMenu_GetWeaponIdFromModelName(vm->model->name);
+    }
+    return weaponId;
+}
+
+static bool WeaponHasAltFire(int weaponId)
+{
+    // Unknown weapon: fail safe and keep RMB untouched until CurWeapon is known
+    if (weaponId <= 0)
+        return true;
+
+    switch (weaponId)
+    {
+    case WEAPON_AWP:
+    case WEAPON_SCOUT:
+    case WEAPON_G3SG1:
+    case WEAPON_SG550:
+    case WEAPON_AUG:
+    case WEAPON_SG552:
+    case WEAPON_M4A1:
+    case WEAPON_USP:
+    case WEAPON_GLOCK:
+    case WEAPON_GLOCK18:
+    case WEAPON_FAMAS:
+    case WEAPON_KNIFE:
+        return true;
+    default:
+        return false;
+    }
+}
+
+static void Cmd_DDRunDown(void) { s_bDDRunCmdDown = true; }
+static void Cmd_DDRunUp(void)   { s_bDDRunCmdDown = false; }
+
+void MasterMenu_ResetDDRun(void)
+{
+    s_bDDRunKeyDown = false;
+    s_bDDRunKeySwallowed = false;
+    s_bDDRunRmbDown = false;
+    s_bDDRunRmbSwallowed = false;
+    s_bDDRunCmdDown = false;
+    s_iDDRunStrafeSign = 1;
+    s_LastPMove.valid = false;
+}
 
 void MasterMenu_PrePlayerMove(struct playermove_s *ppmove, int server)
 {
@@ -2378,6 +2479,42 @@ void MasterMenu_PrePlayerMove(struct playermove_s *ppmove, int server)
 
 void MasterMenu_PostPlayerMove(struct playermove_s *ppmove, int server)
 {
+    if (!server && ppmove)
+    {
+        s_LastPMove.valid         = true;
+        s_LastPMove.updateTick    = GetTickCount();
+        s_LastPMove.onground      = ppmove->onground;
+        s_LastPMove.flags         = ppmove->flags;
+        s_LastPMove.oldbuttons    = ppmove->oldbuttons;
+        s_LastPMove.bInDuck       = (int)ppmove->bInDuck;
+        s_LastPMove.usehull       = ppmove->usehull;
+        s_LastPMove.dead          = (int)ppmove->dead;
+        s_LastPMove.spectator     = ppmove->spectator;
+        s_LastPMove.waterlevel    = ppmove->waterlevel;
+        s_LastPMove.movetype      = ppmove->movetype;
+        s_LastPMove.waterjumptime = ppmove->waterjumptime;
+        s_LastPMove.maxspeed      = ppmove->maxspeed;
+        s_LastPMove.airaccelerate = (ppmove->movevars && ppmove->movevars->airaccelerate > 0.0f) ? ppmove->movevars->airaccelerate : 10.0f;
+        s_LastPMove.velocity[0]   = ppmove->velocity[0];
+        s_LastPMove.velocity[1]   = ppmove->velocity[1];
+        s_LastPMove.velocity[2]   = ppmove->velocity[2];
+        s_LastPMove.canPopUp18    = true;
+
+        cvar_t* cvDDRun = gEngfuncs.pfnGetCvarPointer ? gEngfuncs.pfnGetCvarPointer("spec_ddrun") : NULL;
+        if (cvDDRun && cvDDRun->value != 0.0f &&
+            !ppmove->dead && !ppmove->spectator &&
+            ppmove->onground != -1 && ppmove->usehull == 0 &&
+            !ppmove->bInDuck && !(ppmove->flags & FL_DUCKING) &&
+            ppmove->PM_PlayerTrace)
+        {
+            float dz = ppmove->player_mins[1][2] - ppmove->player_mins[0][2];
+            if (dz <= 0.0f) dz = 18.0f;
+            vec3_t testOrg = { ppmove->origin[0], ppmove->origin[1], ppmove->origin[2] + dz };
+            pmtrace_t tr = ppmove->PM_PlayerTrace(testOrg, testOrg, PM_NORMAL, -1);
+            s_LastPMove.canPopUp18 = (tr.startsolid == 0);
+        }
+    }
+
     if (!s_bBhopPreJump || server || !ppmove)
     {
         s_bBhopPreJump = false;
@@ -2398,6 +2535,195 @@ void MasterMenu_PostPlayerMove(struct playermove_s *ppmove, int server)
         {
             ppmove->velocity[0] = s_vBhopOrigVel[0];
             ppmove->velocity[1] = s_vBhopOrigVel[1];
+        }
+    }
+}
+
+static float NormalizeAngleRad(float a)
+{
+    const float kPi = 3.14159265358979323846f;
+    while (a > kPi)  a -= 2.0f * kPi;
+    while (a < -kPi) a += 2.0f * kPi;
+    return a;
+}
+
+void MasterMenu_CreateMoveDDRun(float frametime, struct usercmd_s *cmd, int active)
+{
+    if (!cmd || !active || Demos_IsPlayingback())
+        return;
+
+    cvar_t* cvDDRun = gEngfuncs.pfnGetCvarPointer ? gEngfuncs.pfnGetCvarPointer("spec_ddrun") : NULL;
+    if (!cvDDRun || cvDDRun->value == 0.0f)
+        return;
+
+    // Self-heal if Alt+Tab / focus loss swallowed the key-up event
+    if (s_bDDRunKeyDown)
+    {
+        cvar_t* cvKey = gEngfuncs.pfnGetCvarPointer ? gEngfuncs.pfnGetCvarPointer("mm_ddrun_key") : NULL;
+        if (cvKey && cvKey->string && cvKey->string[0])
+        {
+            int vk = GoldSrcKeyToVirtualKey(cvKey->string);
+            if (vk > 0 && vk != VK_LBUTTON && vk != VK_RBUTTON)
+            {
+                if ((GetAsyncKeyState(vk) & 0x8000) == 0)
+                {
+                    s_bDDRunKeyDown = false;
+                    s_bDDRunKeySwallowed = false;
+                }
+            }
+        }
+        else
+        {
+            s_bDDRunKeyDown = false;
+            s_bDDRunKeySwallowed = false;
+        }
+    }
+
+    if (s_bDDRunRmbDown)
+    {
+        if ((GetAsyncKeyState(VK_RBUTTON) & 0x8000) == 0)
+        {
+            s_bDDRunRmbDown = false;
+            s_bDDRunRmbSwallowed = false;
+        }
+    }
+
+    // In hybrid mode, drop active DDRun hold immediately if player switched across alt-fire boundary
+    cvar_t* cvHybrid = gEngfuncs.pfnGetCvarPointer ? gEngfuncs.pfnGetCvarPointer("mm_ddrun_hybrid") : NULL;
+    bool bHybrid = (cvHybrid == NULL || cvHybrid->value != 0.0f);
+    if (bHybrid)
+    {
+        bool hasAlt = WeaponHasAltFire(GetDDRunActiveWeaponId());
+        if (hasAlt && s_bDDRunRmbDown)
+            s_bDDRunRmbDown = false;
+        if (!hasAlt && s_bDDRunKeyDown)
+            s_bDDRunKeyDown = false;
+    }
+    else if (s_bDDRunRmbDown)
+    {
+        s_bDDRunRmbDown = false;
+    }
+
+    if (!s_bDDRunKeyDown && !s_bDDRunRmbDown && !s_bDDRunCmdDown)
+        return;
+
+    if (s_bDDRunRmbDown)
+        cmd->buttons &= ~IN_ATTACK2;
+
+    if (!s_LastPMove.valid || (GetTickCount() - s_LastPMove.updateTick) > 250)
+        return;
+
+    if (s_LastPMove.dead || s_LastPMove.spectator ||
+        s_LastPMove.waterlevel >= 2 ||
+        s_LastPMove.movetype == MOVETYPE_FLY ||
+        s_LastPMove.movetype == MOVETYPE_NOCLIP ||
+        s_LastPMove.waterjumptime != 0.0f)
+        return;
+
+    // Do not fight an active jump input
+    if (cmd->buttons & IN_JUMP)
+        return;
+
+    cvar_t* cvMode = gEngfuncs.pfnGetCvarPointer ? gEngfuncs.pfnGetCvarPointer("mm_ddrun_mode") : NULL;
+    bool bSGS = (cvMode != NULL && cvMode->value >= 0.5f); // Default: GS / DDRun (0)
+
+    bool onGround  = (s_LastPMove.onground != -1);
+    bool isDucking = ((s_LastPMove.flags & FL_DUCKING) != 0);
+    bool inDuck    = (s_LastPMove.bInDuck != 0);
+    bool oldDuck   = ((s_LastPMove.oldbuttons & IN_DUCK) != 0);
+
+    if (onGround)
+    {
+        if (isDucking)
+        {
+            // SGS landing (or walked out crouched): stand up cleanly first
+            cmd->buttons &= ~IN_DUCK;
+        }
+        else if (inDuck)
+        {
+            // Frame 2 of double-duck: releasing IN_DUCK triggers PM_UnDuck() (+18u pop into air)
+            cmd->buttons &= ~IN_DUCK;
+        }
+        else if (oldDuck)
+        {
+            // Guarantee a 0 -> 1 edge so PM_Duck() registers duckpressed on the next tick
+            cmd->buttons &= ~IN_DUCK;
+        }
+        else if (s_LastPMove.canPopUp18)
+        {
+            // Frame 1 of double-duck: initiate bInDuck on standing hull (only if +18u headroom is clear)
+            cmd->buttons |= IN_DUCK;
+        }
+        else
+        {
+            // Low ceiling / doorway (< 90u): stay standing at full speed
+            cmd->buttons &= ~IN_DUCK;
+        }
+    }
+    else
+    {
+        if (bSGS)
+        {
+            // SGS: tuck legs in mid-air (+18u more clearance -> 36u total, longer air time for strafe speed)
+            cmd->buttons |= IN_DUCK;
+        }
+        else
+        {
+            // Classic GS / DDRun: stay standing in air for low bounce & 2-FOG silent rhythm
+            cmd->buttons &= ~IN_DUCK;
+        }
+
+        // Optional camera-free GoldSrc air-strafe while moving forward/back without manual A/D
+        cvar_t* cvAutoStrafe = gEngfuncs.pfnGetCvarPointer ? gEngfuncs.pfnGetCvarPointer("mm_ddrun_autostrafe") : NULL;
+        bool manualStrafe = ((cmd->buttons & (IN_MOVELEFT | IN_MOVERIGHT)) != 0) || (fabsf(cmd->sidemove) > 1.0f);
+        if (cvAutoStrafe && cvAutoStrafe->value != 0.0f && !manualStrafe && fabsf(cmd->forwardmove) > 1.0f)
+        {
+            float vx = s_LastPMove.velocity[0];
+            float vy = s_LastPMove.velocity[1];
+            float speed = sqrtf(vx * vx + vy * vy);
+            if (speed >= 15.0f)
+            {
+                const float kDegToRad = 3.14159265358979323846f / 180.0f;
+                const float kPi       = 3.14159265358979323846f;
+                float yawRad = cmd->viewangles[1] * kDegToRad;
+                float fx = cosf(yawRad);
+                float fy = sinf(yawRad);
+                float rx = sinf(yawRad);
+                float ry = -cosf(yawRad);
+
+                float wishDirAngle = yawRad + ((cmd->forwardmove < 0.0f) ? kPi : 0.0f);
+                float velAngle = atan2f(vy, vx);
+                float delta = NormalizeAngleRad(velAngle - wishDirAngle);
+
+                float side;
+                if (delta > 0.025f)
+                    side = -1.0f;
+                else if (delta < -0.025f)
+                    side = 1.0f;
+                else
+                {
+                    s_iDDRunStrafeSign = -s_iDDRunStrafeSign;
+                    side = (float)s_iDDRunStrafeSign;
+                }
+
+                float dt = (frametime > 0.0001f && frametime < 0.1f) ? frametime : (1.0f / 144.0f);
+                float airAccel = (s_LastPMove.airaccelerate > 0.0f) ? s_LastPMove.airaccelerate : 10.0f;
+                const float wishSpeedCap = 30.0f;
+                float accelSpeed = airAccel * wishSpeedCap * dt;
+                float cosTheta = (wishSpeedCap - accelSpeed) / speed;
+                if (cosTheta > 1.0f) cosTheta = 1.0f;
+                if (cosTheta < -1.0f) cosTheta = -1.0f;
+                float targetAngle = velAngle + side * acosf(cosTheta);
+
+                float wx = cosf(targetAngle);
+                float wy = sinf(targetAngle);
+                float dotFwd   = wx * fx + wy * fy;
+                float dotRight = wx * rx + wy * ry;
+                float moveSpeed = (s_LastPMove.maxspeed > 250.0f) ? s_LastPMove.maxspeed : 400.0f;
+                if (moveSpeed > 450.0f) moveSpeed = 450.0f;
+                cmd->forwardmove = dotFwd * moveSpeed;
+                cmd->sidemove    = dotRight * moveSpeed;
+            }
         }
     }
 }
@@ -3458,6 +3784,9 @@ void MasterMenu_RegisterCommands(void)
         gEngfuncs.pfnAddCommand("mm_demo_stop", Cmd_DemoStop);
         gEngfuncs.pfnAddCommand("mm_demo_mark", Cmd_DemoMark);
         gEngfuncs.pfnAddCommand("mm_demo_open_dir", Cmd_DemoOpenDir);
+
+        gEngfuncs.pfnAddCommand("+ddrun", Cmd_DDRunDown);
+        gEngfuncs.pfnAddCommand("-ddrun", Cmd_DDRunUp);
         s_bRegistered = true;
     }
 }
@@ -3471,7 +3800,8 @@ static bool IsStringConfigCVar(const char* name)
             !strcmp(name, "mm_demo_hide_hud_key") ||
             !strcmp(name, "wm_custom_sky_path") ||
             !strcmp(name, "wm_part_custom_path") ||
-            !strcmp(name, "spec_xray_key"));
+            !strcmp(name, "spec_xray_key") ||
+            !strcmp(name, "mm_ddrun_key"));
 }
 
 static bool IsEmptyDefaultStringCVar(const char* name)
@@ -4813,6 +5143,7 @@ void MasterMenu_Open(void)
         return;
 
     // Release any active game movement / attack buttons and dismiss console / pause menu
+    MasterMenu_ResetDDRun();
     if (gEngfuncs.pfnClientCmd)
     {
         gEngfuncs.pfnClientCmd("-attack; -attack2; -forward; -back; -moveright; -moveleft; -speed; -duck; -jump; -use; -reload; hideconsole; cancelselect; -commandmenu\n");
@@ -5052,6 +5383,73 @@ int MasterMenu_KeyEvent(int down, int keynum, const char *pszCurrentBinding)
             return 1;
         }
         return 1; // Intercept other game hotkeys while menu is open
+    }
+
+    if (!s_bMenuOpen)
+    {
+        cvar_t* cvDD = gEngfuncs.pfnGetCvarPointer ? gEngfuncs.pfnGetCvarPointer("spec_ddrun") : NULL;
+        cvar_t* cvHybrid = gEngfuncs.pfnGetCvarPointer ? gEngfuncs.pfnGetCvarPointer("mm_ddrun_hybrid") : NULL;
+        cvar_t* cvDDKey = gEngfuncs.pfnGetCvarPointer ? gEngfuncs.pfnGetCvarPointer("mm_ddrun_key") : NULL;
+        bool bDDOn = (cvDD && cvDD->value != 0.0f);
+        bool bHybrid = (cvHybrid == NULL || cvHybrid->value != 0.0f);
+
+        char keyBuf[32];
+        const char* keyName = GoldSrcKeyToName(keynum, keyBuf, sizeof(keyBuf));
+        bool isRmb = (keyName && !stricmp(keyName, "mouse2"));
+        bool isBoundKey = (keyName && cvDDKey && cvDDKey->string && cvDDKey->string[0] && !stricmp(keyName, cvDDKey->string));
+
+        if (!down)
+        {
+            // Always release & consume matching key-up for any key-down we swallowed (prevents orphan -attack2 / -duck)
+            if (isRmb && (s_bDDRunRmbDown || s_bDDRunRmbSwallowed))
+            {
+                bool eat = s_bDDRunRmbSwallowed;
+                s_bDDRunRmbDown = false;
+                s_bDDRunRmbSwallowed = false;
+                if (eat)
+                    return 1;
+            }
+            if (isBoundKey && (s_bDDRunKeyDown || s_bDDRunKeySwallowed))
+            {
+                bool eat = s_bDDRunKeySwallowed;
+                s_bDDRunKeyDown = false;
+                s_bDDRunKeySwallowed = false;
+                if (eat)
+                    return 1;
+            }
+            if (!bDDOn)
+            {
+                s_bDDRunKeyDown = false;
+                s_bDDRunKeySwallowed = false;
+                s_bDDRunRmbDown = false;
+                s_bDDRunRmbSwallowed = false;
+            }
+        }
+        else if (bDDOn && keyName)
+        {
+            bool hasAlt = WeaponHasAltFire(GetDDRunActiveWeaponId());
+            if (bHybrid)
+            {
+                if (!hasAlt && isRmb)
+                {
+                    s_bDDRunRmbDown = true;
+                    s_bDDRunRmbSwallowed = true;
+                    return 1; // swallow RMB on weapons without +attack2
+                }
+                if (hasAlt && isBoundKey && !isRmb)
+                {
+                    s_bDDRunKeyDown = true;
+                    s_bDDRunKeySwallowed = true;
+                    return 1; // swallow fallback key (e.g. MOUSE5) on AWP/Scout/M4A1/Knife
+                }
+            }
+            else if (isBoundKey)
+            {
+                s_bDDRunKeyDown = true;
+                s_bDDRunKeySwallowed = true;
+                return 1; // swallow bound key across all weapons
+            }
+        }
     }
 
     if (!s_bMenuOpen && down)

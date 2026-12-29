@@ -120,6 +120,7 @@ void HUD_Reset(void)
         MasterMenu_Close();
 
     MasterMenu_ResetInspect();
+    MasterMenu_ResetDDRun();
     Demos_OnReset();
 }
 
@@ -178,6 +179,8 @@ void HUD_CL_CreateMove(float frametime, struct usercmd_s *cmd, int active)
 
     if (gExportfuncs.CL_CreateMove)
         gExportfuncs.CL_CreateMove(frametime, cmd, active);
+
+    MasterMenu_CreateMoveDDRun(frametime, cmd, active);
 }
 
 void HUD_PostRunCmd(struct local_state_s *from, struct local_state_s *to, struct usercmd_s *cmd, int runfuncs, double time, unsigned int random_seed)

@@ -23,6 +23,9 @@ void ExecCmd(const char* cmd);
 // When outClearClicked == nullptr, omit the [X] unbind button (e.g., for g_MasterSettings.menu_key).
 bool Tac_KeybindRow(const char* id, const char* label, const char* keyDisplay, bool isWaiting, bool* outClearClicked = nullptr);
 
+// Shared Auto Double-Duck / Ground Strafe (GS / SGS) controls (used under Bunnyhop in Match & Others->BHOP tabs)
+void DrawDDRunSettingsSection(const char* idSuffix, float scale, bool* pbWaitingDDRunKey);
+
 // Texture caches
 struct TextureInfo
 {

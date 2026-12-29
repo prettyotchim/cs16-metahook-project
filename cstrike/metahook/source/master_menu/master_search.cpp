@@ -394,6 +394,9 @@ static const MasterSearchEntry s_Catalog[] = {
     { 4, 0, "DmUpgradesCard", "Авто-распрыжка (Bunnyhop)", "Auto Bunnyhop (Bhop)",
       "Улучшения DM", "DM Upgrades", "", "",
       "бхоп банихоп баннихоп распрыжка прыжки bhop bunnyhop", "spec_bhop", true },
+    { 4, 0, "DmUpgradesCard", "Авто-даблдак / SGS (ускорение на приседаниях)", "Auto Double-Duck / SGS (Crouch Speed)",
+      "Улучшения DM", "DM Upgrades", "", "",
+      "даблдак ддран сгс гс граунд стрейф присед приседания русский бег ddrun double duck ground strafe gs sgs russian walk auto strafe автострейф пкм rmb mouse2 mouse5 гибрид hybrid awp авп", "spec_ddrun", true },
 
     // =========================================================================
     // 06: WEAPONS & BOTS (Tab 5)
@@ -498,6 +501,9 @@ static const MasterSearchEntry s_Catalog[] = {
     { 7, 6, "BhopSettingsCard", "Настройки BHOP (авто-распрыжка и предсказание)", "BHOP Settings (Auto-Bhop & Prediction)",
       "BHOP — Настройки", "BHOP — Settings", "Другое > BHOP", "Others > BHOP",
       "авто бхоп распрыжка предсказание приклеивание bhop settings prediction", "spec_bhop", true },
+    { 7, 6, "BhopSettingsCard", "Авто-даблдак / SGS (GS, DDRun, авто-стрейф)", "Auto Double-Duck / SGS (GS, DDRun, Auto-Strafe)",
+      "BHOP — Настройки", "BHOP — Settings", "Другое > BHOP", "Others > BHOP",
+      "даблдак ддран сгс гс граунд стрейф присед приседания русский бег ddrun double duck ground strafe gs sgs russian walk автострейф пкм rmb mouse2 mouse5 гибрид hybrid awp авп", "spec_ddrun", true },
 
     // =========================================================================
     // 09: SKINS (Tab 8) — subTabIdx: -1=keep, 0=Rifles, 1=Pistols, 2=Knives

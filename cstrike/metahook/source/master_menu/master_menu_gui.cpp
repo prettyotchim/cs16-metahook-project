@@ -97,6 +97,7 @@ static bool s_bWaitingForSwapKey = false;
 static bool s_bWaitingForXRayKey = false;
 static int  s_iWaitingForAbilityBind = -1;
 static bool s_bWaitingForInspectBind = false;
+static bool s_bWaitingForDDRunKey = false;
 static int  s_iWaitingForDemoBind = -1; // -1=none, 0=mark_key, 1=ctrl_key, 2=hide_hud_key
 
 static const char* GetDemoBindCVarName(int bindIdx)
@@ -115,6 +116,7 @@ static void ResetAllWaitingStates(void)
     s_bWaitingForXRayKey = false;
     s_iWaitingForAbilityBind = -1;
     s_bWaitingForInspectBind = false;
+    s_bWaitingForDDRunKey = false;
     s_iWaitingForDemoBind = -1;
 }
 
@@ -692,6 +694,47 @@ static LRESULT CALLBACK MasterMenu_WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, 
             }
         }
 
+        if (s_bWaitingForDDRunKey)
+        {
+            if (uMsg == WM_KEYDOWN || uMsg == WM_SYSKEYDOWN)
+            {
+                if (wParam == VK_ESCAPE)
+                {
+                    s_bWaitingForDDRunKey = false;
+                    return 0;
+                }
+                char keyBuf[32];
+                const char* kName = VirtualKeyToGoldSrcKey((int)wParam, keyBuf, sizeof(keyBuf));
+                if (kName && kName[0])
+                {
+                    SetCVarString("mm_ddrun_key", kName);
+                    MasterMenu_MarkDirty(true);
+                }
+                s_bWaitingForDDRunKey = false;
+                return 0;
+            }
+            else if (uMsg == WM_MBUTTONDOWN)
+            {
+                SetCVarString("mm_ddrun_key", "mouse3");
+                MasterMenu_MarkDirty(true);
+                s_bWaitingForDDRunKey = false;
+                return 0;
+            }
+            else if (uMsg == WM_XBUTTONDOWN)
+            {
+                const char* btn = (HIWORD(wParam) == XBUTTON1) ? "mouse4" : "mouse5";
+                SetCVarString("mm_ddrun_key", btn);
+                MasterMenu_MarkDirty(true);
+                s_bWaitingForDDRunKey = false;
+                return 0;
+            }
+            else if (uMsg == WM_RBUTTONDOWN)
+            {
+                s_bWaitingForDDRunKey = false;
+                return 0;
+            }
+        }
+
         if (s_bWaitingForInspectBind)
         {
             if (uMsg == WM_KEYDOWN || uMsg == WM_SYSKEYDOWN)
@@ -1258,7 +1301,7 @@ void MasterMenuGUI_Render(float flTime)
 
     bool bWaitingAny = g_bWaitingForBind || s_bWaitingForTPKey || s_bWaitingForSwapKey ||
                        s_bWaitingForXRayKey || (s_iWaitingForAbilityBind >= 0) || s_bWaitingForInspectBind ||
-                       (s_iWaitingForDemoBind >= 0);
+                       s_bWaitingForDDRunKey || (s_iWaitingForDemoBind >= 0);
     MasterMenu_UpdateMenuOpenCVar(bWaitingAny || bDemoCursor);
 
     if (bCursorWanted && !ImGui::IsAnyMouseDown())
@@ -1539,7 +1582,7 @@ void MasterMenuGUI_Render(float flTime)
 
                 bool bWaitingAny = g_bWaitingForBind || s_bWaitingForTPKey || s_bWaitingForSwapKey ||
                                    s_bWaitingForXRayKey || (s_iWaitingForAbilityBind >= 0) || s_bWaitingForInspectBind ||
-                                   (s_iWaitingForDemoBind >= 0);
+                                   s_bWaitingForDDRunKey || (s_iWaitingForDemoBind >= 0);
                 if (!bWaitingAny && ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_F, false))
                     s_bFocusSearchNextFrame = true;
 
@@ -1853,10 +1896,10 @@ void MasterMenuGUI_Render(float flTime)
                     case 1: DrawTab_Visuals(scale, g_hGameWnd, &s_bWaitingForTPKey, &s_bWaitingForSwapKey); break;
                     case 2: DrawTab_World(scale); break;
                     case 3: DrawTab_Interface(scale); break;
-                    case 4: DrawTab_Match(scale, &s_iMapLaunchMode); break;
+                    case 4: DrawTab_Match(scale, &s_iMapLaunchMode, &s_bWaitingForDDRunKey); break;
                     case 5: DrawTab_WeaponsBots(scale); break;
                     case 6: DrawTab_Abilities(scale, &s_iWaitingForAbilityBind); break;
-                    case 7: DrawTab_Maps(scale, &s_iMapLaunchMode); break;
+                    case 7: DrawTab_Maps(scale, &s_iMapLaunchMode, &s_bWaitingForDDRunKey); break;
                     case 8: DrawTab_Skins(scale, &s_bWaitingForInspectBind); break;
                     case 9: DrawTab_Settings(scale, g_flFps, &g_bWaitingForBind, &s_bWaitingForTPKey, &s_bWaitingForXRayKey, &s_bWaitingForSwapKey, &s_bWaitingForInspectBind, &s_iWaitingForDemoBind); break;
                     default: break;

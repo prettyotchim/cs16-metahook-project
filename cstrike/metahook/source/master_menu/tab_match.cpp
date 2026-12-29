@@ -10,7 +10,7 @@
 #include <math.h>
 #include <stdio.h>
 
-void DrawTab_Match(float scale, int* pMapLaunchMode)
+void DrawTab_Match(float scale, int* pMapLaunchMode, bool* pbWaitingDDRunKey)
 {
     const TacPalette& p = MasterTheme_GetPalette();
 
@@ -437,6 +437,9 @@ void DrawTab_Match(float scale, int* pMapLaunchMode)
                 SetCVarBool("spec_bhop", bBhop);
                 MasterMenu_ApplyBhop();
             }
+
+            // 7) Auto Double-Duck / Ground Strafe (GS / SGS)
+            DrawDDRunSettingsSection("match", scale, pbWaitingDDRunKey);
         }
         Tac_EndModuleCard();
     }

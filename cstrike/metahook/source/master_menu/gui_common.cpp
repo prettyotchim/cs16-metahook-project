@@ -492,6 +492,81 @@ bool Tac_KeybindRow(const char* id, const char* label, const char* keyDisplay, b
     return clicked;
 }
 
+void DrawDDRunSettingsSection(const char* idSuffix, float scale, bool* pbWaitingDDRunKey)
+{
+    ImGui::PushID(idSuffix ? idSuffix : "ddrun");
+
+    ImGui::Spacing();
+    ImGui::Separator();
+    ImGui::Spacing();
+
+    bool bDDRun = GetCVarBool("spec_ddrun", false);
+    if (Tac_Toggle(Loc("Авто-даблдак / SGS (приседания)", "Auto Double-Duck / SGS"), &bDDRun))
+    {
+        SetCVarBool("spec_ddrun", bDDRun);
+        if (!bDDRun)
+            MasterMenu_ResetDDRun();
+        MasterMenu_MarkDirty(true);
+    }
+
+    if (!bDDRun)
+        ImGui::BeginDisabled();
+
+    int ddMode = (GetCVarInt("mm_ddrun_mode", 0) >= 1) ? 1 : 0;
+    const char* modeItems[2] = {
+        Loc("GS / DDRun (быстрее на ровном, 2-FOG)", "GS / DDRun (Faster Flat, 2-FOG)"),
+        Loc("SGS (дольше полёт, выше отскок, 3-FOG)", "SGS (Longer Air, High Bounce, 3-FOG)")
+    };
+    if (Tac_Combo(Loc("Режим GS / SGS", "GS / SGS Mode"), &ddMode, modeItems, 2))
+    {
+        SetCVarInt("mm_ddrun_mode", ddMode);
+        MasterMenu_MarkDirty(true);
+    }
+
+    bool bHybrid = GetCVarBool("mm_ddrun_hybrid", true);
+    if (Tac_Toggle(Loc("Гибрид: ПКМ (без альт-огня) / клавиша (AWP+)", "Hybrid: RMB (No Alt-Fire) / Key (AWP+)"), &bHybrid))
+    {
+        SetCVarBool("mm_ddrun_hybrid", bHybrid);
+        MasterMenu_ResetDDRun();
+        MasterMenu_MarkDirty(true);
+    }
+
+    const char* ddKey = GetCVarString("mm_ddrun_key", "mouse5");
+    char keyDisp[64];
+    FormatKeyDisplay(ddKey, keyDisp, sizeof(keyDisp));
+    bool bWaiting = pbWaitingDDRunKey ? *pbWaitingDDRunKey : false;
+    bool bClear = false;
+    const char* keyLabel = bHybrid
+        ? Loc("Клавиша для AWP / ножа / M4A1", "Key for AWP / Knife / M4A1")
+        : Loc("Клавиша удержания", "Hold Key");
+    if (Tac_KeybindRow("ddrun_hold_key", keyLabel, keyDisp, bWaiting, &bClear))
+    {
+        if (pbWaitingDDRunKey)
+            *pbWaitingDDRunKey = !(*pbWaitingDDRunKey);
+    }
+    if (bClear)
+    {
+        SetCVarString("mm_ddrun_key", "");
+        if (pbWaitingDDRunKey)
+            *pbWaitingDDRunKey = false;
+        MasterMenu_ResetDDRun();
+        MasterMenu_MarkDirty(true);
+    }
+
+    bool bAutoStrafe = GetCVarBool("mm_ddrun_autostrafe", false);
+    if (Tac_Toggle(Loc("Авто-стрейф при GS/SGS (без тряски)", "Auto-Strafe in GS/SGS (No Shake)"), &bAutoStrafe))
+    {
+        SetCVarBool("mm_ddrun_autostrafe", bAutoStrafe);
+        MasterMenu_MarkDirty(true);
+    }
+
+    if (!bDDRun)
+        ImGui::EndDisabled();
+
+    (void)scale;
+    ImGui::PopID();
+}
+
 // -----------------------------------------------------------------------------
 // Map Thumbnail & Ability Texture Caches
 // -----------------------------------------------------------------------------

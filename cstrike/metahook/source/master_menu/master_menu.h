@@ -153,6 +153,10 @@ void MasterMenu_ApplyBhop(void);
 struct playermove_s;
 void MasterMenu_PrePlayerMove(struct playermove_s *ppmove, int server);
 void MasterMenu_PostPlayerMove(struct playermove_s *ppmove, int server);
+
+// Auto Double-Duck / Ground Strafe (GS / SGS) API
+void MasterMenu_CreateMoveDDRun(float frametime, struct usercmd_s *cmd, int active);
+void MasterMenu_ResetDDRun(void);
 const char* MasterMenu_GetSkinViewModelPath(const char* weaponId, const char* skinId);
 bool MasterMenu_GetSkinPaintInfo(const char* weaponId, const char* skinId, const char** outMdlPath, const char** outPaintPath, unsigned int* outSlotMask);
 void MasterMenu_DirectorMessage(int iSize, void* pbuf);
