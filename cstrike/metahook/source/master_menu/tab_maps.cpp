@@ -28,12 +28,12 @@ struct MasterMapItem
 
 enum DmMapSubTab
 {
-    DM_SUB_CLASSIC = 0,
+    DM_SUB_ALL = 0,
+    DM_SUB_CLASSIC,
     DM_SUB_CSS,
     DM_SUB_SMALL,
     DM_SUB_VALORANT,
     DM_SUB_WINTER,
-    DM_SUB_ALL,
     DM_SUB_COUNT
 };
 
@@ -50,11 +50,16 @@ static std::vector<MasterMapItem> s_WinterMaps;
 static std::vector<MasterMapItem> s_BhopMaps;
 static bool s_bOthersTab = false;
 static int  s_iOthersSubTab = 0; // 0 = Snowballs, 1 = BHOP
-static int  s_iDmSubTab = DM_SUB_CLASSIC;
+static int  s_iDmSubTab = DM_SUB_ALL;
 static bool s_MapsScanned = false;
 static char s_szMapFilter[128] = "";
 static std::string s_szMapFeedback = "";
 static double s_flMapFeedbackTime = 0.0;
+
+// Confirmation modal state for removing a map from rotation
+static bool s_OpenRemoveConfirm = false;
+static bool s_RemoveConfirmVisible = false;
+static std::string s_PendingRemoveMap;
 
 // Drag-and-drop reordering state
 static bool s_DragPending = false;
@@ -82,6 +87,25 @@ static void CancelMapDrag(void)
     s_DragMapName.clear();
 }
 
+static void RequestRemoveMapConfirm(const std::string& mapName)
+{
+    CancelMapDrag();
+    s_PendingRemoveMap = mapName;
+    s_OpenRemoveConfirm = true;
+}
+
+bool TabMaps_CancelRemoveConfirmIfOpen(void)
+{
+    if (s_RemoveConfirmVisible || s_OpenRemoveConfirm)
+    {
+        s_OpenRemoveConfirm = false;
+        s_RemoveConfirmVisible = false;
+        s_PendingRemoveMap.clear();
+        return true;
+    }
+    return false;
+}
+
 void TabMaps_CancelDrag(void)
 {
     CancelMapDrag();
@@ -90,6 +114,7 @@ void TabMaps_CancelDrag(void)
 void TabMaps_SetView(bool othersTab, int othersSubTab, int launchMode, int dmSubTab, int* pMapLaunchMode)
 {
     CancelMapDrag();
+    TabMaps_CancelRemoveConfirmIfOpen();
     s_bOthersTab = othersTab;
     s_iOthersSubTab = (othersSubTab == 1) ? 1 : 0;
     s_szMapFilter[0] = '\0';
@@ -1006,17 +1031,6 @@ static void DrawOthersSnowballSubTab(float scale, int* pMapLaunchMode)
                     ExecCmd("amx_set_gamemode 0");
                 }
             }
-
-            ImGui::Dummy(ImVec2(1.0f, 2.0f * scale));
-            if (Tac_Button(Loc("Запустить снежки на bhop_winter_odyssey", "Play Snowballs on bhop_winter_odyssey"), ImVec2(btnRowW, 26.0f * scale), TAC_BTN_SECONDARY))
-            {
-                LaunchSnowballMode("bhop_winter_odyssey", pMapLaunchMode);
-            }
-            if (ImGui::IsItemHovered())
-            {
-                ImGui::SetTooltip("%s", Loc("Включает режим Снежки на зимней трассе Winter Odyssey.",
-                                              "Launches Snowball Fight mode on Winter Odyssey trail."));
-            }
         }
         Tac_EndModuleCard();
 
@@ -1415,6 +1429,7 @@ void DrawTab_Maps(float scale, int* pMapLaunchMode)
     if (s_LastDrawFrame < 0 || curFrame - s_LastDrawFrame > 1)
     {
         CancelMapDrag();
+        TabMaps_CancelRemoveConfirmIfOpen();
     }
     s_LastDrawFrame = curFrame;
 
@@ -1472,6 +1487,7 @@ void DrawTab_Maps(float scale, int* pMapLaunchMode)
                 if (activeView == 4)
                 {
                     s_bOthersTab = true;
+                    TabMaps_CancelRemoveConfirmIfOpen();
                 }
                 else
                 {
@@ -1533,7 +1549,7 @@ void DrawTab_Maps(float scale, int* pMapLaunchMode)
     }
     ImGui::EndGroup();
 
-    // Level-2 DM category bar: [Classic | CS:S | Small | Valorant | Winter | All]
+    // Level-2 DM category bar: [All | Classic | CS:S | Small | Valorant | Winter]
     if (!s_bOthersTab && launchMode == 0 && s_szMapFilter[0] == '\0')
     {
         ImGui::Spacing();
@@ -1552,12 +1568,12 @@ void DrawTab_Maps(float scale, int* pMapLaunchMode)
         if (ImGui::BeginChild("DmSubTabWrap", ImVec2(subSegW, 24.0f * scale), false, ImGuiWindowFlags_NoScrollbar))
         {
             const char* dmSubTabs[DM_SUB_COUNT] = {
+                Loc("Все", "All"),
                 Loc("Классика", "Classic"),
                 "CS:S",
                 Loc("Малые", "Small"),
                 "Valorant",
-                Loc("Зимние", "Winter"),
-                Loc("Все", "All")
+                Loc("Зимние", "Winter")
             };
             if (Tac_Segmented("DmSubTabSeg", &s_iDmSubTab, dmSubTabs, DM_SUB_COUNT, 24.0f))
             {
@@ -1632,6 +1648,25 @@ void DrawTab_Maps(float scale, int* pMapLaunchMode)
         return;
     }
 
+    auto LaunchMapInSelectedMode = [&](const char* mapName)
+    {
+        int effMode = s_bOthersTab ? 0 : launchMode;
+        SetCVarInt("amx_gamemode", effMode);
+        if (!s_bOthersTab && pMapLaunchMode)
+            *pMapLaunchMode = effMode;
+
+        MasterMenu_SendWeaponsSync();
+
+        char modeCmd[64];
+        snprintf(modeCmd, sizeof(modeCmd), "amx_set_gamemode %d", effMode);
+        ExecCmd(modeCmd);
+
+        char mapCmd[128];
+        snprintf(mapCmd, sizeof(mapCmd), "amx_csdm_change_map \"%s\"", mapName);
+        ExecCmd(mapCmd);
+        MasterMenu_Close();
+    };
+
     // -------------------------------------------------------------------------
     // 5-Column Wheel-Scrollable Grid (No visible scrollbar)
     // -------------------------------------------------------------------------
@@ -1646,25 +1681,6 @@ void DrawTab_Maps(float scale, int* pMapLaunchMode)
         float thumbH = floorf(cardW * (9.0f / 16.0f));
         float footerH = 58.0f * scale;
         float cardH = thumbH + footerH;
-
-        auto LaunchMapInSelectedMode = [&](const char* mapName)
-        {
-            int effMode = s_bOthersTab ? 0 : launchMode;
-            SetCVarInt("amx_gamemode", effMode);
-            if (!s_bOthersTab && pMapLaunchMode)
-                *pMapLaunchMode = effMode;
-
-            MasterMenu_SendWeaponsSync();
-
-            char modeCmd[64];
-            snprintf(modeCmd, sizeof(modeCmd), "amx_set_gamemode %d", effMode);
-            ExecCmd(modeCmd);
-
-            char mapCmd[128];
-            snprintf(mapCmd, sizeof(mapCmd), "amx_csdm_change_map \"%s\"", mapName);
-            ExecCmd(mapCmd);
-            MasterMenu_Close();
-        };
 
         auto DrawCardVisuals = [&](ImDrawList* dl, ImVec2 cardP0, const char* mapName, bool inRotation, bool thumbHovered, bool isDragged)
         {
@@ -1894,11 +1910,11 @@ void DrawTab_Maps(float scale, int* pMapLaunchMode)
                 const char* btnLabel = (btnW >= 145.0f * scale) ? Loc("Убрать из ротации", "Remove from rotation") : Loc("Убрать", "Remove");
                 if (Tac_Button(btnLabel, ImVec2(btnW, btnH), TAC_BTN_SECONDARY) && !s_DragActive)
                 {
-                    MasterMenu_RemoveMapFromRotation(mapName);
+                    RequestRemoveMapConfirm(mapName);
                 }
                 if (ImGui::IsItemHovered() && !s_DragActive)
                 {
-                    ImGui::SetTooltip(Loc("Убрать карту \"%s\" из ротации CSDM", "Remove map \"%s\" from CSDM rotation"), mapName);
+                    ImGui::SetTooltip(Loc("Убрать карту \"%s\" из ротации CSDM (с подтверждением)", "Remove map \"%s\" from CSDM rotation (asks confirmation)"), mapName);
                 }
             }
             if (s_DragActive)
@@ -1914,7 +1930,7 @@ void DrawTab_Maps(float scale, int* pMapLaunchMode)
                     if (inRotation)
                     {
                         if (ImGui::MenuItem(Loc("Убрать из ротации", "Remove from rotation")))
-                            MasterMenu_RemoveMapFromRotation(mapName);
+                            RequestRemoveMapConfirm(mapName);
                     }
                     else
                     {
@@ -2237,4 +2253,160 @@ void DrawTab_Maps(float scale, int* pMapLaunchMode)
         }
     }
     ImGui::EndChild();
+
+    // -------------------------------------------------------------------------
+    // Centered Confirmation Modal for Removing a Map from Rotation
+    // -------------------------------------------------------------------------
+    if (s_OpenRemoveConfirm && !s_PendingRemoveMap.empty())
+    {
+        ImGui::OpenPopup("##RemoveMapConfirmModal");
+        s_OpenRemoveConfirm = false;
+    }
+
+    ImVec2 modalCenter = ImGui::GetMainViewport()->GetCenter();
+    float maxModalW = 520.0f * scale;
+    if (ImGuiWindow* mainWin = ImGui::FindWindowByName("##MasterMenuMain"))
+    {
+        modalCenter = ImVec2(mainWin->Pos.x + mainWin->Size.x * 0.5f,
+                             mainWin->Pos.y + mainWin->Size.y * 0.5f);
+        maxModalW = ImMax(300.0f * scale, mainWin->Size.x - 40.0f * scale);
+    }
+
+    float modalW = ImClamp(460.0f * scale, 320.0f * scale, maxModalW);
+    ImGui::SetNextWindowPos(modalCenter, ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(modalW, 0.0f), ImGuiCond_Always);
+
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, p.Panel);
+    ImGui::PushStyleColor(ImGuiCol_ModalWindowDimBg, ImVec4(0.0f, 0.0f, 0.0f, MasterTheme_IsDark() ? 0.62f : 0.42f));
+    ImGui::PushStyleColor(ImGuiCol_Border, p.BorderInk);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 3.0f * scale);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 2.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+
+    ImGuiWindowFlags modalFlags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
+                                  ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollbar |
+                                  ImGuiWindowFlags_AlwaysAutoResize;
+    s_RemoveConfirmVisible = false;
+    if (ImGui::BeginPopupModal("##RemoveMapConfirmModal", nullptr, modalFlags))
+    {
+        if (s_PendingRemoveMap.empty() || ImGui::IsKeyPressed(ImGuiKey_Escape))
+        {
+            s_PendingRemoveMap.clear();
+            s_RemoveConfirmVisible = false;
+            ImGui::CloseCurrentPopup();
+        }
+        else
+        {
+            s_RemoveConfirmVisible = true;
+            ImDrawList* mdl = ImGui::GetWindowDrawList();
+            ImVec2 wp = ImGui::GetWindowPos();
+            float ww = ImGui::GetWindowWidth();
+            float hdrH = 34.0f * scale;
+
+            // Header bar matching Tac_BeginModuleCard aesthetic
+            mdl->AddRectFilled(wp, ImVec2(wp.x + ww, wp.y + hdrH), ImGui::GetColorU32(p.HeaderBg), 3.0f * scale, ImDrawFlags_RoundCornersTop);
+            mdl->AddRectFilled(ImVec2(wp.x, wp.y + hdrH - 2.0f), ImVec2(wp.x + ww, wp.y + hdrH), ImGui::GetColorU32(p.Danger));
+
+            float sq = 6.0f * scale;
+            mdl->AddRectFilled(ImVec2(wp.x + 12.0f * scale, wp.y + (hdrH - 2.0f - sq) * 0.5f),
+                               ImVec2(wp.x + 12.0f * scale + sq, wp.y + (hdrH - 2.0f - sq) * 0.5f + sq),
+                               ImGui::GetColorU32(p.Danger));
+
+            const char* hdrTitle = Loc("УДАЛЕНИЕ КАРТЫ ИЗ РОТАЦИИ", "REMOVE MAP FROM ROTATION");
+            Tac_DrawTruncatedText(mdl, boldFont, boldFont->FontSize,
+                                  ImVec2(wp.x + 26.0f * scale, wp.y + (hdrH - 2.0f - boldFont->FontSize) * 0.5f),
+                                  ImMax(10.0f, ww - 40.0f * scale), ImGui::GetColorU32(p.HeaderText), hdrTitle);
+
+            float padX = 16.0f * scale;
+            float padY = 14.0f * scale;
+            float innerW = ImMax(100.0f * scale, ww - padX * 2.0f);
+
+            ImGui::SetCursorScreenPos(ImVec2(wp.x + padX, wp.y + hdrH + padY));
+
+            // Thumbnail + Confirmation message row
+            float tW = 128.0f * scale;
+            float tH = 72.0f * scale;
+            ImVec2 t0 = ImGui::GetCursorScreenPos();
+            ImVec2 t1(t0.x + tW, t0.y + tH);
+            GLuint texId = GetMapThumbnailTexture(s_PendingRemoveMap.c_str());
+            if (texId != 0)
+            {
+                mdl->AddImageRounded((ImTextureID)(intptr_t)texId, t0, t1,
+                                     ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f),
+                                     IM_COL32(255, 255, 255, 255), 2.0f * scale);
+            }
+            else
+            {
+                mdl->AddRectFilled(t0, t1, ImGui::GetColorU32(p.Well), 2.0f * scale);
+                const char* fb = "CS 1.6";
+                ImVec2 fbSz = monoBold->CalcTextSizeA(monoBold->FontSize, FLT_MAX, 0.0f, fb);
+                mdl->AddText(monoBold, monoBold->FontSize,
+                             ImVec2(t0.x + (tW - fbSz.x) * 0.5f, t0.y + (tH - monoBold->FontSize) * 0.5f),
+                             ImGui::GetColorU32(p.Muted), fb);
+            }
+            mdl->AddRect(t0, t1, ImGui::GetColorU32(p.BorderInk), 2.0f * scale, 0, 1.0f);
+
+            float textBlockX = t1.x + 14.0f * scale;
+            float textBlockW = ImMax(60.0f * scale, (wp.x + ww - padX) - textBlockX);
+
+            ImGui::SetCursorScreenPos(ImVec2(textBlockX, t0.y));
+            ImGui::BeginGroup();
+            ImGui::PushTextWrapPos(textBlockX + textBlockW);
+            ImGui::PushFont(monoBold);
+            ImGui::TextColored(p.Accent, "%s", s_PendingRemoveMap.c_str());
+            ImGui::PopFont();
+            ImGui::Spacing();
+            ImGui::TextColored(p.Ink, "%s", Loc("Точно убрать эту карту из ротации?", "Remove this map from rotation?"));
+            ImGui::Spacing();
+            ImGui::TextColored(p.InkSoft, "%s", Loc("Чтобы просто сменить карту, нажмите на её превью.", "To switch to this map, click its thumbnail."));
+            ImGui::PopTextWrapPos();
+            ImGui::EndGroup();
+
+            float contentBottom = ImMax(t1.y, ImGui::GetItemRectMax().y);
+            float divY = contentBottom + 14.0f * scale;
+            mdl->AddLine(ImVec2(wp.x + padX, divY), ImVec2(wp.x + ww - padX, divY), ImGui::GetColorU32(p.LineSoft), 1.0f);
+
+            // Action row: [Cancel]  [> Launch Map]  [Remove]
+            float btnY = divY + 12.0f * scale;
+            float btnGap = 10.0f * scale;
+            float btnH = 30.0f * scale;
+            float btnW = floorf((innerW - btnGap * 2.0f) / 3.0f);
+
+            ImGui::SetCursorScreenPos(ImVec2(wp.x + padX, btnY));
+            if (Tac_Button(Loc("Отмена", "Cancel"), ImVec2(btnW, btnH), TAC_BTN_SECONDARY))
+            {
+                s_PendingRemoveMap.clear();
+                s_RemoveConfirmVisible = false;
+                ImGui::CloseCurrentPopup();
+            }
+
+            ImGui::SameLine(0.0f, btnGap);
+            if (Tac_Button(Loc("> Запустить", "> Launch"), ImVec2(btnW, btnH), TAC_BTN_PRIMARY))
+            {
+                std::string mapToLaunch = s_PendingRemoveMap;
+                s_PendingRemoveMap.clear();
+                s_RemoveConfirmVisible = false;
+                ImGui::CloseCurrentPopup();
+                LaunchMapInSelectedMode(mapToLaunch.c_str());
+            }
+
+            ImGui::SameLine(0.0f, btnGap);
+            if (Tac_Button(Loc("Удалить", "Remove"), ImVec2(innerW - btnW * 2.0f - btnGap * 2.0f, btnH), TAC_BTN_DANGER))
+            {
+                std::string mapToRemove = s_PendingRemoveMap;
+                s_PendingRemoveMap.clear();
+                s_RemoveConfirmVisible = false;
+                ImGui::CloseCurrentPopup();
+                MasterMenu_RemoveMapFromRotation(mapToRemove);
+            }
+
+            // Explicit bottom padding inside AlwaysAutoResize modal
+            ImGui::SetCursorScreenPos(ImVec2(wp.x + padX, btnY + btnH));
+            ImGui::Dummy(ImVec2(innerW, padY));
+        }
+        ImGui::EndPopup();
+    }
+
+    ImGui::PopStyleVar(3);
+    ImGui::PopStyleColor(3);
 }

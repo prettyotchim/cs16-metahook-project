@@ -454,21 +454,21 @@ static const MasterSearchEntry s_Catalog[] = {
     // =========================================================================
     // 08: MAPS (Tab 7) — subTabIdx: 0=DM, 1=Retake, 2=Escalation, 3=Scouts,
     //                    4=DM Winter, 5=Others Snowballs, 6=Others BHOP,
-    //                    10=Classic, 11=CS:S, 12=Small, 13=Valorant, 14=Winter, 15=All
+    //                    10=All, 11=Classic, 12=CS:S, 13=Small, 14=Valorant, 15=Winter
     // =========================================================================
-    { 7, 15, "MapGridScrollArea", "Браузер карт, поиск и ротация (DM — Все)", "Map Browser, Search & Rotation (DM — All)",
+    { 7, 10, "MapGridScrollArea", "Браузер карт, поиск и ротация (DM — Все)", "Map Browser, Search & Rotation (DM — All)",
       "Карты DM", "DM Maps", "DM > Все", "DM > All",
       "карты мапы ротация поиск смена карты browser rotation maps all все", "", false },
-    { 7, 10, "MapGridScrollArea", "Классические карты (Classic)", "Classic Maps",
+    { 7, 11, "MapGridScrollArea", "Классические карты (Classic)", "Classic Maps",
       "Карты DM", "DM Maps", "DM > Классика", "DM > Classic",
       "классика классические dust2 mirage inferno tuscan aztec mansion classic maps", "", false },
-    { 7, 11, "MapGridScrollArea", "Карты Counter-Strike: Source (CS:S)", "Counter-Strike: Source Maps (CS:S)",
+    { 7, 12, "MapGridScrollArea", "Карты Counter-Strike: Source (CS:S)", "Counter-Strike: Source Maps (CS:S)",
       "Карты DM", "DM Maps", "DM > CS:S", "DM > CS:S",
       "ксс сорс css cs:s source overpass cbble ancient bank dust2night mirage go maps", "", false },
-    { 7, 12, "MapGridScrollArea", "Малые карты (Small)", "Small Maps",
+    { 7, 13, "MapGridScrollArea", "Малые карты (Small)", "Small Maps",
       "Карты DM", "DM Maps", "DM > Малые", "DM > Small",
       "малые маленькие мини compact mini small mansion japansion training outside death arena", "", false },
-    { 7, 13, "MapGridScrollArea", "Карты Valorant", "Valorant Maps",
+    { 7, 14, "MapGridScrollArea", "Карты Valorant", "Valorant Maps",
       "Карты DM", "DM Maps", "DM > Valorant", "DM > Valorant",
       "валорант valorant pearl breeze sunset lotus fracture maps", "", false },
     { 7, 4, "MapGridScrollArea", "Зимние карты (коллекция Winter)", "Winter Maps Collection",

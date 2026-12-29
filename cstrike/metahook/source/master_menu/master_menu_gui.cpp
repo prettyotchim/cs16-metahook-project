@@ -182,7 +182,7 @@ static void NavigateToSearchResult(const MasterSearchEntry& entry)
         else if (entry.subTabIdx == 5)
             TabMaps_SetView(true, 0, s_iMapLaunchMode, -1, &s_iMapLaunchMode);
         else if (entry.subTabIdx == 4)
-            TabMaps_SetView(false, 0, 0, 4, &s_iMapLaunchMode);
+            TabMaps_SetView(false, 0, 0, 5, &s_iMapLaunchMode);
         else
             TabMaps_SetView(false, 0, entry.subTabIdx, -1, &s_iMapLaunchMode);
         break;
@@ -789,6 +789,8 @@ static LRESULT CALLBACK MasterMenu_WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, 
             if (wParam == VK_ESCAPE)
             {
                 ResetAllWaitingStates();
+                if (TabMaps_CancelRemoveConfirmIfOpen())
+                    return 0;
                 if (MasterMenuGUI_ClearSearchIfActive())
                     return 0;
                 MasterMenu_Close();
