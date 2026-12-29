@@ -26,7 +26,7 @@ static bool  s_bPrevHovered     = false;
 void TabInterface_SetSubTab(int idx)
 {
     if (idx < 0) idx = 0;
-    if (idx > 2) idx = 2;
+    if (idx > 3) idx = 3;
     s_iSubTabInterface = idx;
 }
 
@@ -195,68 +195,6 @@ static void DrawSubtab_HudAndHologram(float scale)
                 if (dmAlphaPct > 100) dmAlphaPct = 100;
                 if (Tac_SliderInt(Loc("Прозрачность полосы DM", "DM Bar Opacity"), &dmAlphaPct, 15, 100, "%d%%"))
                     SetCVarFloat("vh_dm_topbar_alpha", (float)dmAlphaPct / 100.0f);
-            }
-        }
-        Tac_EndModuleCard();
-
-        ImGui::Spacing();
-
-        if (Tac_BeginModuleCard("HudRadarCard", Loc("Радар", "Radar"), leftCardW, 0.0f))
-        {
-            bool bRadar = GetCVarBool("vh_radar_enable", true);
-            if (Tac_Toggle(Loc("Включить радар", "Enable Radar"), &bRadar))
-            {
-                SetCVarBool("vh_radar_enable", bRadar);
-                if (bRadar)
-                    ExecCmd("hideradar");
-            }
-
-            if (bRadar)
-            {
-                DrawInterfaceDivider(scale);
-
-                ImGui::TextColored(p.InkSoft, "%s", Loc("Стиль карты", "Map Style"));
-                int rStyle = GetCVarInt("vh_radar_style", 0);
-                if (rStyle < 0 || rStyle > 1) rStyle = 0;
-                const char* rStyleLabels[2] = {
-                    Loc("Текстуры (свет)", "Textured (Lit)"),
-                    Loc("Такт. схема", "Tactical")
-                };
-                if (Tac_Segmented("##RadarStyleSwitch", &rStyle, rStyleLabels, 2, 26.0f))
-                    SetCVarInt("vh_radar_style", rStyle);
-
-                DrawInterfaceDivider(scale);
-
-                ImGui::TextColored(p.InkSoft, "%s", Loc("Враги на радаре", "Enemy Visibility"));
-                int rEnemies = GetCVarInt("vh_radar_enemies", 0);
-                if (rEnemies < 0 || rEnemies > 2) rEnemies = 0;
-                const char* rEnemyLabels[3] = {
-                    Loc("Только PVS", "PVS Only"),
-                    Loc("CS2 стиль", "CS2 Style"),
-                    Loc("Все враги", "All Enemies")
-                };
-                if (Tac_Segmented("##RadarEnemyMode", &rEnemies, rEnemyLabels, 3, 26.0f))
-                    SetCVarInt("vh_radar_enemies", rEnemies);
-
-                DrawInterfaceDivider(scale);
-
-                bool bRotate = GetCVarBool("vh_radar_rotate", true);
-                if (Tac_Toggle(Loc("Вращать с камерой", "Rotate with Camera"), &bRotate))
-                    SetCVarBool("vh_radar_rotate", bRotate);
-
-                int rAlphaPct = (int)roundf(GetCVarFloat("vh_radar_alpha", 0.85f) * 100.0f);
-                if (rAlphaPct < 25) rAlphaPct = 25;
-                if (rAlphaPct > 100) rAlphaPct = 100;
-                if (Tac_SliderInt(Loc("Прозрачность", "Opacity"), &rAlphaPct, 25, 100, "%d%%"))
-                    SetCVarFloat("vh_radar_alpha", (float)rAlphaPct / 100.0f);
-
-                float rSize = GetCVarFloat("vh_radar_size", 120.0f);
-                if (Tac_SliderFloat(Loc("Размер", "Size"), &rSize, 80.0f, 170.0f, "%.0f px"))
-                    SetCVarFloat("vh_radar_size", rSize);
-
-                float rZoom = GetCVarFloat("vh_radar_zoom", 1.15f);
-                if (Tac_SliderFloat(Loc("Зум", "Zoom"), &rZoom, 0.5f, 2.5f, "%.2fx"))
-                    SetCVarFloat("vh_radar_zoom", rZoom);
             }
         }
         Tac_EndModuleCard();
@@ -627,6 +565,98 @@ static void DrawSubtab_HudAndHologram(float scale)
     ImGui::Dummy(ImVec2(1.0f, 0.0f));
 }
 
+static void DrawSubtab_Radar(float scale)
+{
+    const TacPalette& p = MasterTheme_GetPalette();
+    float availW = ImGui::GetContentRegionAvail().x;
+    float colGap = 14.0f * scale;
+    float colW = floorf((availW - colGap) * 0.5f);
+    ImVec2 rowStart = ImGui::GetCursorScreenPos();
+
+    bool bRadar = GetCVarBool("vh_radar_enable", true);
+
+    ImGui::BeginGroup();
+    {
+        if (Tac_BeginModuleCard("HudRadarCard", Loc("Радар", "Radar"), colW, 0.0f))
+        {
+            if (Tac_Toggle(Loc("Включить радар", "Enable Radar"), &bRadar))
+            {
+                SetCVarBool("vh_radar_enable", bRadar);
+                if (bRadar)
+                    ExecCmd("hideradar");
+            }
+
+            if (bRadar)
+            {
+                DrawInterfaceDivider(scale);
+
+                ImGui::TextColored(p.InkSoft, "%s", Loc("Стиль карты", "Map Style"));
+                int rStyle = GetCVarInt("vh_radar_style", 0);
+                if (rStyle < 0 || rStyle > 1) rStyle = 0;
+                const char* rStyleLabels[2] = {
+                    Loc("Текстуры (свет)", "Textured (Lit)"),
+                    Loc("Такт. схема", "Tactical")
+                };
+                if (Tac_Segmented("##RadarStyleSwitch", &rStyle, rStyleLabels, 2, 26.0f))
+                    SetCVarInt("vh_radar_style", rStyle);
+
+                DrawInterfaceDivider(scale);
+
+                ImGui::TextColored(p.InkSoft, "%s", Loc("Враги на радаре", "Enemy Visibility"));
+                int rEnemies = GetCVarInt("vh_radar_enemies", 0);
+                if (rEnemies < 0 || rEnemies > 2) rEnemies = 0;
+                const char* rEnemyLabels[3] = {
+                    Loc("Только PVS", "PVS Only"),
+                    Loc("CS2 стиль", "CS2 Style"),
+                    Loc("Все враги", "All Enemies")
+                };
+                if (Tac_Segmented("##RadarEnemyMode", &rEnemies, rEnemyLabels, 3, 26.0f))
+                    SetCVarInt("vh_radar_enemies", rEnemies);
+            }
+        }
+        Tac_EndModuleCard();
+    }
+    ImGui::EndGroup();
+    float col1Bottom = ImGui::GetItemRectMax().y;
+
+    float col2Bottom = rowStart.y;
+    if (bRadar)
+    {
+        ImGui::SetCursorScreenPos(ImVec2(rowStart.x + colW + colGap, rowStart.y));
+        ImGui::BeginGroup();
+        {
+            if (Tac_BeginModuleCard("HudRadarLayoutCard", Loc("Вид и масштаб", "Appearance & Scale"), colW, 0.0f))
+            {
+                bool bRotate = GetCVarBool("vh_radar_rotate", true);
+                if (Tac_Toggle(Loc("Вращать с камерой", "Rotate with Camera"), &bRotate))
+                    SetCVarBool("vh_radar_rotate", bRotate);
+
+                DrawInterfaceDivider(scale);
+
+                int rAlphaPct = (int)roundf(GetCVarFloat("vh_radar_alpha", 0.85f) * 100.0f);
+                if (rAlphaPct < 25) rAlphaPct = 25;
+                if (rAlphaPct > 100) rAlphaPct = 100;
+                if (Tac_SliderInt(Loc("Прозрачность", "Opacity"), &rAlphaPct, 25, 100, "%d%%"))
+                    SetCVarFloat("vh_radar_alpha", (float)rAlphaPct / 100.0f);
+
+                float rSize = GetCVarFloat("vh_radar_size", 120.0f);
+                if (Tac_SliderFloat(Loc("Размер", "Size"), &rSize, 80.0f, 170.0f, "%.0f px"))
+                    SetCVarFloat("vh_radar_size", rSize);
+
+                float rZoom = GetCVarFloat("vh_radar_zoom", 1.15f);
+                if (Tac_SliderFloat(Loc("Зум", "Zoom"), &rZoom, 0.5f, 2.5f, "%.2fx"))
+                    SetCVarFloat("vh_radar_zoom", rZoom);
+            }
+            Tac_EndModuleCard();
+        }
+        ImGui::EndGroup();
+        col2Bottom = ImGui::GetItemRectMax().y;
+    }
+
+    ImGui::SetCursorScreenPos(ImVec2(rowStart.x, ImMax(col1Bottom, col2Bottom) + 4.0f * scale));
+    ImGui::Dummy(ImVec2(1.0f, 0.0f));
+}
+
 static void DrawSubtab_KillfeedAndReport(float scale)
 {
     const TacPalette& p = MasterTheme_GetPalette();
@@ -882,19 +912,21 @@ static void DrawSubtab_Frametime(float scale)
 
 void DrawTab_Interface(float scale)
 {
-    const char* subTabs[3] = {
+    const char* subTabs[4] = {
         Loc("HUD и Голограмма", "HUD & Hologram"),
+        Loc("Радар", "Radar"),
         Loc("Киллфид и Отчёт", "Killfeed & Report"),
         Loc("Фреймтайм", "Frametime")
     };
-    Tac_Segmented("##InterfaceSubTabs", &s_iSubTabInterface, subTabs, 3, 28.0f);
+    Tac_Segmented("##InterfaceSubTabs", &s_iSubTabInterface, subTabs, 4, 28.0f);
     ImGui::Spacing();
 
     switch (s_iSubTabInterface)
     {
     case 0: DrawSubtab_HudAndHologram(scale); break;
-    case 1: DrawSubtab_KillfeedAndReport(scale); break;
-    case 2: DrawSubtab_Frametime(scale); break;
+    case 1: DrawSubtab_Radar(scale); break;
+    case 2: DrawSubtab_KillfeedAndReport(scale); break;
+    case 3: DrawSubtab_Frametime(scale); break;
     default: s_iSubTabInterface = 0; DrawSubtab_HudAndHologram(scale); break;
     }
 }

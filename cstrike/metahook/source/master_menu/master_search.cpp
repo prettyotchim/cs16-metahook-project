@@ -320,7 +320,7 @@ static const MasterSearchEntry s_Catalog[] = {
       "форма размер количество плотность скорость турбулентность вихри ветер цвет png спрайт партиклов", "wm_part_count", false },
 
     // =========================================================================
-    // 04: INTERFACE (Tab 3) — subtabs: 0=HUD & Hologram, 1=Killfeed & Report, 2=Frametime
+    // 04: INTERFACE (Tab 3) — subtabs: 0=HUD & Hologram, 1=Radar, 2=Killfeed & Report, 3=Frametime
     // =========================================================================
     { 3, 0, "HudStyleCard", "Режим HUD (3D Голограмма / Классический)", "HUD Style (3D Hologram / Classic)",
       "Стиль HUD", "HUD Style", "HUD и Голограмма", "HUD & Hologram",
@@ -328,8 +328,8 @@ static const MasterSearchEntry s_Catalog[] = {
     { 3, 0, "HudStyleCard", "Скрыть стандартный HUD CS 1.6 и скорборд TAB", "Hide Default CS 1.6 HUD & TAB Scoreboard",
       "Стиль HUD", "HUD Style", "HUD и Голограмма", "HUD & Hologram",
       "скрыть стандартный дефолтный худ hud cs 1.6 таблица счета таб tab скорборд scoreboard dm topbar", "vh_hide_default", true },
-    { 3, 0, "HudRadarCard", "Радар (PVS / CS2 / вращение / стиль / прозрачность)", "Tactical Radar (PVS / CS2 / Rotate / Style / Opacity)",
-      "Радар", "Radar", "HUD и Голограмма", "HUD & Hologram",
+    { 3, 1, "HudRadarCard", "Радар (PVS / CS2 / вращение / стиль / прозрачность)", "Tactical Radar (PVS / CS2 / Rotate / Style / Opacity)",
+      "Радар", "Radar", "Радар", "Radar",
       "радар миникарта radar pvs cs2 враги вращение прозрачность размер зум текстурный схема карта ffa", "vh_radar_enable", true },
     { 3, 0, "HudHoloCard", "3D Голограмма на оружии (элементы и позиция)", "3D Weapon Hologram (Stats & Position)",
       "Настройка голограммы", "Hologram Settings", "HUD и Голограмма", "HUD & Hologram",
@@ -341,20 +341,20 @@ static const MasterSearchEntry s_Catalog[] = {
       "Классический HUD", "Classic HUD", "HUD и Голограмма", "HUD & Hologram",
       "масштаб размер скейл hud позиция правого блока патроны смещение цвет лента акцент палитра candy pink", "vh_scale", false },
 
-    { 3, 1, "HudKillfeedCard", "Стилизованный киллфид Valorant", "Stylized Killfeed",
+    { 3, 2, "HudKillfeedCard", "Стилизованный киллфид Valorant", "Stylized Killfeed",
       "Киллфид", "Killfeed", "Киллфид и Отчёт", "Killfeed & Report",
       "киллфид килфид убийства фраги оповещения killfeed", "vh_killfeed", true },
-    { 3, 1, "HudKillfeedCard", "Аватары Steam, серии убийств и подсветка PvP", "Killfeed Avatars, Streaks & PvP",
+    { 3, 2, "HudKillfeedCard", "Аватары Steam, серии убийств и подсветка PvP", "Killfeed Avatars, Streaks & PvP",
       "Киллфид", "Killfeed", "Киллфид и Отчёт", "Killfeed & Report",
       "аватарки стим серии стрик подсветка пвп pvp свои фраги длительность строки киллфид", "vh_killfeed_pvp_highlight", true },
-    { 3, 1, "HudCombatReportCard", "Сводка после смерти (Combat Report)", "Combat Report (Post-Mortem)",
+    { 3, 2, "HudCombatReportCard", "Сводка после смерти (Combat Report)", "Combat Report (Post-Mortem)",
       "Combat Report", "Combat Report", "Киллфид и Отчёт", "Killfeed & Report",
       "сводка после смерти репорт урон убийца броня хп врага combat report", "vh_combatreport", true },
 
-    { 3, 2, "FtGeneralCard", "Монитор фреймтайма (график FPS / ms)", "Frametime Graph Monitor",
+    { 3, 3, "FtGeneralCard", "Монитор фреймтайма (график FPS / ms)", "Frametime Graph Monitor",
       "Монитор производительности", "Frametime Monitor", "Фреймтайм", "Frametime",
       "фреймтайм график фпс fps лаги задержка кадра frametime ms latency", "ft_enable", true },
-    { 3, 2, "FtLayoutCard", "Позиция, толщина линии и шкала Max/Min FPS", "Graph Position, Scale & FPS Limits",
+    { 3, 3, "FtLayoutCard", "Позиция, толщина линии и шкала Max/Min FPS", "Graph Position, Scale & FPS Limits",
       "Позиция и шкала", "Position & Scale", "Фреймтайм", "Frametime",
       "отступ позиция шкала целевые линии макс мин фпс графика frametime margin fps", "ft_max_fps", false },
 
