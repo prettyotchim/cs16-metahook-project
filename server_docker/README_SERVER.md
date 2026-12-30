@@ -12,7 +12,7 @@ Dedicated Linux server stack built on **ReHLDS**, **ReGameDLL**, **Metamod-R**, 
 ## Quick Start
 ```bash
 # 1. Clone repo, download and extract assets into the repo root:
-curl -fLO https://github.com/prettyotchim/cs16-metahook-project/releases/download/v1.0.0/cs16-assets-v1.zip
+curl -fLO https://github.com/prettyotchim/csdmautism/releases/download/v1.0.0/cs16-assets-v1.zip
 unzip -o cs16-assets-v1.zip -d .
 
 # 2. Configure CS_RCON_PASSWORD in server_docker/docker-compose.yml, then start:

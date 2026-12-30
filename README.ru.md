@@ -6,7 +6,7 @@
 
 [English](README.md) · **Русский**
 
-[![Скачать последний релиз](https://img.shields.io/badge/СКАЧАТЬ-Полный_мод_(v1.1.0)-2ea44f?style=for-the-badge&logo=github)](https://github.com/prettyotchim/cs16-metahook-project/releases/latest)
+[![Скачать последний релиз](https://img.shields.io/badge/СКАЧАТЬ-Полный_мод_(v1.1.0)-2ea44f?style=for-the-badge&logo=github)](https://github.com/prettyotchim/csdmautism/releases/latest)
 
 **Windows 10/11 и Linux (Steam Proton)** · Бесплатно · Требуется Steam CS 1.6
 
@@ -18,7 +18,7 @@
 
 > **Перед началом:** у вас должна быть установлена **Counter-Strike 1.6 в Steam** *(обычная версия — **не** переключайте на `steam_legacy`)*. Запустите игру хотя бы один раз через Steam.
 
-1. **[Откройте последний релиз](https://github.com/prettyotchim/cs16-metahook-project/releases/latest)** и скачайте файл **`CS16-MetaHook-Full-v1.1.0.zip`** *(не скачивайте автоматические файлы «Source code» внизу)*.
+1. **[Откройте последний релиз](https://github.com/prettyotchim/csdmautism/releases/latest)** и скачайте файл **`CS16-MetaHook-Full-v1.1.0.zip`** *(не скачивайте автоматические файлы «Source code» внизу)*.
 2. **Распакуйте** архив в любую папку (например, в «Загрузки» или на рабочий стол).
 3. Дважды нажмите на **`install_windows.bat`**.
    - Установщик сам найдёт вашу папку Steam `Half-Life`, аккуратно скопирует файлы *(сохранив резервные копии заменяемых файлов Valve и ваши личные конфиги)* и автоматически создаст:
@@ -109,7 +109,7 @@
 <details>
 <summary><b>Установка на Linux / Steam Proton</b></summary>
 
-1. Скачайте **`CS16-MetaHook-Full-v1.1.0.zip`** из [Релизов](https://github.com/prettyotchim/cs16-metahook-project/releases/latest) и распакуйте прямо в `Half-Life/` (`~/.local/share/Steam/steamapps/common/Half-Life/`).
+1. Скачайте **`CS16-MetaHook-Full-v1.1.0.zip`** из [Релизов](https://github.com/prettyotchim/csdmautism/releases/latest) и распакуйте прямо в `Half-Life/` (`~/.local/share/Steam/steamapps/common/Half-Life/`).
 2. Выполните:
    ```bash
    chmod +x setup_proton.sh launch_proton.sh cs_menu.sh

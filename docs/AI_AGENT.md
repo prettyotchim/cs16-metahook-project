@@ -22,13 +22,13 @@ Technical checklist for AI coding agents installing or updating this repository 
 
 ### Option A — Single All-in-One Archive (`v1.1.0`, recommended for players)
 1. Verify Steam CS 1.6 (HL25, not `steam_legacy`) is installed and launched once.
-2. Download `CS16-MetaHook-Full-v1.1.0.zip` from `https://github.com/prettyotchim/cs16-metahook-project/releases/latest`.
+2. Download `CS16-MetaHook-Full-v1.1.0.zip` from `https://github.com/prettyotchim/csdmautism/releases/latest`.
 3. Extract to the `Half-Life/` root (do not overwrite root `hl.exe`, `hw.dll`, `steam_api.dll`, or `valve/`).
 4. **Windows:** Run `install_windows.bat --no-pause` inside `Half-Life\` (verifies HL25, backs up `client.dll` → `client_orig.dll`, installs CSLDR, creates `rehlds_server\{cstrike,valve}` NTFS junctions, creates `server_ip.txt`, runs `Unblock-File`). Note: running `install_windows.bat` interactively from an extracted folder outside `Half-Life\` auto-detects Steam's `Half-Life` folder and copies safely.
 5. **Linux Proton:** Run `chmod +x setup_proton.sh launch_proton.sh cs_menu.sh && ./setup_proton.sh`, force **Proton Experimental** / **9.x**, and set Steam Launch Options to `"<HL>/launch_proton.sh" %command%`.
 
 ### Option B — Git Clone + Separate Assets Pack (`v1.0.0`, for devs / Docker servers)
-1. Clone `https://github.com/prettyotchim/cs16-metahook-project` (`main`, public, no auth needed).
+1. Clone `https://github.com/prettyotchim/csdmautism` (`main`, public, no auth needed).
 2. Download `cs16-assets-v1.zip` from Release `v1.0.0` (`1,159` files, `291.08 MB`, SHA256 `763f646d8bbf7757493e17436b3f1c6ce1a562296487bff6056ba9bcd28a1ab8`) and extract into the `Half-Life/` root.
    - Or on Windows, run `install_windows.bat --no-pause` inside `Half-Life\` (auto-downloads `cs16-assets-v1.zip` via `gh`, `curl.exe`, or `Invoke-WebRequest`).
 3. **Linux Docker server:** `cd server_docker && chmod +x *.sh && ./start.sh --build`. Remind the user to change `CS_RCON_PASSWORD` in `server_docker/docker-compose.yml`.

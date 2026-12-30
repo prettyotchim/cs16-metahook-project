@@ -16,7 +16,7 @@ $StartMenuFolderName = "CS 1.6 MetaHook"
 $DesktopShortcutName = "CS 1.6 MetaHook.lnk"
 $RegistryKeyPath = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\CS16MetaHook"
 $ManifestDirName = "metahook_uninstall"
-$RepoUrl = "https://github.com/prettyotchim/cs16-metahook-project"
+$RepoUrl = "https://github.com/prettyotchim/csdmautism"
 
 # Resolve UI language
 if ($Lang -eq "auto") {
@@ -500,10 +500,10 @@ if ((-not (Test-Path -LiteralPath $zipPath)) -and (Test-Path -LiteralPath $scrip
 
 if (-not (Test-Path -LiteralPath $skinsDir)) {
     if (-not (Test-Path -LiteralPath $zipPath)) {
-        $assetUrl = "https://github.com/prettyotchim/cs16-metahook-project/releases/download/v1.0.0/cs16-assets-v1.zip"
+        $assetUrl = "https://github.com/prettyotchim/csdmautism/releases/download/v1.0.0/cs16-assets-v1.zip"
         if (Get-Command gh -ErrorAction SilentlyContinue) {
             Write-Host (Msg "  -> Downloading cs16-assets-v1.zip from GitHub Releases via gh..." "  -> Скачивание cs16-assets-v1.zip из GitHub Releases через gh...")
-            & gh release download v1.0.0 -R prettyotchim/cs16-metahook-project -p "cs16-assets-v1.zip" --dir $hlDir --clobber
+            & gh release download v1.0.0 -R prettyotchim/csdmautism -p "cs16-assets-v1.zip" --dir $hlDir --clobber
         }
         if (-not (Test-Path -LiteralPath $zipPath)) {
             Write-Host (Msg "  -> Downloading cs16-assets-v1.zip directly from GitHub Releases..." "  -> Скачивание cs16-assets-v1.zip напрямую из GitHub Releases...")
@@ -696,7 +696,7 @@ if ((-not $NoRegistry) -and (Test-Path -LiteralPath $uninstallPs1Path)) {
         $sizeKB = Get-InstalledSizeKB -hlDir $hlDir -addedFiles $addedFiles -replacedFiles $replacedFiles
         Set-ItemProperty -Path $RegistryKeyPath -Name "DisplayName" -Value $AppDisplayName -Type String
         Set-ItemProperty -Path $RegistryKeyPath -Name "DisplayVersion" -Value $ModVersion -Type String
-        Set-ItemProperty -Path $RegistryKeyPath -Name "Publisher" -Value "cs16-metahook-project" -Type String
+        Set-ItemProperty -Path $RegistryKeyPath -Name "Publisher" -Value "csdmautism" -Type String
         Set-ItemProperty -Path $RegistryKeyPath -Name "InstallLocation" -Value $hlDir -Type String
         if (Test-Path -LiteralPath $icoPath) {
             Set-ItemProperty -Path $RegistryKeyPath -Name "DisplayIcon" -Value "$icoPath,0" -Type String

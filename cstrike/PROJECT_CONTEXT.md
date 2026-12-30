@@ -7,8 +7,8 @@
 
 ## 1. Git и GitHub
 
-- **Репозиторий (`PUBLIC`):** `https://github.com/prettyotchim/cs16-metahook-project` (ветка `main`, корень репозитория = `Half-Life\`).
-- **Релиз тяжёлых ассетов:** `https://github.com/prettyotchim/cs16-metahook-project/releases/tag/v1.0.0`
+- **Репозиторий (`PUBLIC`):** `https://github.com/prettyotchim/csdmautism` (ветка `main`, корень репозитория = `Half-Life\`).
+- **Релиз тяжёлых ассетов:** `https://github.com/prettyotchim/csdmautism/releases/tag/v1.0.0`
   - Архив **`cs16-assets-v1.zip`** (`1159` файлов, `291.08 МБ`, SHA256 `763f646d8bbf7757493e17436b3f1c6ce1a562296487bff6056ba9bcd28a1ab8`).
   - Внутри: 28 карт из `cstrike/mapcycle.txt` + 3 арены Escalation (`gauntlet_arena`, `gauntlet_aqueduct`, `gauntlet_foundry`) + `de_dust2_2x2_xmas` + 4 кастомные карты Flying Scoutsman (`de_lake_csgo`, `de_safehouse_csgo`, `go_dizzy`, `scoutzknivez_oasis`), замыкание их зависимостей по `tools/bsp_deps.py` (WAD, модели, спрайты, звуки, skyboxes, overviews, `.res`/`.txt`; в `de_lake_csgo.res` исправлен регистр `BarStool01.mdl`), ассеты «Снежков» (`snowwars`), `cstrike/models/custom_skins/` (включая 14 базовых моделей CS:GO/CS2 + 82 BMP-раскраски, без `deagle/csgo_sasek`, + 4 AWP-скина `csgo_shore_girl`, `csgo_witchblades`, `csgo_grave_house`, `csgo_slaughter_house`), звуки `cstrike/sound/weapons/csgo_fire/` (8 файлов) + foley (`csgo/`, `csgoclassy/`, `valorant/`, `usp_silencer_*`), кастомные модели игроков (`asuka`, `asuka_white` — пересобрана в нативную 3×3 `numblends=9` сетку pitch+yaw ±90°, `3 499 836` Б, SHA256 `24ffbcba47c01ead2ffb1076a7d36d6bfb08c4100284ae47179c37337e4fb623`, `sas`, `vatb`). Ванильные `cstrike/models/v_*.mdl` и ванильные звуки оружия Steam CS 1.6 в архив НЕ включены.
 - **Allowlist `.gitignore` (`*` по умолчанию):**

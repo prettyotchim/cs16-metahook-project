@@ -12,7 +12,7 @@
 ## Быстрый старт
 ```bash
 # 1. В корне репозитория скачайте и распакуйте ассеты:
-curl -fLO https://github.com/prettyotchim/cs16-metahook-project/releases/download/v1.0.0/cs16-assets-v1.zip
+curl -fLO https://github.com/prettyotchim/csdmautism/releases/download/v1.0.0/cs16-assets-v1.zip
 unzip -o cs16-assets-v1.zip -d .
 
 # 2. Задайте свой CS_RCON_PASSWORD в server_docker/docker-compose.yml и запустите:

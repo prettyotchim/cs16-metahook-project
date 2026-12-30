@@ -6,7 +6,7 @@
 
 **English** · [Русский](README.ru.md)
 
-[![Download Latest Release](https://img.shields.io/badge/DOWNLOAD-Full_Mod_(v1.1.0)-2ea44f?style=for-the-badge&logo=github)](https://github.com/prettyotchim/cs16-metahook-project/releases/latest)
+[![Download Latest Release](https://img.shields.io/badge/DOWNLOAD-Full_Mod_(v1.1.0)-2ea44f?style=for-the-badge&logo=github)](https://github.com/prettyotchim/csdmautism/releases/latest)
 
 **Windows 10/11 & Linux (Steam Proton)** · Free & Open Source · Requires Steam CS 1.6
 
@@ -18,7 +18,7 @@
 
 > **Before you start:** You need **Counter-Strike 1.6 installed on Steam** (the default version — do **not** switch to `steam_legacy`). Launch it once from Steam so it finishes setting up.
 
-1. **[Open the Latest Release](https://github.com/prettyotchim/cs16-metahook-project/releases/latest)** and download **`CS16-MetaHook-Full-v1.1.0.zip`** *(ignore GitHub's "Source code" files at the bottom)*.
+1. **[Open the Latest Release](https://github.com/prettyotchim/csdmautism/releases/latest)** and download **`CS16-MetaHook-Full-v1.1.0.zip`** *(ignore GitHub's "Source code" files at the bottom)*.
 2. **Unzip** the downloaded archive anywhere (for example, right on your Desktop or Downloads).
 3. Double-click **`install_windows.bat`**.
    - It automatically finds your Steam `Half-Life` folder, safely copies everything *(backing up replaced Valve files and preserving your personal configs)*, and sets up:
@@ -109,7 +109,7 @@ Make sure Steam Counter-Strike 1.6 is on the **default branch** (NOT `steam_lega
 <details>
 <summary><b>Linux / Steam Proton setup</b></summary>
 
-1. Download **`CS16-MetaHook-Full-v1.1.0.zip`** from [Releases](https://github.com/prettyotchim/cs16-metahook-project/releases/latest) and extract it directly into your `Half-Life/` folder (`~/.local/share/Steam/steamapps/common/Half-Life/`).
+1. Download **`CS16-MetaHook-Full-v1.1.0.zip`** from [Releases](https://github.com/prettyotchim/csdmautism/releases/latest) and extract it directly into your `Half-Life/` folder (`~/.local/share/Steam/steamapps/common/Half-Life/`).
 2. Run:
    ```bash
    chmod +x setup_proton.sh launch_proton.sh cs_menu.sh
