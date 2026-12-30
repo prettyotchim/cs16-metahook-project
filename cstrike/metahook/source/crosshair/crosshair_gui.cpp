@@ -3516,6 +3516,17 @@ struct ActiveDamageText
 #define MAX_ACTIVE_DMG 32
 static ActiveDamageText g_ActiveDamage[MAX_ACTIVE_DMG];
 static int g_iActiveDamageCount = 0;
+static float s_flLastDmgHitTime = -999.0f;
+static int s_iLastDmgHitValue = 0;
+static float s_flLastDmgRenderTime = -1.0f;
+
+void DamageIndicator_Clear(void)
+{
+	g_iActiveDamageCount = 0;
+	s_flLastDmgHitTime = -999.0f;
+	s_iLastDmgHitValue = 0;
+	s_flLastDmgRenderTime = -1.0f;
+}
 
 static void DamageIndicator_SyncCVars(void)
 {
@@ -3572,15 +3583,18 @@ void DamageIndicator_Add(int damage, int isHeadshot)
 		return;
 
 	// Prevent duplicate notifications from multiple hooks within 150ms
-	static float s_flLastHitTime = 0.0f;
-	static int s_iLastDmgValue = 0;
 	float curTime = (float)gEngfuncs.GetClientTime();
-	if (damage == s_iLastDmgValue && fabsf(curTime - s_flLastHitTime) < 0.15f)
+	if ((s_flLastDmgHitTime > -900.0f && curTime < s_flLastDmgHitTime - 0.1f) ||
+	    (s_flLastDmgRenderTime >= 0.0f && curTime < s_flLastDmgRenderTime - 0.1f))
+	{
+		DamageIndicator_Clear();
+	}
+	if (damage == s_iLastDmgHitValue && fabsf(curTime - s_flLastDmgHitTime) < 0.15f)
 	{
 		return;
 	}
-	s_flLastHitTime = curTime;
-	s_iLastDmgValue = damage;
+	s_flLastDmgHitTime = curTime;
+	s_iLastDmgHitValue = damage;
 
 	SCREENINFO scrinfo;
 	memset(&scrinfo, 0, sizeof(scrinfo));
@@ -3696,7 +3710,23 @@ void DamageIndicator_Add(int damage, int isHeadshot)
 void DamageIndicator_Render(float time)
 {
 	DamageIndicator_SyncCVars();
-	if (!g_Settings.dmg_enable || g_iActiveDamageCount <= 0)
+	if (!g_Settings.dmg_enable)
+	{
+		if (g_iActiveDamageCount > 0)
+			DamageIndicator_Clear();
+		return;
+	}
+
+	// Clear stale damage numbers immediately if client time jumped backwards (demo seek/rewind/restart)
+	if (s_flLastDmgRenderTime >= 0.0f && time < s_flLastDmgRenderTime - 0.1f)
+	{
+		DamageIndicator_Clear();
+		s_flLastDmgRenderTime = time;
+		return;
+	}
+	s_flLastDmgRenderTime = time;
+
+	if (g_iActiveDamageCount <= 0)
 		return;
 
 	SCREENINFO scrinfo;
@@ -3721,9 +3751,9 @@ void DamageIndicator_Render(float time)
 	{
 		ActiveDamageText* dmg = &g_ActiveDamage[i];
 		float age = time - dmg->spawnTime;
+		if (age < -0.25f || age >= dmg->duration)
+			continue; // Expired or spawned in the future relative to rewound demo time
 		if (age < 0.0f) age = 0.0f;
-		if (age >= dmg->duration)
-			continue; // Expired
 
 		float t = age / dmg->duration; // 0.0 -> 1.0
 

@@ -795,6 +795,257 @@ static void ApplyHostFramerate(float fr)
     }
 }
 
+// -----------------------------------------------------------------------------
+// Engine-level demo pause helper (supports both playdemo and viewdemo in HL25)
+// GoldSrc's `setpause`/`unpause` console commands return early when sv.active == 0,
+// so they do nothing during demo playback.
+// -----------------------------------------------------------------------------
+typedef void (__attribute__((thiscall)) *PFN_DemoPlayer_SetPaused_t)(void* pthis, bool bPaused);
+typedef bool (__attribute__((thiscall)) *PFN_DemoPlayer_IsPaused_t)(void* pthis);
+
+struct EngineDemoPausePointers
+{
+    bool    scanned;
+    bool    loggedMissing;
+    float*  pDemoSpeed;       // playdemo playback speed multiplier in hw.dll
+    double* pRealtime;        // host realtime clock in hw.dll
+    float*  pDemoStartTime;   // cls.demostarttime in hw.dll
+    int*    pClPaused;        // cl.paused in hw.dll
+    void**  ppDemoPlayer;     // active IDemoPlayer* pointer in hw.dll
+    int*    pDemoPlayerMode;  // viewdemo active flag in hw.dll
+};
+
+static EngineDemoPausePointers s_DemoPausePtrs = { 0 };
+static bool   s_bEnginePauseApplied = false;
+static bool   s_bEnginePauseWasViewDemo = false;
+static float  s_flSavedDemoSpeed = 1.0f;
+static double s_dSavedDemoElapsed = 0.0;
+
+static const unsigned char* ScanMaskedPatternInRange(const unsigned char* base, DWORD size, const int* pat, size_t len)
+{
+    if (!base || len == 0 || size < len)
+        return NULL;
+    for (DWORD i = 0; i + len <= size; i++)
+    {
+        if (pat[0] >= 0 && base[i] != (unsigned char)pat[0])
+            continue;
+        bool ok = true;
+        for (size_t k = 1; k < len; k++)
+        {
+            if (pat[k] >= 0 && base[i + k] != (unsigned char)pat[k])
+            {
+                ok = false;
+                break;
+            }
+        }
+        if (ok)
+            return base + i;
+    }
+    return NULL;
+}
+
+static void EnsureEngineDemoPausePointers(void)
+{
+    if (s_DemoPausePtrs.scanned)
+        return;
+
+    HMODULE hHw = GetModuleHandleA("hw.dll");
+    if (!hHw)
+        return;
+
+    s_DemoPausePtrs.scanned = true;
+
+    unsigned char* base = (unsigned char*)hHw;
+    IMAGE_DOS_HEADER* dos = (IMAGE_DOS_HEADER*)base;
+    if (IsBadReadPtr(dos, sizeof(IMAGE_DOS_HEADER)) || dos->e_magic != IMAGE_DOS_SIGNATURE)
+        return;
+    IMAGE_NT_HEADERS* nt = (IMAGE_NT_HEADERS*)(base + dos->e_lfanew);
+    if (IsBadReadPtr(nt, sizeof(IMAGE_NT_HEADERS)) || nt->Signature != IMAGE_NT_SIGNATURE)
+        return;
+
+    IMAGE_SECTION_HEADER* sec = IMAGE_FIRST_SECTION(nt);
+    for (int s = 0; s < nt->FileHeader.NumberOfSections; s++, sec++)
+    {
+        if (memcmp(sec->Name, ".text", 5) != 0)
+            continue;
+
+        const unsigned char* textStart = base + sec->VirtualAddress;
+        DWORD textSize = sec->Misc.VirtualSize;
+
+        // 1. CL_ReadDemoMessage: demoSpeed * realtime - cls.demostarttime
+        static const int kPatReadDemo[] = {
+            0xF3, 0x0F, 0x10, 0x05, -1, -1, -1, -1,
+            0x33, 0xC9,
+            0x0F, 0x5A, 0xC0,
+            0x83, 0xC4, 0x18,
+            0x89, 0x85, -1, -1, -1, -1,
+            0xF2, 0x0F, 0x59, 0x05, -1, -1, -1, -1,
+            0x66, 0x0F, 0x5A, 0xD0,
+            0x0F, 0x28, 0xCA,
+            0xF3, 0x0F, 0x5C, 0x0D, -1, -1, -1, -1
+        };
+        if (const unsigned char* hit = ScanMaskedPatternInRange(textStart, textSize, kPatReadDemo, sizeof(kPatReadDemo) / sizeof(kPatReadDemo[0])))
+        {
+            float*  pSpd = *(float**)(hit + 4);
+            double* pRt  = *(double**)(hit + 26);
+            float*  pSt  = *(float**)(hit + 41);
+            if (pSpd && pRt && pSt &&
+                !IsBadWritePtr(pSpd, sizeof(float)) &&
+                !IsBadReadPtr(pRt, sizeof(double)) &&
+                !IsBadWritePtr(pSt, sizeof(float)))
+            {
+                s_DemoPausePtrs.pDemoSpeed = pSpd;
+                s_DemoPausePtrs.pRealtime = pRt;
+                s_DemoPausePtrs.pDemoStartTime = pSt;
+            }
+        }
+
+        // 2. CL_Parse_SetPause: cl.paused
+        static const int kPatSetPause[] = {
+            0xE8, -1, -1, -1, -1,
+            0xA3, -1, -1, -1, -1,
+            0xE8, -1, -1, -1, -1,
+            0x85, 0xC0,
+            0x75, 0x11,
+            0x39, 0x05, -1, -1, -1, -1,
+            0x0F, 0x85
+        };
+        if (const unsigned char* hit = ScanMaskedPatternInRange(textStart, textSize, kPatSetPause, sizeof(kPatSetPause) / sizeof(kPatSetPause[0])))
+        {
+            int* p1 = *(int**)(hit + 6);
+            int* p2 = *(int**)(hit + 21);
+            if (p1 && p1 == p2 && !IsBadWritePtr(p1, sizeof(int)))
+                s_DemoPausePtrs.pClPaused = p1;
+        }
+
+        // 3. DemoPlayer_IsActive: g_pDemoPlayer + g_bDemoPlayerMode
+        static const int kPatDemoPlayer[] = {
+            0x83, 0x3D, -1, -1, -1, -1, 0x00,
+            0x74, 0x0F,
+            0x83, 0x3D, -1, -1, -1, -1, 0x00,
+            0x74, 0x06,
+            0xB8, 0x01, 0x00, 0x00, 0x00, 0xC3,
+            0x33, 0xC0, 0xC3
+        };
+        if (const unsigned char* hit = ScanMaskedPatternInRange(textStart, textSize, kPatDemoPlayer, sizeof(kPatDemoPlayer) / sizeof(kPatDemoPlayer[0])))
+        {
+            void** ppDP = *(void***)(hit + 2);
+            int*   pMod = *(int**)(hit + 11);
+            if (ppDP && pMod && !IsBadReadPtr(ppDP, sizeof(void*)) && !IsBadReadPtr(pMod, sizeof(int)))
+            {
+                s_DemoPausePtrs.ppDemoPlayer = ppDP;
+                s_DemoPausePtrs.pDemoPlayerMode = pMod;
+            }
+        }
+        break;
+    }
+}
+
+static bool IsViewDemoPlayerActive(void)
+{
+    EnsureEngineDemoPausePointers();
+    if (!s_DemoPausePtrs.ppDemoPlayer || !s_DemoPausePtrs.pDemoPlayerMode)
+        return false;
+    void* pDP = *s_DemoPausePtrs.ppDemoPlayer;
+    int mode = *s_DemoPausePtrs.pDemoPlayerMode;
+    if (!pDP || mode == 0 || IsBadReadPtr(pDP, sizeof(void*)))
+        return false;
+    void** vt = *(void***)pDP;
+    if (!vt || IsBadReadPtr(vt, 28 * sizeof(void*)))
+        return false;
+    return (vt[24] != NULL && vt[27] != NULL);
+}
+
+static bool GetViewDemoPlayerPaused(void)
+{
+    if (!IsViewDemoPlayerActive())
+        return false;
+    void* pDP = *s_DemoPausePtrs.ppDemoPlayer;
+    void** vt = *(void***)pDP;
+    return ((PFN_DemoPlayer_IsPaused_t)vt[27])(pDP);
+}
+
+static void ApplyEngineDemoPause(bool pause, bool restoreTiming)
+{
+    EnsureEngineDemoPausePointers();
+    bool inViewDemo = IsViewDemoPlayerActive();
+
+    if (pause)
+    {
+        if (inViewDemo)
+        {
+            void* pDP = *s_DemoPausePtrs.ppDemoPlayer;
+            void** vt = *(void***)pDP;
+            ((PFN_DemoPlayer_SetPaused_t)vt[24])(pDP, true);
+            s_bEnginePauseWasViewDemo = true;
+            s_bEnginePauseApplied = true;
+            if (s_DemoPausePtrs.pClPaused)
+                *s_DemoPausePtrs.pClPaused = 1;
+        }
+        else if (s_DemoPausePtrs.pDemoSpeed && s_DemoPausePtrs.pRealtime && s_DemoPausePtrs.pDemoStartTime)
+        {
+            if (!s_bEnginePauseApplied)
+            {
+                float curSpd = *s_DemoPausePtrs.pDemoSpeed;
+                s_flSavedDemoSpeed = (curSpd > 0.0001f && curSpd <= 100.0f) ? curSpd : 1.0f;
+                s_dSavedDemoElapsed = (double)s_flSavedDemoSpeed * (*s_DemoPausePtrs.pRealtime) - (double)(*s_DemoPausePtrs.pDemoStartTime);
+                if (s_dSavedDemoElapsed < 0.0)
+                    s_dSavedDemoElapsed = 0.0;
+            }
+            *s_DemoPausePtrs.pDemoSpeed = 0.0f;
+            *s_DemoPausePtrs.pDemoStartTime = 10000000.0f;
+            s_bEnginePauseWasViewDemo = false;
+            s_bEnginePauseApplied = true;
+            if (s_DemoPausePtrs.pClPaused)
+                *s_DemoPausePtrs.pClPaused = 1;
+        }
+        else if (!s_DemoPausePtrs.loggedMissing)
+        {
+            s_DemoPausePtrs.loggedMissing = true;
+            if (gEngfuncs.Con_Printf)
+                gEngfuncs.Con_Printf("[Demos] Warning: engine demo pause pointers not found in hw.dll.\n");
+        }
+        return;
+    }
+
+    // Unpause / full reset
+    if (s_bEnginePauseApplied)
+    {
+        if (s_bEnginePauseWasViewDemo)
+        {
+            if (inViewDemo)
+            {
+                void* pDP = *s_DemoPausePtrs.ppDemoPlayer;
+                void** vt = *(void***)pDP;
+                ((PFN_DemoPlayer_SetPaused_t)vt[24])(pDP, false);
+            }
+        }
+        else if (s_DemoPausePtrs.pDemoSpeed && s_DemoPausePtrs.pRealtime && s_DemoPausePtrs.pDemoStartTime)
+        {
+            float spd = (s_flSavedDemoSpeed > 0.0001f && s_flSavedDemoSpeed <= 100.0f) ? s_flSavedDemoSpeed : 1.0f;
+            if (restoreTiming)
+            {
+                *s_DemoPausePtrs.pDemoSpeed = spd;
+                *s_DemoPausePtrs.pDemoStartTime = (float)((double)spd * (*s_DemoPausePtrs.pRealtime) - s_dSavedDemoElapsed);
+            }
+            else
+            {
+                *s_DemoPausePtrs.pDemoSpeed = 1.0f;
+            }
+        }
+    }
+    else if (!restoreTiming && !inViewDemo && s_DemoPausePtrs.pDemoSpeed)
+    {
+        *s_DemoPausePtrs.pDemoSpeed = 1.0f;
+    }
+
+    if (s_DemoPausePtrs.pClPaused && (s_bEnginePauseApplied || !restoreTiming))
+        *s_DemoPausePtrs.pClPaused = 0;
+
+    s_bEnginePauseApplied = false;
+    s_bEnginePauseWasViewDemo = false;
+}
+
 static bool IsValidReconnectAddr(const std::string& addr)
 {
     if (addr.empty()) return false;
@@ -1519,6 +1770,7 @@ static bool Demos_PlayInternal(const DemoEntry& entry, bool useViewDemo, bool is
 
     RestoreLiveBackup();
     ResetHostFramerate();
+    ApplyEngineDemoPause(false, false);
 
     std::string stagedStem;
     if (!StagePlaybackFile(entry.fullPath, stagedStem))
@@ -1602,8 +1854,7 @@ void Demos_StopPlayback(void)
 {
     double now = GetWallTimeSec();
     ResetHostFramerate();
-    if (s_Playback.paused)
-        SendCmd("unpause\n");
+    ApplyEngineDemoPause(false, false);
     if (EngineIsPlayingback() || s_Playback.active || s_Playback.starting)
         SendCmd("stopdemo\n");
     RestoreLiveBackup();
@@ -1635,11 +1886,11 @@ void Demos_TogglePause(void)
     if (s_Playback.paused)
     {
         ResetHostFramerate();
-        SendCmd("setpause\n");
+        ApplyEngineDemoPause(true, false);
     }
     else
     {
-        SendCmd("unpause\n");
+        ApplyEngineDemoPause(false, true);
         if (fabsf(s_Playback.speedMult - 1.0f) >= 0.01f && s_dSmoothedRealFps > 5.0)
         {
             double fr = (double)s_Playback.speedMult / s_dSmoothedRealFps;
@@ -1733,7 +1984,7 @@ void Demos_SeekTo(float targetSec)
     if (s_Playback.paused)
     {
         s_Playback.paused = false;
-        SendCmd("unpause\n");
+        ApplyEngineDemoPause(false, true);
     }
     ApplyHostFramerate(0.08f);
 }
@@ -2121,6 +2372,7 @@ void Demos_Shutdown(void)
     s_szReturnServerAddr.clear();
     double now = GetWallTimeSec();
     ResetHostFramerate();
+    ApplyEngineDemoPause(false, false);
     RestoreLiveBackup();
     ClearPlaybackRuntimeFlags();
     if (s_bRecording || EngineIsRecording())
@@ -2314,6 +2566,7 @@ void Demos_OnFrame(void)
             s_Playback.active = false;
             s_dPlaybackRightHandReapplyWall = 0.0;
             ResetHostFramerate();
+            ApplyEngineDemoPause(false, false);
             RestoreLiveBackup();
             CleanupTempPlaybackFiles();
             ClearPlaybackRuntimeFlags();
@@ -2331,6 +2584,7 @@ void Demos_OnFrame(void)
         {
             // Playback finished or stopped naturally
             ResetHostFramerate();
+            ApplyEngineDemoPause(false, false);
             RestoreLiveBackup();
             s_Playback = DemoPlaybackState();
             s_PlaybackMeta = MetaDocument();
@@ -2368,7 +2622,7 @@ void Demos_OnFrame(void)
                 if (s_Playback.paused)
                 {
                     ResetHostFramerate();
-                    SendCmd("setpause\n");
+                    ApplyEngineDemoPause(true, false);
                 }
                 else if (fabsf(s_Playback.speedMult - 1.0f) >= 0.01f && s_dSmoothedRealFps > 10.0)
                 {
@@ -2383,32 +2637,56 @@ void Demos_OnFrame(void)
                 }
             }
         }
-        else if (!s_Playback.paused)
+        else
         {
-            float step = (s_flAppliedHostFramerate > 0.0f)
-                ? s_flAppliedHostFramerate
-                : (float)(frameDt * (double)s_Playback.speedMult);
-            s_Playback.elapsedSec += step;
-
-            // Dynamically keep host_framerate aligned with real FPS when speed != 1x
-            if (fabsf(s_Playback.speedMult - 1.0f) >= 0.01f && s_dSmoothedRealFps > 10.0)
+            if (IsViewDemoPlayerActive())
             {
-                double fr = (double)s_Playback.speedMult / s_dSmoothedRealFps;
-                if (fr < 0.0005) fr = 0.0005;
-                if (fr > 0.1) fr = 0.1;
-                ApplyHostFramerate((float)fr);
-            }
-
-            // Apply timeline visual changes during demo playback
-            if (s_Playback.usingSnapshot && s_bSnapshotActive)
-            {
-                while (s_PlaybackTimelineIdx < s_PlaybackMeta.timeline.size() &&
-                       s_PlaybackMeta.timeline[s_PlaybackTimelineIdx].timeSec <= s_Playback.elapsedSec)
+                bool dpPaused = GetViewDemoPlayerPaused();
+                if (dpPaused != s_Playback.paused)
                 {
-                    const auto& ev = s_PlaybackMeta.timeline[s_PlaybackTimelineIdx];
-                    if (IsSnapshotCVar(ev.key.c_str()))
-                        SetEngineCVarStr(ev.key.c_str(), ev.value.c_str());
-                    s_PlaybackTimelineIdx++;
+                    s_Playback.paused = dpPaused;
+                    s_bEnginePauseApplied = dpPaused;
+                    s_bEnginePauseWasViewDemo = dpPaused;
+                    if (s_DemoPausePtrs.pClPaused)
+                        *s_DemoPausePtrs.pClPaused = dpPaused ? 1 : 0;
+                    if (dpPaused)
+                        ResetHostFramerate();
+                    else if (fabsf(s_Playback.speedMult - 1.0f) >= 0.01f && s_dSmoothedRealFps > 10.0)
+                    {
+                        double fr = (double)s_Playback.speedMult / s_dSmoothedRealFps;
+                        if (fr < 0.0005) fr = 0.0005;
+                        if (fr > 0.1) fr = 0.1;
+                        ApplyHostFramerate((float)fr);
+                    }
+                }
+            }
+            if (!s_Playback.paused)
+            {
+                float step = (s_flAppliedHostFramerate > 0.0f)
+                    ? s_flAppliedHostFramerate
+                    : (float)(frameDt * (double)s_Playback.speedMult);
+                s_Playback.elapsedSec += step;
+
+                // Dynamically keep host_framerate aligned with real FPS when speed != 1x
+                if (fabsf(s_Playback.speedMult - 1.0f) >= 0.01f && s_dSmoothedRealFps > 10.0)
+                {
+                    double fr = (double)s_Playback.speedMult / s_dSmoothedRealFps;
+                    if (fr < 0.0005) fr = 0.0005;
+                    if (fr > 0.1) fr = 0.1;
+                    ApplyHostFramerate((float)fr);
+                }
+
+                // Apply timeline visual changes during demo playback
+                if (s_Playback.usingSnapshot && s_bSnapshotActive)
+                {
+                    while (s_PlaybackTimelineIdx < s_PlaybackMeta.timeline.size() &&
+                           s_PlaybackMeta.timeline[s_PlaybackTimelineIdx].timeSec <= s_Playback.elapsedSec)
+                    {
+                        const auto& ev = s_PlaybackMeta.timeline[s_PlaybackTimelineIdx];
+                        if (IsSnapshotCVar(ev.key.c_str()))
+                            SetEngineCVarStr(ev.key.c_str(), ev.value.c_str());
+                        s_PlaybackTimelineIdx++;
+                    }
                 }
             }
         }

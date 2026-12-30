@@ -1626,6 +1626,7 @@ void Crosshair_VidInit(void)
 	g_bRespawnPending = false;
 	g_flRespawnPendingUntil = 0.0f;
 	Crosshair_ResetRecoilState();
+	DamageIndicator_Clear();
 	MotionBlur_ShutdownGL();
 	g_bHasPrevCamState = false;
 	CrosshairGUI_VidInit();
@@ -1656,6 +1657,7 @@ void Crosshair_Reset(void)
 	g_ClientData.deadflag = 0;
 	g_ClientData.iuser1 = 0;
 	Crosshair_ResetRecoilState();
+	DamageIndicator_Clear();
 }
 
 void Crosshair_PreCalcRefdef(struct ref_params_s *pparams)

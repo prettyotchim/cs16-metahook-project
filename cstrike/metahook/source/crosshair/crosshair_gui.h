@@ -31,6 +31,7 @@ void CrosshairGUI_ApplyPreset(int index);
 // Damage Indicator
 void DamageIndicator_Add(int damage, int isHeadshot);
 void DamageIndicator_Render(float time);
+void DamageIndicator_Clear(void);
 
 // Console command handlers
 void Cmd_Crosshair_Menu_Toggle(void);
