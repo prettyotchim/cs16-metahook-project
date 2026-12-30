@@ -33,9 +33,11 @@ new g_pCvarRetakeTimelimit;
 new g_pCvarEscaTimelimit;
 new g_pCvarSmTimelimit;
 new g_pCvarSnowTimelimit;
+new g_pCvarDmDefaultBots;
 new g_iAppliedMode = -1;
 new bool:g_bInitialized = false;
 new g_iTimelimitRev = 0;
+new g_iDefaultBotsRev = 0;
 
 // Mode-locked map rotation state (prevents timelimit / nextmap.amxx from jumping to DM/default maps)
 new g_szRetakeMaps[MAX_MODE_MAPS][32];
@@ -65,6 +67,7 @@ public plugin_init()
 	g_pCvarEscaTimelimit = register_cvar("esca_timelimit", "10");
 	g_pCvarSmTimelimit = register_cvar("sm_timelimit", "10");
 	g_pCvarSnowTimelimit = register_cvar("snow_timelimit", "60");
+	g_pCvarDmDefaultBots = register_cvar("dm_default_bots", "10");
 
 	LoadModeTimelimits();
 
@@ -74,6 +77,8 @@ public plugin_init()
 	register_srvcmd("amx_set_abilities_round_reset", "Cmd_SrvSetRoundReset");
 	register_concmd("amx_set_mode_timelimit", "Cmd_SetModeTimelimit");
 	register_clcmd("amx_req_mode_timelimits", "Cmd_ReqModeTimelimits");
+	register_concmd("amx_set_default_bots", "Cmd_SetDefaultBots");
+	register_clcmd("amx_req_default_bots", "Cmd_ReqDefaultBots");
 
 	// Observe manual map changes from Master Menu / chat so we never override an explicit choice
 	register_clcmd("amx_csdm_change_map", "Cmd_ObserveManualMapChange");
@@ -192,6 +197,8 @@ public plugin_cfg()
 {
 	new mode = clamp(get_pcvar_num(g_pCvarGameMode), MODE_DM, MODE_SNOWBALL);
 	set_pcvar_num(g_pCvarGameMode, mode);
+	if (mode == MODE_DM && cvar_exists("amx_bots_paused"))
+		set_cvar_num("amx_bots_paused", 0);
 	ApplyModeSettings(mode, false);
 
 	// Re-apply after yapb.cfg / server.cfg / nextmap.amxx / csdm_core Task_CleanMap (1.0s)
@@ -218,6 +225,7 @@ public Task_PostMapSync()
 	new mode = clamp(get_pcvar_num(g_pCvarGameMode), MODE_DM, MODE_SNOWBALL);
 	ApplyModeSettings(mode, false);
 	SendModeTimelimits(0, 0);
+	SendDefaultBots(0, 0);
 }
 
 public client_putinserver(id)
@@ -240,6 +248,7 @@ public Task_SyncTimelimitsToPlayer(taskId)
 	if (id >= 1 && id <= 32 && is_user_connected(id) && !is_user_bot(id))
 	{
 		SendModeTimelimits(id, 0);
+		SendDefaultBots(id, 0);
 	}
 }
 
@@ -250,6 +259,40 @@ public Cmd_ReqModeTimelimits(id)
 		SendModeTimelimits(id, 0);
 	}
 	return PLUGIN_HANDLED;
+}
+
+public Cmd_ReqDefaultBots(id)
+{
+	if (id >= 1 && id <= 32 && is_user_connected(id) && !is_user_bot(id))
+	{
+		SendDefaultBots(id, 0);
+	}
+	return PLUGIN_HANDLED;
+}
+
+stock SendDefaultBots(target, senderId)
+{
+	new packet[64];
+	new defBots = GetDmDefaultBots();
+	if (target > 0)
+	{
+		if (!is_user_connected(target) || is_user_bot(target))
+			return;
+		formatex(packet, charsmax(packet), "DBOT:%d:%d:%d",
+			defBots, g_iDefaultBotsRev, (senderId > 0 && target == senderId) ? 1 : 0);
+		SendDirectorPacketTo(target, packet);
+		return;
+	}
+
+	new maxp = get_maxplayers();
+	for (new i = 1; i <= maxp; i++)
+	{
+		if (!is_user_connected(i) || is_user_bot(i))
+			continue;
+		formatex(packet, charsmax(packet), "DBOT:%d:%d:%d",
+			defBots, g_iDefaultBotsRev, (senderId > 0 && i == senderId) ? 1 : 0);
+		SendDirectorPacketTo(i, packet);
+	}
 }
 
 stock SendModeTimelimits(target, senderId)
@@ -316,6 +359,11 @@ stock GetModeTimelimit(mode)
 	return pcvar ? clamp(get_pcvar_num(pcvar), 5, 10) : 10;
 }
 
+stock GetDmDefaultBots()
+{
+	return g_pCvarDmDefaultBots ? clamp(get_pcvar_num(g_pCvarDmDefaultBots), 0, 20) : 10;
+}
+
 stock LoadModeTimelimits()
 {
 	new szCfgDir[64], szFile[128];
@@ -343,6 +391,12 @@ stock LoadModeTimelimits()
 		if (!key[0] || !val[0])
 			continue;
 
+		if (equali(key, "dm_default_bots"))
+		{
+			set_pcvar_num(g_pCvarDmDefaultBots, clamp(str_to_num(val), 0, 20));
+			continue;
+		}
+
 		new mins = clamp(str_to_num(val), 5, 10);
 		if (equali(key, "dm_timelimit")) set_pcvar_num(g_pCvarDmTimelimit, mins);
 		else if (equali(key, "retake_timelimit")) set_pcvar_num(g_pCvarRetakeTimelimit, mins);
@@ -366,7 +420,66 @@ stock SaveModeTimelimits()
 	fprintf(fp, "retake_timelimit %d^n", GetModeTimelimit(MODE_RETAKE));
 	fprintf(fp, "esca_timelimit %d^n", GetModeTimelimit(MODE_ESCALATION));
 	fprintf(fp, "sm_timelimit %d^n", GetModeTimelimit(MODE_SCOUTSMAN));
+	fprintf(fp, "dm_default_bots %d^n", GetDmDefaultBots());
 	fclose(fp);
+}
+
+public Cmd_SetDefaultBots(id)
+{
+	new argBots[16];
+	read_argv(1, argBots, charsmax(argBots));
+	trim(argBots);
+
+	if (!argBots[0])
+	{
+		if (id > 0)
+			console_print(id, "[Mode] dm_default_bots = %d (0..20)", GetDmDefaultBots());
+		else
+			server_print("[Mode] dm_default_bots = %d (0..20)", GetDmDefaultBots());
+		return PLUGIN_HANDLED;
+	}
+
+	new count = clamp(str_to_num(argBots), 0, 20);
+	new oldCount = GetDmDefaultBots();
+
+	set_pcvar_num(g_pCvarDmDefaultBots, count);
+	g_iDefaultBotsRev++;
+	SaveModeTimelimits();
+	SendDefaultBots(0, id);
+
+	new curMode = clamp(get_pcvar_num(g_pCvarGameMode), MODE_DM, MODE_SNOWBALL);
+	if (curMode == MODE_DM && !IsNoAutoBotMap() && !(cvar_exists("csdm_endscreen_active") && get_cvar_num("csdm_endscreen_active") > 0))
+	{
+		new humanCount = 0, maxp = get_maxplayers();
+		for (new i = 1; i <= maxp; i++)
+		{
+			if (is_user_connected(i) && !is_user_bot(i) && !is_user_hltv(i))
+				humanCount++;
+		}
+		new liveQuota = min(count, max(0, maxp - humanCount));
+		if (cvar_exists("amx_bots_paused"))
+			set_cvar_num("amx_bots_paused", (liveQuota <= 0) ? 1 : 0);
+		server_cmd("yb_quota_mode normal");
+		if (cvar_exists("yb_quota"))
+			set_cvar_num("yb_quota", liveQuota);
+		server_cmd("yb_quota %d", liveQuota);
+	}
+
+	if (count != oldCount)
+	{
+		if (id > 0 && is_user_connected(id))
+		{
+			new szName[32];
+			get_user_name(id, szName, charsmax(szName));
+			client_print(0, print_chat, "[MODE] %s изменил кол-во ботов по умолчанию (DM): %d", szName, count);
+		}
+		else
+		{
+			client_print(0, print_chat, "[MODE] Кол-во ботов по умолчанию (DM): %d", count);
+		}
+	}
+
+	return PLUGIN_HANDLED;
 }
 
 public Cmd_SetModeTimelimit(id)
@@ -674,6 +787,9 @@ stock ApplyModeSettings(newMode, bool:bIsSwitch)
 			server_cmd("yb_camping_allowed 1");
 			server_cmd("yb_walking_allowed 1");
 			server_cmd("yb_preferred_personality ^"none^"");
+			if (bIsSwitch && oldMode != MODE_DM && oldMode != -1 && cvar_exists("amx_bots_paused"))
+				set_cvar_num("amx_bots_paused", 0);
+
 			if (IsNoAutoBotMap() && !bIsSwitch)
 			{
 				server_cmd("yb_quota_mode normal");
@@ -687,8 +803,11 @@ stock ApplyModeSettings(newMode, bool:bIsSwitch)
 			}
 			else
 			{
-				server_cmd("yb_quota_mode fill");
-				server_cmd("yb_quota 9");
+				new defBots = GetDmDefaultBots();
+				server_cmd("yb_quota_mode normal");
+				if (cvar_exists("yb_quota"))
+					set_cvar_num("yb_quota", defBots);
+				server_cmd("yb_quota %d", defBots);
 			}
 
 			if (bIsSwitch && oldMode != MODE_DM && oldMode != -1)

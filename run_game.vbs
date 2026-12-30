@@ -75,7 +75,7 @@ WScript.Sleep 500
 On Error GoTo 0
 
 ' 3. Launch ReHLDS dedicated server in its own console window with AboveNormal priority
-serverCmd = "cmd.exe /c start ""ReHLDS Dedicated Server"" /D """ & serverDir & """ /AFFINITY " & srvAff & " /ABOVENORMAL """ & serverDir & "\hlds.exe"" -game cstrike -console -noipx -insecure +ip 0.0.0.0 +port 27016 +maxplayers 20 +map de_dust2 +sys_ticrate 1000 +sv_rehlds_stringcmdrate_max_burst 5000 +sv_rehlds_stringcmdrate_max_avg 2000 +sv_rehlds_stringcmdrate_burst_punish -1 +sv_rehlds_stringcmdrate_avg_punish -1 +sv_rehlds_movecmdrate_max_burst 5000 +sv_rehlds_movecmdrate_max_avg 2000 +sv_rehlds_movecmdrate_burst_punish -1 +sv_rehlds_movecmdrate_avg_punish -1"
+serverCmd = "cmd.exe /c start ""ReHLDS Dedicated Server"" /D """ & serverDir & """ /AFFINITY " & srvAff & " /ABOVENORMAL """ & serverDir & "\hlds.exe"" -game cstrike -console -noipx -insecure +ip 0.0.0.0 +port 27016 +maxplayers 24 +map de_dust2 +sys_ticrate 1000 +sv_rehlds_stringcmdrate_max_burst 5000 +sv_rehlds_stringcmdrate_max_avg 2000 +sv_rehlds_stringcmdrate_burst_punish -1 +sv_rehlds_stringcmdrate_avg_punish -1 +sv_rehlds_movecmdrate_max_burst 5000 +sv_rehlds_movecmdrate_max_avg 2000 +sv_rehlds_movecmdrate_burst_punish -1 +sv_rehlds_movecmdrate_avg_punish -1"
 
 WshShell.Run serverCmd, 1, False
 

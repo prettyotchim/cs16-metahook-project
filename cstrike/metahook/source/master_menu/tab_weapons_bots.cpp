@@ -1258,6 +1258,66 @@ void DrawTab_WeaponsBots(float scale)
             }
 
             ImGui::Spacing();
+
+            {
+                static double s_flLastDefBotsSend = -10.0;
+                static bool   s_bPendingDefBotsSend = false;
+
+                int defaultBots = ImClamp(MasterMenu_GetDefaultBots(GetCVarInt("dm_default_bots", 10)), 0, 20);
+                int prevDefBots = defaultBots;
+
+                auto SendDefBotsNow = [&](int count)
+                {
+                    MasterMenu_SetDefaultBotsLocal(count);
+                    if (!MasterMenu_HasServerDefaultBots())
+                        SetCVarInt("dm_default_bots", count);
+                    char cmd[64];
+                    snprintf(cmd, sizeof(cmd), "amx_set_default_bots %d", count);
+                    ExecCmd(cmd);
+                    s_flLastDefBotsSend = ImGui::GetTime();
+                    s_bPendingDefBotsSend = false;
+                };
+
+                bool bDefChanged = false;
+                if (Tac_SliderInt(Loc("Ботов в DM (по дефолту)", "Default Bots (DM)"), &defaultBots, 0, 20, "%d", 1))
+                {
+                    if (defaultBots != prevDefBots)
+                    {
+                        MasterMenu_SetDefaultBotsLocal(defaultBots);
+                        if (!MasterMenu_HasServerDefaultBots())
+                        {
+                            SetCVarInt("dm_default_bots", defaultBots);
+                            MasterMenu_MarkDirty(false);
+                        }
+                        bDefChanged = true;
+                    }
+                }
+                if (ImGui::IsItemHovered())
+                {
+                    ImGui::SetTooltip("%s", Loc(
+                        "Сколько ботов по умолчанию будет в DM-матчах (0–20).\n"
+                        "Сохраняется на сервере для следующих матчей.\n"
+                        "Кнопки «+ Добавить» и «- Кикнуть» выше не меняют это значение.",
+                        "Default number of bots in DM matches (0–20).\n"
+                        "Saved on the server for subsequent matches.\n"
+                        "The '+ Add' and '- Kick' buttons above do not change this value."));
+                }
+
+                double nowDefTime = ImGui::GetTime();
+                if (bDefChanged)
+                {
+                    if (nowDefTime - s_flLastDefBotsSend >= 0.08)
+                        SendDefBotsNow(defaultBots);
+                    else
+                        s_bPendingDefBotsSend = true;
+                }
+                else if (s_bPendingDefBotsSend && (!ImGui::IsMouseDown(ImGuiMouseButton_Left) || nowDefTime - s_flLastDefBotsSend >= 0.08))
+                {
+                    SendDefBotsNow(defaultBots);
+                }
+            }
+
+            ImGui::Spacing();
             ImGui::Separator();
             ImGui::Spacing();
 

@@ -133,6 +133,10 @@ bool MasterMenu_HasServerTimelimits(void);
 int  MasterMenu_GetModeTimelimit(int modeIdx, const char* fallbackCvar, int defVal);
 void MasterMenu_SetModeTimelimitLocal(int modeIdx, int mins);
 
+bool MasterMenu_HasServerDefaultBots(void);
+int  MasterMenu_GetDefaultBots(int defVal);
+void MasterMenu_SetDefaultBotsLocal(int count);
+
 bool MasterMenu_HasServerBotAI(void);
 int  MasterMenu_GetBotSkill(int defVal);
 bool MasterMenu_GetBotAntiCamp(bool defVal);

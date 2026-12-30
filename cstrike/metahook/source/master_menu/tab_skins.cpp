@@ -56,7 +56,7 @@ struct WeaponSkinCategory
 static const WeaponSkinCategory s_WeaponCategories[] = {
     // Knives
     {
-        "Нож", "Knife", "knife", 48,
+        "Нож", "Knife", "knife", 49,
         {
             // Valorant
             { "Karambit Champions", "Karambit Champions", "champions", "models/custom_skins/knife/champions/v_knife.mdl", nullptr, 0u, SKIN_COL_VALORANT },
@@ -108,6 +108,7 @@ static const WeaponSkinCategory s_WeaponCategories[] = {
             { "M9 Bayonet | Ruby", "M9 Bayonet | Ruby", "csgo_m9_ruby", "models/custom_skins/knife/csgo_m9_ruby/v_knife.mdl", nullptr, 0u, SKIN_COL_CS16 },
             { "M9 Bayonet | Deathwish", "M9 Bayonet | Deathwish", "cs16_deathwish", "models/custom_skins/knife/cs16_deathwish/v_knife.mdl", nullptr, 0u, SKIN_COL_CS16 },
             { "Butterfly | Purple Pack", "Butterfly | Purple Pack", "cs16_bfly_purple", "models/custom_skins/knife/cs16_bfly_purple/v_knife.mdl", nullptr, 0u, SKIN_COL_CS16 },
+            { "Kuronami | Faded Thoughts", "Kuronami | Faded Thoughts", "cs16_faded_thoughts", "models/custom_skins/knife/cs16_faded_thoughts/v_knife.mdl", nullptr, 0u, SKIN_COL_CS16 },
             // Default
             { "Default Knife", "Default Knife", "default", "models/v_knife.mdl", nullptr, 0u, SKIN_COL_DEFAULT }
         },
@@ -153,7 +154,7 @@ static const WeaponSkinCategory s_WeaponCategories[] = {
         WEAPON_GROUP_RIFLES
     },
             {
-        "M4A1", "M4A1", "m4a1", 23,
+        "M4A1", "M4A1", "m4a1", 24,
         {
             // Valorant
             { "Reaver Default (Жнец Стандарт)", "Reaver Default", "reaver/variant/default", "models/custom_skins/m4a1/reaver/variant/default/v_m4a1.mdl", nullptr, 0u, SKIN_COL_VALORANT },
@@ -180,6 +181,7 @@ static const WeaponSkinCategory s_WeaponCategories[] = {
             { "M4A1-S | Blue Phosphor", "M4A1-S | Blue Phosphor", "csgo_blue_phosphor", "models/custom_skins/m4a1/csgo_blue_phosphor/v_m4a1.mdl", nullptr, 0u, SKIN_COL_CS16 },
             { "M4A1-S | Hyper Beast", "M4A1-S | Hyper Beast", "csgo_hyper_beast", "models/custom_skins/m4a1/csgo_hyper_beast/v_m4a1.mdl", nullptr, 0u, SKIN_COL_CS16 },
             { "M4A1 | Deathwish", "M4A1 | Deathwish", "cs16_deathwish", "models/custom_skins/m4a1/cs16_deathwish/v_m4a1.mdl", nullptr, 0u, SKIN_COL_CS16 },
+            { "M4A1 | Faded Thoughts", "M4A1 | Faded Thoughts", "cs16_faded_thoughts", "models/custom_skins/m4a1/cs16_faded_thoughts/v_m4a1.mdl", nullptr, 0u, SKIN_COL_CS16 },
             // Default
             { "Дефолтный M4A1", "Default M4A1", "default", "models/v_m4a1.mdl", nullptr, 0u, SKIN_COL_DEFAULT }
         },

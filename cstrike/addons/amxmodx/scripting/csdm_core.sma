@@ -672,8 +672,10 @@ public Task_CleanMap() {
         server_cmd("yb_quota_mode normal");
         server_cmd("yb_quota 0");
     } else {
-        server_cmd("yb_quota_mode fill");
-        server_cmd("yb_quota 9");
+        new defBots = GetDmDefaultBots();
+        server_cmd("yb_quota_mode normal");
+        if (cvar_exists("yb_quota")) set_cvar_num("yb_quota", defBots);
+        server_cmd("yb_quota %d", defBots);
     }
     
     // Гарантируем лимит карты из настройки dm_timelimit (5..10 мин), даже если конфиги перезаписали его
@@ -2097,18 +2099,23 @@ public Cmd_BotAdd_Ext(id) {
     if (GetGameMode() != 0) {
         return PLUGIN_CONTINUE;
     }
-    if (IsNoAutoBotMap()) {
-        new botCount = 0, maxp = get_maxplayers();
-        for (new i = 1; i <= maxp; i++) {
-            if (is_user_connected(i) && is_user_bot(i)) botCount++;
-        }
-        new nextQ = botCount + 1;
-        if (cvar_exists("yb_quota")) set_cvar_num("yb_quota", nextQ);
+    new humanCount = 0, botCount = 0, maxp = get_maxplayers();
+    for (new i = 1; i <= maxp; i++) {
+        if (!is_user_connected(i)) continue;
+        if (is_user_bot(i)) botCount++;
+        else if (!is_user_hltv(i)) humanCount++;
+    }
+    new maxBots = max(0, maxp - humanCount);
+    if (cvar_exists("yb_quota")) {
+        new curQuota = get_cvar_num("yb_quota");
+        new nextQ = min(maxBots, max(0, curQuota) + 1);
+        set_cvar_num("yb_quota", nextQ);
         server_cmd("yb_quota_mode normal^n");
         server_cmd("yb_quota %d^n", nextQ);
+    } else {
+        server_cmd("yb add^n");
+        server_cmd("bot_add^n");
     }
-    server_cmd("yb add^n");
-    server_cmd("bot_add^n");
     if (id > 0 && is_user_connected(id)) {
         client_print(id, print_chat, "[CSDM] Добавлен бот");
     } else {
@@ -2131,6 +2138,7 @@ public Cmd_BotKick_Ext(id) {
     new newQuota = max(0, curQuota - 1);
     if (cvar_exists("yb_quota")) {
         set_cvar_num("yb_quota", newQuota);
+        server_cmd("yb_quota_mode normal^n");
         server_cmd("yb_quota %d^n", newQuota);
     }
     if (botTarget > 0) {
@@ -3375,6 +3383,13 @@ public OnM3PrimaryAttack_Post(weapon) {
 stock GetDmTimelimit() {
     if (cvar_exists("dm_timelimit")) {
         return clamp(get_cvar_num("dm_timelimit"), 5, 10);
+    }
+    return 10;
+}
+
+stock GetDmDefaultBots() {
+    if (cvar_exists("dm_default_bots")) {
+        return clamp(get_cvar_num("dm_default_bots"), 0, 20);
     }
     return 10;
 }

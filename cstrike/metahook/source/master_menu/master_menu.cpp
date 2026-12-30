@@ -145,6 +145,12 @@ static int   s_iServerTimelimitRev = -1;
 static DWORD s_dwLastTimelimitLocalEditTick[4] = { 0, 0, 0, 0 };
 static bool  s_bLastTimelimitLocalEditValid[4] = { false, false, false, false };
 
+static bool  s_bHasServerDefaultBots = false;
+static int   s_ServerDefaultBots = 10;
+static int   s_iServerDefaultBotsRev = -1;
+static DWORD s_dwLastDefaultBotsLocalEditTick = 0;
+static bool  s_bLastDefaultBotsLocalEditValid = false;
+
 static bool  s_bHasServerBotAI = false;
 static int   s_ServerBotSkill = 50;
 static int   s_ServerBotAntiCamp = 1;
@@ -162,6 +168,11 @@ static void ResetServerSyncedMatchAndBotState(void)
         s_dwLastTimelimitLocalEditTick[i] = 0;
         s_bLastTimelimitLocalEditValid[i] = false;
     }
+
+    s_bHasServerDefaultBots = false;
+    s_iServerDefaultBotsRev = -1;
+    s_dwLastDefaultBotsLocalEditTick = 0;
+    s_bLastDefaultBotsLocalEditValid = false;
 
     s_bHasServerBotAI = false;
     s_iServerBotAiRev = -1;
@@ -195,6 +206,33 @@ void MasterMenu_SetModeTimelimitLocal(int modeIdx, int mins)
     s_ServerModeTimelimits[modeIdx] = mins;
     s_dwLastTimelimitLocalEditTick[modeIdx] = GetTickCount();
     s_bLastTimelimitLocalEditValid[modeIdx] = true;
+}
+
+bool MasterMenu_HasServerDefaultBots(void)
+{
+    return s_bHasServerDefaultBots;
+}
+
+int MasterMenu_GetDefaultBots(int defVal)
+{
+    if (s_bHasServerDefaultBots)
+        return s_ServerDefaultBots;
+
+    if (gEngfuncs.pfnGetCvarPointer)
+    {
+        cvar_t* cv = gEngfuncs.pfnGetCvarPointer("dm_default_bots");
+        if (cv) return (int)(cv->value + 0.5f);
+    }
+    return defVal;
+}
+
+void MasterMenu_SetDefaultBotsLocal(int count)
+{
+    if (count < 0) count = 0;
+    if (count > 20) count = 20;
+    s_ServerDefaultBots = count;
+    s_dwLastDefaultBotsLocalEditTick = GetTickCount();
+    s_bLastDefaultBotsLocalEditValid = true;
 }
 
 bool MasterMenu_HasServerBotAI(void)
@@ -467,6 +505,42 @@ void MasterMenu_DirectorMessage(int iSize, void* pbuf)
                 if (hasRev && rev > s_iServerTimelimitRev)
                     s_iServerTimelimitRev = rev;
                 s_bHasServerTimelimits = true;
+            }
+            return;
+        }
+        if (i <= iSize - 5 && memcmp(data + i, "DBOT:", 5) == 0)
+        {
+            char payload[64];
+            int rem = iSize - (i + 5);
+            int copyLen = (rem < (int)sizeof(payload) - 1) ? rem : (int)sizeof(payload) - 1;
+            if (copyLen > 0)
+                memcpy(payload, data + i + 5, copyLen);
+            payload[copyLen] = '\0';
+            for (int k = 0; payload[k]; k++)
+            {
+                if (payload[k] == '\r' || payload[k] == '\n')
+                {
+                    payload[k] = '\0';
+                    break;
+                }
+            }
+            int count = 10, rev = 0, isSelf = 0;
+            int n = sscanf(payload, "%d:%d:%d", &count, &rev, &isSelf);
+            if (n >= 1)
+            {
+                bool hasRev = (n >= 2);
+                if (hasRev && s_bHasServerDefaultBots && rev < s_iServerDefaultBotsRev)
+                    return;
+                if (count < 0) count = 0;
+                if (count > 20) count = 20;
+                DWORD nowTick = GetTickCount();
+                bool recentSelfEdit = (s_bHasServerDefaultBots && isSelf != 0 &&
+                    s_bLastDefaultBotsLocalEditValid && (nowTick - s_dwLastDefaultBotsLocalEditTick < 500));
+                if (!recentSelfEdit)
+                    s_ServerDefaultBots = count;
+                if (hasRev && rev > s_iServerDefaultBotsRev)
+                    s_iServerDefaultBotsRev = rev;
+                s_bHasServerDefaultBots = true;
             }
             return;
         }
@@ -1076,6 +1150,7 @@ static const CVarConfigDef s_CVarConfigTable[] = {
     { "CSDM", "retake_timelimit", "retake_timelimit", "10" },
     { "CSDM", "esca_timelimit", "esca_timelimit", "10" },
     { "CSDM", "sm_timelimit", "sm_timelimit", "10" },
+    { "CSDM", "dm_default_bots", "dm_default_bots", "10" },
     { "CSDM", "abilities_round_reset", "amx_abilities_round_reset", "1" },
 
     // [Security]
@@ -2019,8 +2094,9 @@ static void MasterMenu_SyncServerSettings(void)
         if (escaBoxDur > 2.0f) escaBoxDur = 2.0f;
 
         char cmd[256];
-        // Pull authoritative server-side match durations and bot AI (last changer wins)
+        // Pull authoritative server-side match durations, default bots and bot AI (last changer wins)
         QueueServerCmd("amx_req_mode_timelimits\n");
+        QueueServerCmd("amx_req_default_bots\n");
         QueueServerCmd("amx_req_bot_ai\n");
         snprintf(cmd, sizeof(cmd), "csdm_set_weapons %d %d\n", csdmPrim, csdmSec);
         QueueServerCmd(cmd);
