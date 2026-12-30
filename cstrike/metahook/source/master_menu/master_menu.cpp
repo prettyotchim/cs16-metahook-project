@@ -2501,7 +2501,6 @@ static bool WeaponHasAltFire(int weaponId)
     case WEAPON_SG550:
     case WEAPON_AUG:
     case WEAPON_SG552:
-    case WEAPON_M4A1:
     case WEAPON_USP:
     case WEAPON_GLOCK:
     case WEAPON_GLOCK18:
@@ -2667,9 +2666,14 @@ void MasterMenu_CreateMoveDDRun(float frametime, struct usercmd_s *cmd, int acti
     // In hybrid mode, drop active DDRun hold immediately if player switched across alt-fire boundary
     cvar_t* cvHybrid = gEngfuncs.pfnGetCvarPointer ? gEngfuncs.pfnGetCvarPointer("mm_ddrun_hybrid") : NULL;
     bool bHybrid = (cvHybrid == NULL || cvHybrid->value != 0.0f);
+    int activeWpn = GetDDRunActiveWeaponId();
     if (bHybrid)
     {
-        bool hasAlt = WeaponHasAltFire(GetDDRunActiveWeaponId());
+        // M4A1 uses RMB for double-duck in hybrid mode; block +attack2 so silencer cannot be attached or detached
+        if (activeWpn == WEAPON_M4A1)
+            cmd->buttons &= ~IN_ATTACK2;
+
+        bool hasAlt = WeaponHasAltFire(activeWpn);
         if (hasAlt && s_bDDRunRmbDown)
             s_bDDRunRmbDown = false;
         if (!hasAlt && s_bDDRunKeyDown)
@@ -5516,7 +5520,7 @@ int MasterMenu_KeyEvent(int down, int keynum, const char *pszCurrentBinding)
                 {
                     s_bDDRunKeyDown = true;
                     s_bDDRunKeySwallowed = true;
-                    return 1; // swallow fallback key (e.g. MOUSE5) on AWP/Scout/M4A1/Knife
+                    return 1; // swallow fallback key (e.g. MOUSE5) on AWP/Scout/Knife
                 }
             }
             else if (isBoundKey)

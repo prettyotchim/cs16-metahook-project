@@ -537,7 +537,7 @@ void DrawDDRunSettingsSection(const char* idSuffix, float scale, bool* pbWaiting
     bool bWaiting = pbWaitingDDRunKey ? *pbWaitingDDRunKey : false;
     bool bClear = false;
     const char* keyLabel = bHybrid
-        ? Loc("Клавиша для AWP / ножа / M4A1", "Key for AWP / Knife / M4A1")
+        ? Loc("Клавиша для AWP / ножа", "Key for AWP / Knife")
         : Loc("Клавиша удержания", "Hold Key");
     if (Tac_KeybindRow("ddrun_hold_key", keyLabel, keyDisp, bWaiting, &bClear))
     {
