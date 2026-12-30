@@ -38,7 +38,8 @@
 | Путь | Назначение |
 |---|---|
 | `metahook.exe`, `SDL2.dll`, `SDL3.dll`, `steam_appid.txt` | Инжектор MetaHookSv и кастомные SDL (`NotSigned`) |
-| `install_windows.bat` / `install_windows.ps1` | Безопасная установка на Windows: проверка HL25, бэкап `client.dll` → `client_orig.dll` + CSLDR, автоскачивание/распаковка `cs16-assets-v1.zip` (`gh`, `curl.exe` или `Invoke-WebRequest`), NTFS junctions, `server_ip.txt`, `Unblock-File` |
+| `install_windows.bat` / `install_windows.ps1` | Безопасная установка на Windows (RU/EN авто-определение): проверка HL25, манифест + бэкап заменяемых файлов в `metahook_uninstall/`, бэкап `client.dll` → `client_orig.dll` + CSLDR, автоскачивание/распаковка `cs16-assets-v1.zip`, NTFS junctions, `server_ip.txt`, `Unblock-File`, ярлык на рабочем столе, папка в меню «Пуск» и регистрация в `HKCU\...\Uninstall\CS16MetaHook` |
+| `uninstall_windows.bat` / `uninstall_windows.ps1` | Безопасное удаление мода на Windows (RU/EN): безопасное удаление NTFS junctions (`rmdir`), восстановление `client_orig.dll` и бэкапов из `metahook_uninstall/`, удаление файлов мода, ярлыков и записи в «Приложениях», опциональное сохранение личных настроек мода и предложение `steam://validate/10` при отсутствии бэкапа |
 | `run_game.vbs` | Основной SAC-безопасный запуск (2 процесса, динамический путь и `/AFFINITY`, авто-junctions, ReHLDS на порту `27016`, чистый shutdown при закрытии игры) |
 | `start_game.bat` | Интерактивное меню из 3 режимов (`[1]` локальный ReHLDS `27016`, `[2]` сервер друга, `[3]` главное меню) |
 | `server_ip.example.txt` | Шаблон IP (`127.0.0.1:27016`); живой `server_ip.txt` игнорируется |

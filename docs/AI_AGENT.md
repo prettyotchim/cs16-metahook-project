@@ -56,7 +56,7 @@ See [../server_docker/README_SERVER.md](../server_docker/README_SERVER.md) for s
 ## Repository Structure
 
 - `metahook.exe`, `SDL2.dll`, `SDL3.dll`, `steam_appid.txt` — MetaHookSv injector (`NotSigned`).
-- `install_windows.bat`, `install_windows.ps1`, `run_game.vbs`, `start_game.bat` — Windows installer & SAC-safe launchers.
+- `install_windows.bat`, `install_windows.ps1`, `uninstall_windows.bat`, `uninstall_windows.ps1`, `run_game.vbs`, `start_game.bat` — Windows installer (with backups in `metahook_uninstall/`, Start Menu folder & `HKCU` Installed Apps entry), uninstaller, and SAC-safe launchers.
 - `setup_proton.sh`, `launch_proton.sh`, `cs_menu.sh`, `cs16_launcher.exe` — Linux Steam Proton wrapper (`cs16_launcher.exe` is Proton fallback only).
 - `extras/csldr/client.dll` — Staged CSLDR (`studio_fastpath`, `viewmodel_fov`, `cl_bob*`).
 - `rehlds_server/` — Local Windows ReHLDS core (junctions created automatically).

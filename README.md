@@ -21,10 +21,22 @@
 1. **[Open the Latest Release](https://github.com/prettyotchim/cs16-metahook-project/releases/latest)** and download **`CS16-MetaHook-Full-v1.1.0.zip`** *(ignore GitHub's "Source code" files at the bottom)*.
 2. **Unzip** the downloaded archive anywhere (for example, right on your Desktop or Downloads).
 3. Double-click **`install_windows.bat`**.
-   - It automatically finds your Steam `Half-Life` folder, copies everything safely *(without replacing your Steam files or personal configs)*, and offers to create a **Desktop shortcut** called **`CS 1.6 MetaHook`**.
-   - Double-click the shortcut to play solo with bots, or run **`start_game.bat`** to join a friend's server!
+   - It automatically finds your Steam `Half-Life` folder, safely copies everything *(backing up replaced Valve files and preserving your personal configs)*, and sets up:
+     - **Desktop shortcut:** **`CS 1.6 MetaHook`** *(solo with bots)*
+     - **Start Menu folder (`CS 1.6 MetaHook`):** *Play*, *Join Friend / Launcher*, and *Uninstall*
+     - **Windows Settings → Apps → Installed apps:** **`CS 1.6 MetaHook Mod`** *(one-click uninstall anytime)*
+   - After installing, you can safely delete the downloaded archive folder!
 
 Press **`L`** in-game to open the mod menu. You can switch the **in-game menu language** between **English and Russian** right in the top bar.
+
+### How to Uninstall (Windows)
+
+Remove the mod cleanly anytime using **any** of these methods:
+- **Windows Settings → Apps → Installed apps** → **`CS 1.6 MetaHook Mod`** → **Uninstall**
+- **Start Menu → `CS 1.6 MetaHook` → `Uninstall CS 1.6 MetaHook`**
+- Or run `uninstall_windows.bat` inside your `Half-Life` folder
+
+The uninstaller removes all mod files, shortcuts, and server links, restores original Steam files from backup *(never touching `hl.exe`, `hw.dll`, `valve\`, or `config.cfg`)*, and asks whether to keep or delete your personal mod settings.
 
 ---
 
